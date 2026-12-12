@@ -333,6 +333,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         this.stack.addView(linearLayout, actionParams);
         this.likeIcon = new ImageView(context);
         this.coinIcon = new CoinStateView(context);
+        this.coinIcon.setNeutralColor(NativeTheme.secondary(context));
         this.favIcon = new ImageView(context);
         this.likeValue = new TextView(context);
         this.coinValue = new TextView(context);

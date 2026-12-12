@@ -10,6 +10,7 @@ final class CoinStateView extends FrameLayout {
     private final ImageView backCoin;
     private int coins;
     private final ImageView frontCoin;
+    private int neutralColor = -1;
     private final int side;
 
     CoinStateView(Context context) {
@@ -38,8 +39,15 @@ final class CoinStateView extends FrameLayout {
         updateTint(false);
     }
 
-    void setCoins(int value, boolean animated) {
-        int next = Math.max(0, Math.min(2, value));
+    void setNeutralColor(int color) {
+        if (this.neutralColor == color) {
+            return;
+        }
+        this.neutralColor = color;
+        updateTint(this.coins > 0);
+    }
+
+    void setCoins(int value, boolean animated) {        int next = Math.max(0, Math.min(2, value));
         if (next == this.coins) {
             return;
         }
@@ -110,8 +118,8 @@ final class CoinStateView extends FrameLayout {
     }
 
     private void updateTint(boolean gold) {
-        int front = gold ? ActionMotion.ACTIVE_GOLD : -1;
-        int back = gold ? 0xFFFF8F00 : -1;
+        int front = gold ? ActionMotion.ACTIVE_GOLD : this.neutralColor;
+        int back = gold ? 0xFFFF8F00 : this.neutralColor;
         this.backCoin.setColorFilter(back);
         this.frontCoin.setColorFilter(front);
     }
