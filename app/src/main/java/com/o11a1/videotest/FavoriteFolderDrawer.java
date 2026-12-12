@@ -193,6 +193,7 @@ final class FavoriteFolderDrawer {
         if (isShowing()) {
             int offset = this.scroll.getScrollY();
             this.body.removeAllViews();
+            this.body.addView(headerRow(), new LinearLayout.LayoutParams(-1, -2));
             if (this.folders.isEmpty()) {
                 TextView status = new TextView(this.context);
                 status.setText(this.loadError == null ? "还没有收藏夹" : this.loadError);
@@ -212,42 +213,81 @@ final class FavoriteFolderDrawer {
         }
     }
 
+    private View headerRow() {
+        LinearLayout row = new LinearLayout(this.context);
+        row.setOrientation(0);
+        row.setGravity(16);
+        row.setPadding(dp(8.0f), dp(2.0f), dp(6.0f), dp(10.0f));
+        LinearLayout copy = new LinearLayout(this.context);
+        copy.setOrientation(1);
+        TextView title = new TextView(this.context);
+        title.setText("收藏到");
+        title.setTextSize(2, 18.0f);
+        title.setTypeface(NativeTheme.boldTypeface());
+        title.setTextColor(NativeTheme.foreground(this.context));
+        copy.addView(title);
+        TextView hint = new TextView(this.context);
+        hint.setText("可多选，再次轻点取消");
+        hint.setTextSize(2, 11.0f);
+        hint.setTypeface(NativeTheme.bodyTypeface());
+        hint.setTextColor(NativeTheme.tertiary(this.context));
+        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-2, -2);
+        hintParams.topMargin = dp(2.0f);
+        copy.addView(hint, hintParams);
+        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView done = new TextView(this.context);
+        done.setText("完成");
+        done.setTextSize(2, 14.0f);
+        done.setTypeface(NativeTheme.titleTypeface());
+        done.setTextColor(NativeTheme.ACCENT);
+        done.setPadding(dp(12.0f), dp(8.0f), dp(8.0f), dp(8.0f));
+        done.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                dismiss();
+            }
+        });
+        row.addView(done, new LinearLayout.LayoutParams(-2, -2));
+        return row;
+    }
+
+    private int accentTint(int alpha) {
+        return (alpha << 24) | (NativeTheme.ACCENT & 0xFFFFFF);
+    }
+
+    private int selectedRowColor() {
+        return accentTint(NativeTheme.isDark(this.context) ? 46 : 31);
+    }
+
     private View folderRow(final FavoriteFolder folder) {
-        int iRowColor;
         LinearLayout linearLayout = new LinearLayout(this.context);
         linearLayout.setOrientation(0);
         linearLayout.setGravity(16);
         linearLayout.setPadding(dp(14.0f), dp(10.0f), dp(14.0f), dp(10.0f));
+        GradientDrawable background = NativeTheme.rounded(folder.faved ? selectedRowColor() : rowColor(), dp(6.0f));
         if (folder.faved) {
-            iRowColor = NativeTheme.navSoft(this.context);
-        } else {
-            iRowColor = rowColor();
+            background.setStroke(Math.max(1, dp(0.5f)), accentTint(89));
         }
-        linearLayout.setBackground(NativeTheme.rounded(iRowColor, dp(6.0f)));
+        linearLayout.setBackground(background);
         LinearLayout copy = new LinearLayout(this.context);
         copy.setOrientation(1);
         TextView title = new TextView(this.context);
         title.setText(folder.title);
         title.setTextSize(2, 14.0f);
         title.setTypeface(NativeTheme.titleTypeface());
-        title.setTextColor(folder.faved ? NativeTheme.navBlue(this.context) : NativeTheme.foreground(this.context));
+        title.setTextColor(folder.faved ? NativeTheme.ACCENT : NativeTheme.foreground(this.context));
         title.setMaxLines(1);
         copy.addView(title);
         TextView count = new TextView(this.context);
         count.setText(folder.count + " 个内容");
         count.setTextSize(2, 11.0f);
         count.setTypeface(NativeTheme.bodyTypeface());
-        count.setTextColor(NativeTheme.tertiary(this.context));
+        count.setTextColor(folder.faved ? NativeTheme.blend(NativeTheme.tertiary(this.context), NativeTheme.ACCENT, 0.55f) : NativeTheme.tertiary(this.context));
         LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(-2, -2);
         countParams.topMargin = dp(2.0f);
         copy.addView(count, countParams);
         linearLayout.addView(copy, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        TextView check = new TextView(this.context);
-        check.setText(folder.faved ? "✓" : "○");
-        check.setTextSize(2, 20.0f);
-        check.setTextColor(folder.faved ? NativeTheme.navBlue(this.context) : NativeTheme.tertiary(this.context));
-        check.setGravity(17);
-        linearLayout.addView(check, new LinearLayout.LayoutParams(dp(26.0f), dp(26.0f)));
         linearLayout.setOnClickListener(new View.OnClickListener() {
         final FavoriteFolderDrawer f$0 = FavoriteFolderDrawer.this; // from class: com.o11a1.videotest.FavoriteFolderDrawer$$ExternalSyntheticLambda6
             @Override // android.view.View.OnClickListener
@@ -255,8 +295,7 @@ final class FavoriteFolderDrawer {
                 this.f$0.lambda$folderRow$3(folder, view);
             }
         });
-        linearLayout.setAlpha(this.busy.contains(Long.valueOf(folder.id)) ? 0.55f : 1.0f);
-        linearLayout.setEnabled(true ^ this.busy.contains(Long.valueOf(folder.id)));
+        linearLayout.setEnabled(!this.busy.contains(Long.valueOf(folder.id)));
         return linearLayout;
     }
 
@@ -267,12 +306,15 @@ final class FavoriteFolderDrawer {
 
     private View newFolderRow() {
         TextView row = new TextView(this.context);
-        row.setText("新建收藏夹");
+        row.setText("+ 新建收藏夹");
         row.setTextSize(2, 14.0f);
         row.setTypeface(NativeTheme.titleTypeface());
-        row.setTextColor(NativeTheme.navBlue(this.context));
-        row.setGravity(17);
-        row.setBackground(NativeTheme.rounded(rowColor(), dp(6.0f)));
+        row.setTextColor(NativeTheme.ACCENT);
+        row.setGravity(8388627);
+        row.setPadding(dp(14.0f), 0, dp(14.0f), 0);
+        GradientDrawable background = NativeTheme.rounded(rowColor(), dp(6.0f));
+        background.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(this.context));
+        row.setBackground(background);
         row.setOnClickListener(new View.OnClickListener() {
         final FavoriteFolderDrawer f$0 = FavoriteFolderDrawer.this; // from class: com.o11a1.videotest.FavoriteFolderDrawer$$ExternalSyntheticLambda9
             @Override // android.view.View.OnClickListener
@@ -294,6 +336,8 @@ final class FavoriteFolderDrawer {
         }
         final boolean next = !folder.faved;
         this.busy.add(Long.valueOf(folder.id));
+        folder.faved = next;
+        folder.count = Math.max(0, folder.count + (next ? 1 : -1));
         rebuild();
         this.host.toggleFolder(folder, next, new ToggleCallback() {
         final FavoriteFolderDrawer f$0 = FavoriteFolderDrawer.this; // from class: com.o11a1.videotest.FavoriteFolderDrawer$$ExternalSyntheticLambda3
@@ -307,14 +351,12 @@ final class FavoriteFolderDrawer {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$toggle$5(FavoriteFolder folder, boolean next, boolean ok) {
         this.busy.remove(Long.valueOf(folder.id));
-        if (ok) {
-            folder.faved = next;
-            folder.count = Math.max(0, folder.count + (next ? 1 : -1));
-        }
-        rebuild();
         if (!ok) {
+            folder.faved = !next;
+            folder.count = Math.max(0, folder.count + (next ? -1 : 1));
             Toast.makeText(this.context, "收藏操作失败", 0).show();
         }
+        rebuild();
     }
 
     private void showCreateDialog() {
