@@ -480,6 +480,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     public void reselectEntry(String id) {
         if ("dynamic".equals(id) && this.dynamic != null) {
             this.dynamic.refreshFromTop();
+            return;
+        }
+        if ("settings".equals(id) && (this.fourthView instanceof SettingsHomeView)) {
+            ((SettingsHomeView) this.fourthView).handleBack();
         }
     }
 
