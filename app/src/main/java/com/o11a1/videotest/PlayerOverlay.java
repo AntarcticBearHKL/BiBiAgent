@@ -2014,6 +2014,7 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         this.engine.setFitMode();
+        hideSystemBars();
         Log.d(TAG, "enter fs");
         animatePortraitStageTo(1.0f);
         performHapticFeedback(4);
@@ -2025,6 +2026,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         Log.d(TAG, "exit fs");
         this.portraitFullscreenReturnDrag = false;
+        applyHalfScreenBars();
         animatePortraitStageTo(0.0f);
         performHapticFeedback(4);
     }
@@ -2180,14 +2182,18 @@ final class PlayerOverlay extends FrameLayout {
         this.portraitStageFraction = full ? 1.0f : 0.0f;
         this.videoStage.setTranslationY(0.0f);
         if (full) {
-            this.engine.setFitMode();
             hideSystemBars();
         } else {
             this.controlsVisible = false;
             this.seekBubble.setVisibility(8);
             applyHalfScreenBars();
         }
-        layoutStage();
+        applyPortraitStageFraction(full ? 1.0f : 0.0f);
+        this.contentHost.setVisibility(full ? 8 : 0);
+        if (!full) {
+            this.contentHost.setAlpha(1.0f);
+            this.contentHost.setTranslationY(0.0f);
+        }
         updateGestureExclusion();
         this.bottomPanel.setVisibility(this.controlsVisible ? 0 : 8);
         this.panelBlur.setVisibility(this.bottomPanel.getVisibility());
@@ -2232,13 +2238,12 @@ final class PlayerOverlay extends FrameLayout {
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = host.getWindow().getInsetsController();
             if (controller != null) {
-                controller.show(WindowInsets.Type.navigationBars());
-                controller.hide(WindowInsets.Type.statusBars());
-                controller.setSystemBarsBehavior(2);
+                controller.hide(WindowInsets.Type.systemBars());
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_DEFAULT);
             }
             return;
         }
-        host.getWindow().getDecorView().setSystemUiVisibility(1796);
+        host.getWindow().getDecorView().setSystemUiVisibility(4102);
     }
 
     /* JADX INFO: Access modifiers changed from: private */

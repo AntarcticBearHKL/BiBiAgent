@@ -104,7 +104,6 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
         this.copyPending = false;
         this.copyStartedAt = 0L;
         this.lastCaptureAt = 0L;
-        this.frame = null;
         Choreographer.getInstance().removeFrameCallback(this.frameCallback);
         if (this.captureEnabled && isAttachedToWindow()) {
             Choreographer.getInstance().postFrameCallback(this.frameCallback);
