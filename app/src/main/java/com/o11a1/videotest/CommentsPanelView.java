@@ -1,5 +1,6 @@
 package com.o11a1.videotest;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.ColorStateList;
@@ -12,6 +13,7 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RotateDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -23,6 +25,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -451,6 +454,11 @@ final class CommentsPanelView extends FrameLayout {
         }
         state.pendingExpand = true;
         state.expanded = true;
+        state.userLoading = true;
+        RecyclerView.ViewHolder holder = this.list.findViewHolderForItemId(item.rpid);
+        if (holder instanceof CommentHolder) {
+            ((CommentHolder) holder).row.setReplyLoading(true);
+        }
         if (!state.loading) {
             fetchReplyPage(item.rpid, 1, true);
         }
@@ -511,6 +519,7 @@ final class CommentsPanelView extends FrameLayout {
         }
         state.loading = true;
         if (!prefetch) {
+            state.userLoading = true;
             RecyclerView.ViewHolder holder = this.list.findViewHolderForItemId(rpid);
             if (holder instanceof CommentHolder) {
                 ((CommentHolder) holder).row.setReplyLoading(true);
@@ -549,6 +558,7 @@ final class CommentsPanelView extends FrameLayout {
         }
         boolean z = false;
         current.loading = false;
+        current.userLoading = false;
         if (!expand && !current.pendingExpand) {
             wantsExpand = false;
         } else {
@@ -1068,6 +1078,7 @@ final class CommentsPanelView extends FrameLayout {
         final List<CommentItem> items;
         boolean loadedOnce;
         boolean loading;
+        boolean userLoading;
         int nextPage;
         boolean pendingExpand;
         boolean serverMore;
@@ -1081,6 +1092,7 @@ final class CommentsPanelView extends FrameLayout {
             this.total = 0;
             this.hasMore = true;
             this.loading = false;
+            this.userLoading = false;
             this.expanded = false;
             this.loadedOnce = false;
             this.pendingExpand = false;
@@ -1867,7 +1879,9 @@ final class CommentsPanelView extends FrameLayout {
         private RunnableAction onToggle;
         private final LinearLayout repliesStack;
         private final TextView replyCount;
-        private final ProgressBar replyLoading;
+        private final Drawable replyIcon;
+        private final RotateDrawable replySpinner;
+        private final ValueAnimator replySpinnerAnimator;
         private final View separator;
         private final TextView time;
 
@@ -1922,15 +1936,22 @@ final class CommentsPanelView extends FrameLayout {
             metricRow.addView(this.likes, new LinearLayout.LayoutParams(0, -2, 1.5f));
             this.replyCount = metric(context);
             metricRow.addView(this.replyCount, new LinearLayout.LayoutParams(0, -2, 1.5f));
-            this.replyLoading = new ProgressBar(context, null, android.R.attr.progressBarStyleSmall);
-            this.replyLoading.setIndeterminateTintList(ColorStateList.valueOf(NativeTheme.navBlue(context)));
-            this.replyLoading.setMinimumWidth(0);
-            this.replyLoading.setMinimumHeight(0);
-            this.replyLoading.setPadding(0, 0, 0, 0);
-            this.replyLoading.setVisibility(8);
-            LinearLayout.LayoutParams loadingParams = new LinearLayout.LayoutParams(NativeTheme.dp(context, 13.0f), NativeTheme.dp(context, 13.0f));
-            loadingParams.leftMargin = NativeTheme.dp(context, 3.0f);
-            metricRow.addView(this.replyLoading, loadingParams);
+            this.replyIcon = CommentsPanelView.tinted(context, R.drawable.ic_comment_bubble, NativeTheme.navBlue(context));
+            this.replySpinner = new RotateDrawable();
+            this.replySpinner.setDrawable(this.replyIcon);
+            this.replySpinner.setPivotX(0.5f);
+            this.replySpinner.setPivotY(0.5f);
+            this.replySpinner.setLevel(0);
+            this.replySpinnerAnimator = ValueAnimator.ofInt(0, 10000);
+            this.replySpinnerAnimator.setDuration(900L);
+            this.replySpinnerAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            this.replySpinnerAnimator.setInterpolator(new LinearInterpolator());
+            this.replySpinnerAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override // android.animation.ValueAnimator.AnimatorUpdateListener
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    CommentRow.this.replySpinner.setLevel(((Integer) animation.getAnimatedValue()).intValue());
+                }
+            });
             this.time = metric(context);
             this.time.setGravity(8388627);
             metricRow.addView(this.time, new LinearLayout.LayoutParams(0, -2, 1.0f));
@@ -1984,8 +2005,24 @@ final class CommentsPanelView extends FrameLayout {
         }
 
         void setReplyLoading(boolean loading) {
-            this.replyLoading.setVisibility(loading ? 0 : 8);
-            this.replyCount.setAlpha(loading ? 0.45f : 1.0f);
+            if (loading) {
+                this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(this.replySpinner, (Drawable) null, (Drawable) null, (Drawable) null);
+                if (!this.replySpinnerAnimator.isStarted()) {
+                    this.replySpinnerAnimator.start();
+                }
+                this.replyCount.setAlpha(0.7f);
+            } else {
+                this.replySpinnerAnimator.cancel();
+                this.replySpinner.setLevel(0);
+                this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(this.replyIcon, (Drawable) null, (Drawable) null, (Drawable) null);
+                this.replyCount.setAlpha(1.0f);
+            }
+        }
+
+        @Override // android.view.View
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            this.replySpinnerAnimator.cancel();
         }
 
         void setItem(CommentItem item, ReplyState state, RunnableAction toggle, ImageAction image, boolean showsTopSeparator) {
@@ -2012,8 +2049,8 @@ final class CommentsPanelView extends FrameLayout {
             }
             this.replyCount.setText(" " + NativeTheme.count(total));
             this.replyCount.setTextColor(NativeTheme.tertiary(getContext()));
-            this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(getContext(), R.drawable.ic_comment_bubble, NativeTheme.navBlue(getContext())), (Drawable) null, (Drawable) null, (Drawable) null);
-            boolean loading = state != null && state.loading;
+            this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(this.replyIcon, (Drawable) null, (Drawable) null, (Drawable) null);
+            boolean loading = state != null && state.userLoading;
             setReplyLoading(loading);
             if (item.avatar == null || item.avatar.isEmpty()) {
                 this.avatar.setImageResource(android.R.drawable.sym_def_app_icon);
