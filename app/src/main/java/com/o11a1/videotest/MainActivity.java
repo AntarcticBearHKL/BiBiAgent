@@ -1554,6 +1554,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.overlay.handleSystemBack();
             return;
         }
+        if (this.currentView instanceof SettingsHomeView && ((SettingsHomeView) this.currentView).handleBack()) {
+            return;
+        }
         if (returnToPreviousTab()) {
             return;
         }
@@ -1588,6 +1591,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.overlay != null) {
             this.overlay.handleSystemBack();
+            return;
+        }
+        if (this.currentView instanceof SettingsHomeView && ((SettingsHomeView) this.currentView).handleBack()) {
             return;
         }
         if (returnToPreviousTab()) {

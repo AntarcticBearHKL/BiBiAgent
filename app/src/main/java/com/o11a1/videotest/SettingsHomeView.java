@@ -38,6 +38,10 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private TextView qualityValue;
     private final int[] qualityValues;
     private final ScrollView scroll;
+    private int section = -1;
+    private int buildingSection = -1;
+    private final int[] sectionStarts = new int[7];
+    private final int[] sectionEnds = new int[7];
     private SettingsToggle sideLyingToggle;
     private final String[] themeLabels;
     private TextView themeValue;
@@ -99,6 +103,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         if (this.list.getChildCount() > 0) {
+            this.section = -1;
             rebuild();
         }
     }
@@ -113,6 +118,11 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private void rebuild() {
         final int keepY = this.scroll.getScrollY();
         this.list.removeAllViews();
+        this.buildingSection = -1;
+        View backHeader = addBackHeader();
+        int rootStart = this.list.getChildCount();
+        addRoot();
+        int rootEnd = this.list.getChildCount();
         addSection("外观");
         this.themeValue = addNavigation("色彩主题", themeLabel(), new Runnable() {
         final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.o11a1.videotest.SettingsHomeView$$ExternalSyntheticLambda26
@@ -249,14 +259,173 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 this.f$0.lambda$rebuild$12((Float) obj);
             }
         });
+        addSection("账号");
         addLogout();
+        closeSection();
+        backHeader.setVisibility(this.section >= 0 ? 0 : 8);
+        for (int i = rootStart; i < rootEnd; i++) {
+            this.list.getChildAt(i).setVisibility(this.section < 0 ? 0 : 8);
+        }
+        for (int i = rootEnd; i < this.list.getChildCount(); i++) {
+            boolean visible = false;
+            if (this.section >= 0) {
+                visible = i >= this.sectionStarts[this.section] && i < this.sectionEnds[this.section];
+            }
+            this.list.getChildAt(i).setVisibility(visible ? 0 : 8);
+        }
+        final int targetY = this.section < 0 ? keepY : 0;
         this.scroll.post(new Runnable() {
         final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.o11a1.videotest.SettingsHomeView$$ExternalSyntheticLambda2
             @Override // java.lang.Runnable
             public final void run() {
-                this.f$0.lambda$rebuild$13(keepY);
+                this.f$0.lambda$rebuild$13(targetY);
             }
         });
+    }
+
+    private View addBackHeader() {
+        LinearLayout row = row();
+        TextView back = new TextView(this.context);
+        back.setText("‹ 返回");
+        back.setTextSize(2, 14.0f);
+        back.setTypeface(NativeTheme.bodyTypeface());
+        back.setTextColor(NativeTheme.navBlue(this.context));
+        row.addView(back, new LinearLayout.LayoutParams(-2, -2));
+        TextView title = new TextView(this.context);
+        title.setText(sectionTitle(this.section));
+        title.setTextSize(2, 18.0f);
+        title.setTypeface(NativeTheme.titleTypeface());
+        title.setTextColor(NativeTheme.foreground(this.context));
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1.0f);
+        titleParams.leftMargin = dp(10.0f);
+        row.addView(title, titleParams);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                handleBack();
+            }
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(52.0f));
+        params.bottomMargin = dp(6.0f);
+        this.list.addView(row, params);
+        return row;
+    }
+
+    private void addRoot() {
+        TextView title = new TextView(this.context);
+        title.setText("设置");
+        title.setTextSize(2, 26.0f);
+        title.setTypeface(NativeTheme.boldTypeface());
+        title.setTextColor(NativeTheme.foreground(this.context));
+        title.setPadding(dp(8.0f), dp(4.0f), dp(8.0f), dp(10.0f));
+        this.list.addView(title, new LinearLayout.LayoutParams(-1, -2));
+        addCategory("外观", themeLabel(), 0);
+        addCategory("播放", qualityLabel(NativeTheme.quality(this.context)), 1);
+        addCategory("音效", AudioFxController.get(this.context).summary(), 2);
+        addCategory("存储", CacheManager.format(CacheManager.totalSize(this.context)), 3);
+        addCategory("播放列表", HomeFeedLayout.title(this.context), 4);
+        addCategory("弹幕", DanmakuSettings.enabled(this.context) ? "ON" : "OFF", 5);
+        addCategory("账号", this.host.settingsLoggedIn() ? "已登录" : "未登录", 6);
+    }
+
+    private void addCategory(String title, String summary, final int target) {
+        LinearLayout row = row();
+        TextView titleView = new TextView(this.context);
+        titleView.setText(title);
+        titleView.setTextSize(2, 16.0f);
+        titleView.setTypeface(NativeTheme.titleTypeface());
+        titleView.setTextColor(NativeTheme.foreground(this.context));
+        titleView.setMaxLines(1);
+        row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        FrameLayout trailing = new FrameLayout(this.context);
+        row.addView(trailing, new LinearLayout.LayoutParams(dp(120.0f), -1));
+        TextView summaryView = valueView(summary);
+        trailing.addView(summaryView, new FrameLayout.LayoutParams(dp(104.0f), -2, 8388627));
+        TextView chevron = new TextView(this.context);
+        chevron.setText("›");
+        chevron.setTextSize(2, 15.0f);
+        chevron.setTextColor(NativeTheme.tertiary(this.context));
+        trailing.addView(chevron, new FrameLayout.LayoutParams(-2, -2, 8388629));
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                openSection(target);
+            }
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(56.0f));
+        params.bottomMargin = dp(4.0f);
+        this.list.addView(row, params);
+    }
+
+    private void openSection(int target) {
+        this.section = target;
+        this.scroll.scrollTo(0, 0);
+        rebuild();
+    }
+
+    boolean handleBack() {
+        if (this.section < 0) {
+            return false;
+        }
+        this.section = -1;
+        this.scroll.scrollTo(0, 0);
+        rebuild();
+        return true;
+    }
+
+    private String sectionTitle(int value) {
+        switch (value) {
+            case 0:
+                return "外观";
+            case 1:
+                return "播放";
+            case 2:
+                return "音效";
+            case 3:
+                return "存储";
+            case 4:
+                return "播放列表";
+            case 5:
+                return "弹幕";
+            case 6:
+                return "账号";
+            default:
+                return "设置";
+        }
+    }
+
+    private int sectionOf(String title) {
+        if ("外观".equals(title)) {
+            return 0;
+        }
+        if ("播放".equals(title)) {
+            return 1;
+        }
+        if ("音效".equals(title)) {
+            return 2;
+        }
+        if ("存储".equals(title)) {
+            return 3;
+        }
+        if ("播放列表".equals(title)) {
+            return 4;
+        }
+        if ("弹幕".equals(title)) {
+            return 5;
+        }
+        if ("账号".equals(title)) {
+            return 6;
+        }
+        return -1;
+    }
+
+    private void closeSection() {
+        if (this.buildingSection >= 0) {
+            this.sectionEnds[this.buildingSection] = this.list.getChildCount();
+            this.buildingSection = -1;
+        }
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -342,6 +511,9 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     }
 
     private void addSection(String title) {
+        if (this.buildingSection >= 0) {
+            this.sectionEnds[this.buildingSection] = this.list.getChildCount();
+        }
         if (this.list.getChildCount() > 0) {
             addDivider();
         }
@@ -352,6 +524,11 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         header.setTextColor(NativeTheme.foreground(this.context));
         header.setPadding(dp(8.0f), dp(16.0f), dp(8.0f), dp(8.0f));
         this.list.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        int id = sectionOf(title);
+        this.buildingSection = id;
+        if (id >= 0) {
+            this.sectionStarts[id] = this.list.getChildCount();
+        }
     }
 
     private TextView addNavigation(String title, String value, final Runnable action) {
@@ -465,7 +642,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             addDivider();
         }
         TextView button = new TextView(this.context);
-        button.setText("退出登录");
+        button.setText(this.host.settingsLoggedIn() ? "退出登录" : "登录");
         button.setTextSize(2, 14.0f);
         button.setTypeface(NativeTheme.titleTypeface());
         button.setTextColor(-4044958);
