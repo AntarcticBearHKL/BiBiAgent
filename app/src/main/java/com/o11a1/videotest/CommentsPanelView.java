@@ -1706,7 +1706,7 @@ final class CommentsPanelView extends FrameLayout {
             ViewGroup.LayoutParams params = getLayoutParams();
             if (params instanceof RecyclerView.LayoutParams) {
                 RecyclerView.LayoutParams rowParams = (RecyclerView.LayoutParams) params;
-                rowParams.topMargin = NativeTheme.dp(getContext(), 31.0f);
+                rowParams.topMargin = NativeTheme.dp(getContext(), 18.0f);
                 setLayoutParams(rowParams);
             }
             final boolean showMore = state != null && state.hasMore;
@@ -1834,7 +1834,7 @@ final class CommentsPanelView extends FrameLayout {
             ViewGroup.LayoutParams params = getLayoutParams();
             if (params instanceof RecyclerView.LayoutParams) {
                 RecyclerView.LayoutParams rowParams = (RecyclerView.LayoutParams) params;
-                rowParams.topMargin = NativeTheme.dp(getContext(), 26.0f);
+                rowParams.topMargin = NativeTheme.dp(getContext(), 14.0f);
                 setLayoutParams(rowParams);
             }
             this.name.setText((item.user == null || item.user.isEmpty()) ? "用户" : item.user);
@@ -2030,7 +2030,7 @@ final class CommentsPanelView extends FrameLayout {
             ViewGroup.LayoutParams params = getLayoutParams();
             if (params instanceof RecyclerView.LayoutParams) {
                 RecyclerView.LayoutParams rowParams = (RecyclerView.LayoutParams) params;
-                rowParams.topMargin = showsTopSeparator ? NativeTheme.dp(getContext(), 31.0f) : 0;
+                rowParams.topMargin = showsTopSeparator ? NativeTheme.dp(getContext(), 18.0f) : 0;
                 setLayoutParams(rowParams);
             }
             this.onToggle = toggle;
