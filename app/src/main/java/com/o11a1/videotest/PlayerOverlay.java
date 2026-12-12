@@ -392,7 +392,7 @@ final class PlayerOverlay extends FrameLayout {
         this.sourceView = sourceView;
         this.onClose = onClose;
         this.onProfile = onProfile;
-        setBackgroundColor(NativeTheme.surface(context));
+        setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
         setClipChildren(true);
         FollowStore.init(context);
         WatchStore.init(context);
@@ -1667,7 +1667,7 @@ final class PlayerOverlay extends FrameLayout {
         this.bottomPanel.setAlpha(this.controlsVisible ? 1.0f : 0.0f);
         this.panelBlur.setVisibility(this.bottomPanel.getVisibility());
         this.panelBlur.setAlpha(this.bottomPanel.getAlpha());
-        setBackgroundColor(NativeTheme.surface(getContext()));
+        setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
         if (!this.progressTicking) {
             this.progressTicking = true;
             this.lastRenderedProgress = -1L;
@@ -2061,7 +2061,7 @@ final class PlayerOverlay extends FrameLayout {
                 this.contentHost.setVisibility(0);
             }
             this.contentHost.setTranslationY((height - contentTop) * f);
-            this.contentHost.setAlpha(1.0f);
+            this.contentHost.setAlpha(Math.max(0.0f, 1.0f - f));
             int panelHeight = NativeTheme.dp(getContext(), 100.0f);
             int panelWidth = Math.round(width * 0.9f);
             int halfPanelTop = ((this.statusInset + videoHeight) - panelHeight) - NativeTheme.dp(getContext(), 8.0f);
@@ -2178,8 +2178,6 @@ final class PlayerOverlay extends FrameLayout {
         boolean full = z;
         this.portraitFullscreen = z;
         this.portraitStageFraction = full ? 1.0f : 0.0f;
-        this.contentHost.setTranslationY(0.0f);
-        this.contentHost.setAlpha(1.0f);
         this.videoStage.setTranslationY(0.0f);
         if (full) {
             this.engine.setFitMode();
@@ -3933,7 +3931,7 @@ final class PlayerOverlay extends FrameLayout {
         updateCoverBackdrop(this.landscapeStage);
         this.danmaku.setVisibility(this.danmakuOn ? 0 : 8);
         this.liveChat.setVisibility(this.live ? 0 : 8);
-        setBackgroundColor(NativeTheme.surface(getContext()));
+        setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
     }
 
     boolean isPlaying() {
