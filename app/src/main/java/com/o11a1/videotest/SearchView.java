@@ -231,7 +231,7 @@ final class SearchView extends FrameLayout {
         FrameLayout.LayoutParams tintParams = (FrameLayout.LayoutParams) this.headerTint.getLayoutParams();
         tintParams.height = headerHeight;
         this.headerTint.setLayoutParams(tintParams);
-        this.list.setPadding(0, headerHeight, 0, NativeTheme.dp(this.context, 24.0f));
+        this.list.setPadding(NativeTheme.dp(this.context, 10.0f), headerHeight, NativeTheme.dp(this.context, 10.0f), NativeTheme.dp(this.context, 24.0f));
         this.suggestionList.setPadding(0, headerHeight, 0, NativeTheme.dp(this.context, 24.0f));
     }
 
@@ -518,8 +518,10 @@ final class SearchView extends FrameLayout {
 
         @Override // androidx.recyclerview.widget.RecyclerView.Adapter
         public ResultHolder onCreateViewHolder(ViewGroup parent, int viewType) {
-            ResultRow row = new ResultRow(SearchView.this.context);
-            row.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+            VideoRowView row = new VideoRowView(SearchView.this.context);
+            RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(-1, -2);
+            params.topMargin = NativeTheme.dp(SearchView.this.context, 6.0f);
+            row.setLayoutParams(params);
             return new ResultHolder(row);
         }
 
@@ -724,9 +726,9 @@ final class SearchView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     static final class ResultHolder extends RecyclerView.ViewHolder {
-        final ResultRow row;
+        final VideoRowView row;
 
-        ResultHolder(ResultRow row) {
+        ResultHolder(VideoRowView row) {
             super(row);
             this.row = row;
         }
