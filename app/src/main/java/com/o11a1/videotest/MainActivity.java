@@ -603,6 +603,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     @Override // com.o11a1.videotest.FeedView.Host
+    public void onOpenComments(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+        openPlayer(item, source, handoff, true);
+    }
+
+    @Override // com.o11a1.videotest.FeedView.Host
     public void onOpenProfile(long mid) {
         openProfile(mid);
     }
@@ -703,6 +708,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void openPlayer(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+        openPlayer(item, source, handoff, false);
+    }
+
+    private void openPlayer(VideoItem item, View source, ImmersiveFeedView.Handoff handoff, boolean openComments) {
         if (item == null) {
             return;
         }
@@ -754,6 +763,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
             this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
             view.start();
+            if (openComments) {
+                view.openCommentsTab();
+            }
             beginPlayerOrientationTracking();
             schedulePlayerOrientation(550L);
         }

@@ -118,6 +118,8 @@ final class FeedView extends FrameLayout {
 
         void onOpenPlayer(VideoItem videoItem, View view, ImmersiveFeedView.Handoff handoff);
 
+        void onOpenComments(VideoItem videoItem, View view, ImmersiveFeedView.Handoff handoff);
+
         void onOpenProfile(long j);
 
         void onSearchVisibility(boolean z);
@@ -260,6 +262,13 @@ final class FeedView extends FrameLayout {
             public void onOpen(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
                 if (host != null) {
                     host.onOpenPlayer(item, source, handoff);
+                }
+            }
+
+            @Override // com.o11a1.videotest.ImmersiveFeedView.Listener
+            public void onOpenComments(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+                if (host != null) {
+                    host.onOpenComments(item, source, handoff);
                 }
             }
 

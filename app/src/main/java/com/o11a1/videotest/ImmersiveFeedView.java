@@ -93,6 +93,8 @@ final class ImmersiveFeedView extends FrameLayout {
 
         void onOpen(VideoItem videoItem, View view, Handoff handoff);
 
+        void onOpenComments(VideoItem videoItem, View view, Handoff handoff);
+
         void onProfile(long j);
 
         void onToolbarHidden(boolean z);
@@ -1255,6 +1257,14 @@ final class ImmersiveFeedView extends FrameLayout {
                     immersiveFeedView.togglePlayback();
                 }
             });
+            immersivePageView.setCommentAction(new Runnable() {
+                @Override // java.lang.Runnable
+                public final void run() {
+                    if (ImmersiveFeedView.this.listener != null) {
+                        ImmersiveFeedView.this.listener.onOpenComments(item, holder.page, ImmersiveFeedView.this.takeHandoff(holder.page));
+                    }
+                }
+            });
             immersivePageView.setSpeedActions(new Runnable() {
                 @Override // java.lang.Runnable
                 public final void run() {
@@ -1306,6 +1316,7 @@ final class ImmersiveFeedView extends FrameLayout {
     }
 
     static final class ImmersivePageView extends FrameLayout implements FavoriteFolderDrawer.Host {
+        private static final int RAIL_ICON = ViewCompat.MEASURED_STATE_MASK;
         private long actionAid;
         private int actionRevision;
         private boolean actionStateLoaded;
@@ -1320,6 +1331,9 @@ final class ImmersiveFeedView extends FrameLayout {
         private final CoinStateView coinIcon;
         private boolean coinRequesting;
         private final TextView coinValue;
+        private LinearLayout commentGroup;
+        private long commentCount;
+        private TextView commentValue;
         private final ImageView cover;
         private VideoItem currentItem;
         private final BiliExtras extras;
@@ -1340,6 +1354,7 @@ final class ImmersiveFeedView extends FrameLayout {
         private final LoadingStatusView loading;
         private final Handler main;
         private final FrameLayout mediaHost;
+        private Runnable onComments;
         private Runnable onPageDoubleTap;
         private Runnable onPageTap;
         private Runnable onSpeedEnd;
@@ -1495,9 +1510,9 @@ final class ImmersiveFeedView extends FrameLayout {
             this.rail = new LinearLayout(context);
             this.rail.setOrientation(1);
             this.rail.setGravity(1);
-            FrameLayout.LayoutParams railParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 74.0f), -1);
+            FrameLayout.LayoutParams railParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 64.0f), -1);
             railParams.gravity = 8388661;
-            railParams.rightMargin = NativeTheme.dp(context, 2.0f);
+            railParams.rightMargin = 0;
             addView(this.rail, railParams);
             NativeTheme.blockSystemBackGesture(this.rail);
             this.avatarBox = new FrameLayout(context);
@@ -1511,13 +1526,14 @@ final class ImmersiveFeedView extends FrameLayout {
             GradientDrawable ringBg = new GradientDrawable();
             ringBg.setShape(1);
             ringBg.setColor(0);
-            ringBg.setStroke(Math.max(1, Math.round(NativeTheme.dp(context, 1.5f))), -419430401);
+            ringBg.setStroke(Math.max(1, Math.round(NativeTheme.dp(context, 1.5f))), RAIL_ICON);
             avatarRing.setBackground(ringBg);
             avatarRing.setClickable(false);
             this.avatarBox.addView(avatarRing, new FrameLayout.LayoutParams(NativeTheme.dp(context, 50.0f), NativeTheme.dp(context, 50.0f)));
-            this.likeIcon = actionIcon(R.drawable.ic_thumb_up, -417865);
+            this.likeIcon = actionIcon(R.drawable.ic_thumb_up, RAIL_ICON);
             this.coinIcon = new CoinStateView(context);
-            this.favoriteIcon = actionIcon(R.drawable.ic_star, -348800);
+            this.coinIcon.setNeutralColor(RAIL_ICON);
+            this.favoriteIcon = actionIcon(R.drawable.ic_star, RAIL_ICON);
             this.likeValue = actionValue();
             this.coinValue = actionValue();
             this.favoriteValue = actionValue();
@@ -1551,7 +1567,7 @@ final class ImmersiveFeedView extends FrameLayout {
             this.rail.addView(likeGroup, statParams());
             this.rail.addView(coinGroup, statParams());
             this.rail.addView(favGroup, statParams());
-            this.shareIcon = actionIcon(R.drawable.ic_share, -1);
+            this.shareIcon = actionIcon(R.drawable.ic_share, RAIL_ICON);
             TextView shareText = actionValue();
             shareText.setText("分享");
             this.shareGroup = actionGroup(this.shareIcon, shareText, 26);
@@ -1562,6 +1578,20 @@ final class ImmersiveFeedView extends FrameLayout {
                 }
             });
             this.rail.addView(this.shareGroup, statParams());
+            ImageView commentIcon = actionIcon(R.drawable.ic_comment_bubble, RAIL_ICON);
+            this.commentValue = actionValue();
+            this.commentValue.setText("评论");
+            this.commentGroup = actionGroup(commentIcon, this.commentValue, 28);
+            this.commentGroup.setContentDescription("评论");
+            this.commentGroup.setOnClickListener(new View.OnClickListener() {
+                @Override // android.view.View.OnClickListener
+                public final void onClick(View view) {
+                    if (ImmersivePageView.this.onComments != null) {
+                        ImmersivePageView.this.onComments.run();
+                    }
+                }
+            });
+            this.rail.addView(this.commentGroup, statParams());
             this.pauseGlyph = new FrostedGlyphView(context);
             this.pauseGlyph.setFrameSource(this.liveBackdrop);
             this.pauseGlyph.setVisibility(8);
@@ -1691,6 +1721,9 @@ final class ImmersiveFeedView extends FrameLayout {
             placeCenter(this.coinGroup, (gap * 2) + avatarCenterY);
             placeCenter(this.favoriteGroup, favoriteCenterY);
             placeCenter(this.shareGroup, shareCenterY);
+            int commentHeight = Math.max(NativeTheme.dp(getContext(), 40.0f), this.commentGroup.getHeight());
+            int commentCenterY = shareCenterY + (shareHeight / 2) + NativeTheme.dp(getContext(), 8.0f) + (commentHeight / 2);
+            placeCenter(this.commentGroup, commentCenterY);
             FrameLayout.LayoutParams ownerParams = (FrameLayout.LayoutParams) this.owner.getLayoutParams();
             int ownerBottom = (height - titleTop) + NativeTheme.dp(getContext(), 4.0f);
             if (ownerParams.bottomMargin != ownerBottom) {
@@ -1715,6 +1748,10 @@ final class ImmersiveFeedView extends FrameLayout {
         void setPageTapActions(Runnable open, Runnable toggle) {
             this.onPageTap = open;
             this.onPageDoubleTap = toggle;
+        }
+
+        void setCommentAction(Runnable value) {
+            this.onComments = value;
         }
 
         void setSpeedActions(Runnable start, Runnable end) {
@@ -1821,6 +1858,7 @@ final class ImmersiveFeedView extends FrameLayout {
                 this.likeCount = item.like;
                 this.coinCount = item.coin;
                 this.favoriteCount = item.favorite;
+                this.commentCount = item.reply;
                 this.actionStateLoaded = false;
                 this.actionStateLoading = false;
                 this.actionRevision++;
@@ -1831,6 +1869,7 @@ final class ImmersiveFeedView extends FrameLayout {
                 this.likeCount = item.like;
                 this.coinCount = item.coin;
                 this.favoriteCount = item.favorite;
+                this.commentCount = item.reply;
             }
             this.title.setText(item.title);
             String count = (item.playText == null || item.playText.isEmpty()) ? NativeTheme.count(item.play) : item.playText;
@@ -1902,6 +1941,7 @@ final class ImmersiveFeedView extends FrameLayout {
                     this.likeCount = stat2.optLong("like", this.likeCount);
                     this.coinCount = stat2.optLong("coin", this.coinCount);
                     this.favoriteCount = stat2.optLong("favorite", this.favoriteCount);
+                    this.commentCount = stat2.optLong("reply", this.commentCount);
                 }
                 this.liked = info.optBoolean("liked", false);
                 this.faved = info.optBoolean("faved", false);
@@ -1949,16 +1989,19 @@ final class ImmersiveFeedView extends FrameLayout {
 
         private void updateActionUI(boolean animatedCoin) {
             this.likeIcon.setImageResource(this.liked ? R.drawable.ic_thumb_up_filled : R.drawable.ic_thumb_up);
-            this.likeIcon.setColorFilter(this.liked ? ActionMotion.LIKE_PINK : -1);
+            this.likeIcon.setColorFilter(this.liked ? ActionMotion.LIKE_PINK : RAIL_ICON);
             this.coinIcon.setCoins(this.userCoins, animatedCoin);
             this.favoriteIcon.setImageResource(this.faved ? R.drawable.ic_star_filled : R.drawable.ic_star);
-            this.favoriteIcon.setColorFilter(this.faved ? ActionMotion.ACTIVE_GOLD : -1);
+            this.favoriteIcon.setColorFilter(this.faved ? ActionMotion.ACTIVE_GOLD : RAIL_ICON);
             if (this.shareIcon != null) {
-                this.shareIcon.setColorFilter(-1);
+                this.shareIcon.setColorFilter(RAIL_ICON);
             }
             this.likeValue.setText(NativeTheme.count(this.likeCount));
             this.coinValue.setText(NativeTheme.count(this.coinCount));
             this.favoriteValue.setText(NativeTheme.count(this.favoriteCount));
+            if (this.commentValue != null) {
+                this.commentValue.setText(this.commentCount > 0 ? NativeTheme.count(this.commentCount) : "评论");
+            }
         }
 
         private void toggleLike() {

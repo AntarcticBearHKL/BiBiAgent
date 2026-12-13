@@ -3560,6 +3560,10 @@ final class PlayerOverlay extends FrameLayout {
         }
     }
 
+    void openCommentsTab() {
+        selectTab(1);
+    }
+
     private void selectTab(int index) {
         if (index < 0 || index > 3) {
             return;
