@@ -96,7 +96,6 @@ final class PlayerOverlay extends FrameLayout {
     private final ImageButton quickSideLyingButton;
     private final TextView quickSideLyingLabel;
     private final ImageButton fullscreenButton;
-    private final ImageButton fullscreenButtonLeft;
     private boolean quickBarVisible;
     private final CookieStore cookies;
     private final ImageView coverBackdrop;
@@ -809,12 +808,6 @@ final class PlayerOverlay extends FrameLayout {
         fullscreenParams.rightMargin = NativeTheme.dp(context, 10.0f);
         fullscreenParams.bottomMargin = NativeTheme.dp(context, 10.0f);
         this.videoStage.addView(this.fullscreenButton, fullscreenParams);
-        this.fullscreenButtonLeft = createFullscreenButton();
-        FrameLayout.LayoutParams fullscreenLeftParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 44.0f), NativeTheme.dp(context, 44.0f));
-        fullscreenLeftParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
-        fullscreenLeftParams.leftMargin = NativeTheme.dp(context, 10.0f);
-        fullscreenLeftParams.bottomMargin = NativeTheme.dp(context, 10.0f);
-        this.videoStage.addView(this.fullscreenButtonLeft, fullscreenLeftParams);
         updateFullscreenButton();
         this.grid = new GridProgressView(context);
         LinearLayout.LayoutParams gridParams = new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 18.0f));
@@ -2962,9 +2955,6 @@ final class PlayerOverlay extends FrameLayout {
                 if (PlayerOverlay.this.fullscreenButton != null) {
                     PlayerOverlay.this.fullscreenButton.setVisibility(8);
                 }
-                if (PlayerOverlay.this.fullscreenButtonLeft != null) {
-                    PlayerOverlay.this.fullscreenButtonLeft.setVisibility(8);
-                }
                 if (PlayerOverlay.this.portraitFullscreen) {
                     PlayerOverlay.this.exitPortraitFullscreen();
                 } else {
@@ -2976,7 +2966,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void updateFullscreenButton() {
-        if (this.fullscreenButton == null || this.fullscreenButtonLeft == null) {
+        if (this.fullscreenButton == null) {
             return;
         }
         boolean show = !this.landscapeStage && !this.closing && !this.destroyed
@@ -2986,9 +2976,6 @@ final class PlayerOverlay extends FrameLayout {
         this.fullscreenButton.setImageResource(icon);
         this.fullscreenButton.setContentDescription(description);
         this.fullscreenButton.setVisibility(show ? 0 : 8);
-        this.fullscreenButtonLeft.setImageResource(icon);
-        this.fullscreenButtonLeft.setContentDescription(description);
-        this.fullscreenButtonLeft.setVisibility(show ? 0 : 8);
     }
 
     private void showQuickBar() {
@@ -4143,7 +4130,7 @@ final class PlayerOverlay extends FrameLayout {
             if (!this.landscapeStage && this.fullscreenButton.getVisibility() == 0
                 && this.videoBottomPx > 0
                 && y >= this.videoBottomPx - NativeTheme.dp(getContext(), 64.0f) && y <= this.videoBottomPx
-                && (x <= NativeTheme.dp(getContext(), 64.0f) || x >= getWidth() - NativeTheme.dp(getContext(), 64.0f))) {
+                && x >= getWidth() - NativeTheme.dp(getContext(), 64.0f)) {
                 return false;
             }
             if (!this.landscapeStage && !this.portraitFullscreen && y > this.videoBottomPx && inEdgeGestureLane(x)) {
@@ -4234,7 +4221,6 @@ final class PlayerOverlay extends FrameLayout {
             this.videoBackdrop.setVisibility(8);
             this.coverBackdrop.setVisibility(8);
             this.fullscreenButton.setVisibility(8);
-            this.fullscreenButtonLeft.setVisibility(8);
             setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
             return;
         }
