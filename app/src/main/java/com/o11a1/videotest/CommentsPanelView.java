@@ -31,6 +31,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -429,7 +430,7 @@ final class CommentsPanelView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void toggleReplies(CommentItem item) {
-        if (item == null || item.rpid <= 0 || item.rcount <= 0) {
+        if (item == null || item.rpid <= 0) {
             return;
         }
         Haptics.tap(this);
@@ -445,12 +446,21 @@ final class CommentsPanelView extends FrameLayout {
             return;
         }
         if (state.pendingExpand) {
+            RecyclerView.ViewHolder pendingHolder = this.list.findViewHolderForItemId(item.rpid);
+            if (pendingHolder instanceof CommentHolder) {
+                ((CommentHolder) pendingHolder).row.setReplyLoading(true);
+            }
             return;
         }
-        if (state.loadedOnce) {
+        if (state.loadedOnce && !state.items.isEmpty()) {
             state.expanded = true;
             commitRowChange(item.rpid);
             return;
+        }
+        if (state.loadedOnce) {
+            state.loadedOnce = false;
+            state.nextPage = 1;
+            state.hasMore = true;
         }
         state.pendingExpand = true;
         state.expanded = true;
@@ -460,6 +470,7 @@ final class CommentsPanelView extends FrameLayout {
             ((CommentHolder) holder).row.setReplyLoading(true);
         }
         if (!state.loading) {
+            Toast.makeText(this.context, "正在加载回复…", Toast.LENGTH_SHORT).show();
             fetchReplyPage(item.rpid, 1, true);
         }
     }
@@ -566,6 +577,9 @@ final class CommentsPanelView extends FrameLayout {
         }
         current.pendingExpand = false;
         if (value == null || !value.optBoolean("ok", false)) {
+            if (!prefetch) {
+                Toast.makeText(this.context, "回复加载失败，请重试", Toast.LENGTH_SHORT).show();
+            }
             if (current.items.isEmpty()) {
                 current.hasMore = false;
                 current.expanded = false;
@@ -614,6 +628,9 @@ final class CommentsPanelView extends FrameLayout {
         current.exhausted = !current.hasMore;
         if (current.visible == 0 && !current.items.isEmpty()) {
             current.visible = Math.min(5, current.items.size());
+        }
+        if (wantsExpand && !prefetch && current.items.isEmpty()) {
+            Toast.makeText(this.context, "没有加载到回复", Toast.LENGTH_SHORT).show();
         }
         if (wantsExpand || !prefetch) {
             commitRowChange(rpid);
@@ -969,7 +986,6 @@ final class CommentsPanelView extends FrameLayout {
                     return;
                 }
                 final CommentItem item = row.item;
-                CommentsPanelView.this.prefetchReplies(item);
                 ((CommentHolder) holder).row.setItem(item, (ReplyState) CommentsPanelView.this.replyStates.get(Long.valueOf(item.rpid)), new RunnableAction() {
         final CommentAdapter f$0 = CommentAdapter.this; // from class: com.o11a1.videotest.CommentsPanelView$CommentAdapter$$ExternalSyntheticLambda4
                     @Override // com.o11a1.videotest.CommentsPanelView.RunnableAction
