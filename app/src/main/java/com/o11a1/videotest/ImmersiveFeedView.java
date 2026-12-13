@@ -1526,7 +1526,7 @@ final class ImmersiveFeedView extends FrameLayout {
             GradientDrawable ringBg = new GradientDrawable();
             ringBg.setShape(1);
             ringBg.setColor(0);
-            ringBg.setStroke(Math.max(1, Math.round(NativeTheme.dp(context, 1.5f))), RAIL_ICON);
+            ringBg.setStroke(Math.max(1, Math.round(NativeTheme.dp(context, 1.5f))), -419430401);
             avatarRing.setBackground(ringBg);
             avatarRing.setClickable(false);
             this.avatarBox.addView(avatarRing, new FrameLayout.LayoutParams(NativeTheme.dp(context, 50.0f), NativeTheme.dp(context, 50.0f)));
@@ -1578,7 +1578,7 @@ final class ImmersiveFeedView extends FrameLayout {
                 }
             });
             this.rail.addView(this.shareGroup, statParams());
-            ImageView commentIcon = actionIcon(R.drawable.ic_comment_bubble, RAIL_ICON);
+            ImageView commentIcon = actionIcon(R.drawable.ic_player_danmaku, RAIL_ICON);
             this.commentValue = actionValue();
             this.commentValue.setText("评论");
             this.commentGroup = actionGroup(commentIcon, this.commentValue, 28);
