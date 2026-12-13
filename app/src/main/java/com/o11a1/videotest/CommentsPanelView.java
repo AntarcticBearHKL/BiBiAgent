@@ -452,11 +452,18 @@ final class CommentsPanelView extends FrameLayout {
         if (item == null || item.rpid <= 0) {
             return;
         }
-        Haptics.tap(this);
         ReplyState state = this.replyStates.get(Long.valueOf(item.rpid));
+        int total = item.rcount;
+        if (state != null) {
+            total = Math.max(total, state.total);
+        }
+        if (total <= 0 && (state == null || state.items.isEmpty())) {
+            return;
+        }
+        Haptics.tap(this);
         if (state == null) {
             state = new ReplyState();
-            state.total = item.rcount;
+            state.total = total;
             this.replyStates.put(Long.valueOf(item.rpid), state);
         }
         if (state.expanded) {
@@ -2101,7 +2108,6 @@ final class CommentsPanelView extends FrameLayout {
                     setLayoutParams(rowParams);
                 }
             }
-            this.onToggle = toggle;
             this.name.setText((item.user == null || item.user.isEmpty()) ? "用户" : item.user);
             this.location.setText(normalizeLocation(item.location));
             this.message.setText(CommentText.build(getContext(), item.message, item.emotes, 20, this.message));
@@ -2118,6 +2124,8 @@ final class CommentsPanelView extends FrameLayout {
             if (state != null) {
                 total = Math.max(total, state.total);
             }
+            boolean expandable = total > 0 || (state != null && (!state.items.isEmpty() || state.expanded));
+            this.onToggle = expandable ? toggle : null;
             this.replyCount.setText(" " + NativeTheme.count(total));
             this.replyCount.setTextColor(NativeTheme.tertiary(getContext()));
             boolean loading = state != null && state.userLoading;
