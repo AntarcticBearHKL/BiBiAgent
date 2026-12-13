@@ -1323,11 +1323,12 @@ final class PlayerOverlay extends FrameLayout {
         if (aspect <= 0.15f || aspect >= 8.0f) {
             aspect = 1.7777778f;
         }
+        int sixteenNine = Math.max(1, Math.round((width * 9.0f) / 16.0f));
         int natural = Math.max(1, Math.round(width / aspect));
+        int videoHeight = aspect >= 1.768f ? natural : sixteenNine;
         int available = Math.max(1, height - this.statusInset);
-        int max = Math.max(1, Math.round(available * 0.62f));
         int min = Math.max(1, NativeTheme.dp(getContext(), 150.0f));
-        return Math.max(1, Math.min(Math.max(natural, min), max));
+        return Math.max(1, Math.min(Math.max(videoHeight, min), available));
     }
 
     private void updateBackdropCapture() {
