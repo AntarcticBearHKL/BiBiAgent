@@ -149,6 +149,7 @@ final class BiliExtras {
                     row.put("progress", progress);
                     row.put("play", 0);
                     row.put("playText", "");
+                    row.put("pubdate", item.optLong("view_at", 0L));
                     row.put("meta", owner + (durationSec > 0
                         ? " · 看到 " + duration(progress) + " / " + duration(durationSec)
                         : ""));

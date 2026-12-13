@@ -58,6 +58,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private boolean playerOpening;
     private OrientationEventListener playerOrientationListener;
     private Dialog profileDialog;
+    private Dialog profileHiddenForPlayer;
     private FrameLayout root;
     private boolean searchVisible;
     private ImageButton settingsButton;
@@ -719,7 +720,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.playerOpening = true;
             this.root.performHapticFeedback(1);
             if (this.profileDialog != null && this.profileDialog.isShowing()) {
-                this.profileDialog.dismiss();
+                this.profileDialog.hide();
+                this.profileHiddenForPlayer = this.profileDialog;
             }
             if (this.overlay != null) {
                 closeOverlay(false);
@@ -855,6 +857,16 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         } else {
             view.destroy();
             Log.i("O11A1Back", "closeOverlay destroyed view");
+        }
+        if (allowHandback && this.profileHiddenForPlayer != null && this.profileHiddenForPlayer == this.profileDialog) {
+            Dialog dialog = this.profileHiddenForPlayer;
+            this.profileHiddenForPlayer = null;
+            try {
+                if (!dialog.isShowing()) {
+                    dialog.show();
+                }
+            } catch (Throwable th) {
+            }
         }
         Log.i("O11A1Back", "closeOverlay end");
     }

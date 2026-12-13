@@ -28,6 +28,7 @@ final class ModuleItem {
     long time = 0;
     long play = 0;
     String playText = "";
+    long pubdate = 0;
     int progressSec = 0;
 
     enum Kind {
@@ -55,6 +56,7 @@ final class ModuleItem {
         item.duration = json.optString("duration", "00:00");
         item.play = json.optLong("play", 0L);
         item.playText = json.optString("playText", "");
+        item.pubdate = json.optLong("pubdate", 0L);
         item.progressSec = json.optInt(NotificationCompat.CATEGORY_PROGRESS, 0);
         return item;
     }
@@ -141,6 +143,7 @@ final class ModuleItem {
         video.duration = this.duration;
         video.play = this.play;
         video.playText = this.playText;
+        video.pubdate = this.pubdate;
         video.roomId = this.roomId;
         video.epId = this.epId;
         video.live = this.kind == Kind.LIVE;

@@ -23,6 +23,7 @@ final class ModuleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
     private static final int TYPE_MESSAGE = 2;
     private final Context context;
     private final int horizontalPadding;
+    private final boolean videoRowStyle;
     private final List<ModuleItem> items = new ArrayList();
     private final OnClick onClick;
 
@@ -30,9 +31,10 @@ final class ModuleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
         void onClick(ModuleItem moduleItem, View view);
     }
 
-    ModuleAdapter(Context context, int horizontalPadding, OnClick onClick) {
+    ModuleAdapter(Context context, int horizontalPadding, boolean videoRowStyle, OnClick onClick) {
         this.context = context;
         this.horizontalPadding = horizontalPadding;
+        this.videoRowStyle = videoRowStyle;
         this.onClick = onClick;
     }
 
@@ -69,6 +71,13 @@ final class ModuleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             row.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
             return new MessageHolder(row);
         }
+        if (this.videoRowStyle) {
+            VideoRowView row = new VideoRowView(this.context);
+            RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(-1, -2);
+            params.topMargin = NativeTheme.dp(this.context, 6.0f);
+            row.setLayoutParams(params);
+            return new VideoRowHolder(row);
+        }
         MediaRow row2 = new MediaRow(this.context, this.horizontalPadding);
         row2.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
         return new MediaHolder(row2);
@@ -84,6 +93,17 @@ final class ModuleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 @Override // android.view.View.OnClickListener
                 public final void onClick(View view) {
                     this.f$0.lambda$onBindViewHolder$0(item, holder, view);
+                }
+            });
+        } else if (holder instanceof VideoRowHolder) {
+            final VideoRowHolder video = (VideoRowHolder) holder;
+            video.row.setItem(item.toVideo(), new Runnable() {
+                @Override // java.lang.Runnable
+                public final void run() {
+                    Haptics.tap(video.row);
+                    if (ModuleAdapter.this.onClick != null) {
+                        ModuleAdapter.this.onClick.onClick(item, video.row);
+                    }
                 }
             });
         } else {
@@ -124,6 +144,15 @@ final class ModuleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
         final MediaRow row;
 
         MediaHolder(MediaRow row) {
+            super(row);
+            this.row = row;
+        }
+    }
+
+    static final class VideoRowHolder extends RecyclerView.ViewHolder {
+        final VideoRowView row;
+
+        VideoRowHolder(VideoRowView row) {
             super(row);
             this.row = row;
         }

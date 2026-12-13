@@ -179,8 +179,8 @@ final class ModuleView extends FrameLayout {
             this.list.setVerticalScrollBarEnabled(false);
             this.list.setHorizontalScrollBarEnabled(false);
         }
-        int rowPadding = NativeTheme.dp(context, isHistoryStyle() ? 10.0f : 16.0f);
-        this.adapter = new ModuleAdapter(context, rowPadding, new ModuleAdapter.OnClick() {
+        int rowPadding = NativeTheme.dp(context, isHistoryStyle() ? 0.0f : 16.0f);
+        this.adapter = new ModuleAdapter(context, rowPadding, isHistoryStyle(), new ModuleAdapter.OnClick() {
         final ModuleView f$0 = ModuleView.this; // from class: com.o11a1.videotest.ModuleView$$ExternalSyntheticLambda5
             @Override // com.o11a1.videotest.ModuleAdapter.OnClick
             public final void onClick(ModuleItem moduleItem, View view) {
@@ -203,7 +203,9 @@ final class ModuleView extends FrameLayout {
         int headerHeight = embedded ? NativeTheme.dp(context, 56.0f) + filterHeight : TopBlur.insetTop(this) + NativeTheme.dp(context, 58.0f) + filterHeight;
         listParams.topMargin = 0;
         this.list.setClipToPadding(false);
-        this.list.setPadding(0, isHistoryStyle() ? NativeTheme.dp(context, 8.0f) + headerHeight : headerHeight, 0, embedded ? NativeTheme.dp(context, 96.0f) : 0);
+        int historySide = isHistoryStyle() ? NativeTheme.dp(context, 10.0f) : 0;
+        int historyBottom = isHistoryStyle() ? NativeTheme.dp(context, 24.0f) : (embedded ? NativeTheme.dp(context, 96.0f) : 0);
+        this.list.setPadding(historySide, headerHeight, historySide, historyBottom);
         FrameLayout contentHost = new FrameLayout(context);
         contentHost.setBackgroundColor(NativeTheme.background(context));
         contentHost.addView(this.list, listParams);

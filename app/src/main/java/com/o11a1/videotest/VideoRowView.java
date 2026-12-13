@@ -12,7 +12,7 @@ import com.bumptech.glide.Glide;
 
 /* Shared video row used by the player recommendations and search results. */
 final class VideoRowView extends LinearLayout {
-    private final ImageView cover;
+    final ImageView cover;
     private final TextView duration;
     private final TextView fresh;
     private final TextView owner;

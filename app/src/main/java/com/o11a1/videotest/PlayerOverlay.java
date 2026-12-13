@@ -8,6 +8,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -16,6 +17,7 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -44,6 +46,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.MimeTypes;
@@ -150,6 +153,7 @@ final class PlayerOverlay extends FrameLayout {
     private float landscapeVolumeStartFraction;
     private float landscapeVolumeTarget;
     private boolean landscapeVolumeChanged;
+    private boolean brightnessPermissionAsked;
     private long lastEpisodesRefreshAt;
     private long lastHistoryReportAt;
     private long lastLiveSeekAt;
@@ -2382,6 +2386,13 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private float currentBrightness() {
+        Context context = getContext();
+        if (Settings.System.canWrite(context)) {
+            try {
+                return Math.max(0.04f, Math.min(1.0f, Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255.0f));
+            } catch (Throwable th) {
+            }
+        }
         Activity host = activity();
         if (host != null) {
             float value = host.getWindow().getAttributes().screenBrightness;
@@ -2390,7 +2401,7 @@ final class PlayerOverlay extends FrameLayout {
             }
         }
         try {
-            return Settings.System.getInt(getContext().getContentResolver(), "screen_brightness", 128) / 255.0f;
+            return Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255.0f;
         } catch (Throwable th) {
             return 0.5f;
         }
@@ -2423,13 +2434,47 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void applyBrightness(float value) {
+        float clamped = Math.max(0.04f, Math.min(1.0f, value));
+        Context context = getContext();
+        if (Settings.System.canWrite(context)) {
+            try {
+                Settings.System.putInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                Settings.System.putInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, Math.max(1, Math.min(255, Math.round(clamped * 255.0f))));
+                Activity host = activity();
+                if (host != null && host.getWindow().getAttributes().screenBrightness >= 0.0f) {
+                    WindowManager.LayoutParams params = host.getWindow().getAttributes();
+                    params.screenBrightness = -1.0f;
+                    host.getWindow().setAttributes(params);
+                }
+                return;
+            } catch (Throwable th) {
+            }
+        }
         Activity host = activity();
         if (host == null) {
             return;
         }
         WindowManager.LayoutParams params = host.getWindow().getAttributes();
-        params.screenBrightness = Math.max(0.04f, Math.min(1.0f, value));
+        params.screenBrightness = clamped;
         host.getWindow().setAttributes(params);
+    }
+
+    private void requestBrightnessPermission() {
+        Context context = getContext();
+        if (Settings.System.canWrite(context) || this.brightnessPermissionAsked) {
+            return;
+        }
+        Activity host = activity();
+        if (host == null) {
+            return;
+        }
+        this.brightnessPermissionAsked = true;
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + host.getPackageName()));
+            host.startActivity(intent);
+            Toast.makeText(context, "允许修改系统设置后，亮度调节才会保存到系统", Toast.LENGTH_LONG).show();
+        } catch (Throwable th) {
+        }
     }
 
     private AudioManager audioManager() {
@@ -3286,8 +3331,7 @@ final class PlayerOverlay extends FrameLayout {
                                     if (step != audio.getStreamVolume(3)) {
                                         audio.setStreamVolume(3, step, 0);
                                     }
-                                    float residual = step > 0 ? target / (step / (float) max) : 0.0f;
-                                    this.engine.setVolume(Math.max(0.0f, Math.min(1.0f, residual)));
+                                    this.engine.setVolume(1.0f);
                                     this.landscapeVolumeTarget = target;
                                     this.landscapeVolumeChanged = true;
                                     showLandscapeValue(Math.round(target * 100.0f));
@@ -4283,12 +4327,14 @@ final class PlayerOverlay extends FrameLayout {
         if (startX < width / 3.0f) {
             this.landscapeControlType = 1;
             this.landscapeControlStart = currentBrightness();
+            requestBrightnessPermission();
         } else if (startX > (width * 2.0f) / 3.0f) {
             this.landscapeControlType = 2;
             AudioManager audio = audioManager();
             this.landscapeVolumeStart = audio == null ? 0 : audio.getStreamVolume(3);
-            this.landscapeVolumeStartFraction = audio == null ? 0.0f : (this.landscapeVolumeStart / (float) Math.max(1, audio.getStreamMaxVolume(3))) * this.engine.volume();
+            this.landscapeVolumeStartFraction = audio == null ? 0.0f : this.landscapeVolumeStart / (float) Math.max(1, audio.getStreamMaxVolume(3));
             this.landscapeVolumeChanged = false;
+            this.engine.setVolume(1.0f);
         }
     }
 

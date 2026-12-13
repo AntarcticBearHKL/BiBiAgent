@@ -192,6 +192,7 @@ final class VideoListView extends FrameLayout {
         this.list = new RecyclerView(context);
         this.list.setLayoutManager(new LinearLayoutManager(context));
         this.list.setClipToPadding(false);
+        this.list.setPadding(NativeTheme.dp(context, 10.0f), 0, NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 24.0f));
         this.adapter = new VideoRowAdapter(context, new VideoRowAdapter.OnClick() {
         final VideoListView f$0 = VideoListView.this; // from class: com.o11a1.videotest.VideoListView$$ExternalSyntheticLambda2
             @Override // com.o11a1.videotest.VideoRowAdapter.OnClick
