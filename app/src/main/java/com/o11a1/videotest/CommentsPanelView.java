@@ -31,7 +31,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -470,7 +469,6 @@ final class CommentsPanelView extends FrameLayout {
             ((CommentHolder) holder).row.setReplyLoading(true);
         }
         if (!state.loading) {
-            Toast.makeText(this.context, "正在加载回复…", Toast.LENGTH_SHORT).show();
             fetchReplyPage(item.rpid, 1, true);
         }
     }
@@ -577,9 +575,6 @@ final class CommentsPanelView extends FrameLayout {
         }
         current.pendingExpand = false;
         if (value == null || !value.optBoolean("ok", false)) {
-            if (!prefetch) {
-                Toast.makeText(this.context, "回复加载失败，请重试", Toast.LENGTH_SHORT).show();
-            }
             if (current.items.isEmpty()) {
                 current.hasMore = false;
                 current.expanded = false;
@@ -628,9 +623,6 @@ final class CommentsPanelView extends FrameLayout {
         current.exhausted = !current.hasMore;
         if (current.visible == 0 && !current.items.isEmpty()) {
             current.visible = Math.min(5, current.items.size());
-        }
-        if (wantsExpand && !prefetch && current.items.isEmpty()) {
-            Toast.makeText(this.context, "没有加载到回复", Toast.LENGTH_SHORT).show();
         }
         if (wantsExpand || !prefetch) {
             commitRowChange(rpid);
