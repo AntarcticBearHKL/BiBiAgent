@@ -1319,10 +1319,15 @@ final class PlayerOverlay extends FrameLayout {
     private int baseVideoHeight() {
         int width = Math.max(1, getWidth());
         int height = Math.max(1, getHeight());
-        int videoHeight = Math.round((width * 9.0f) / 16.0f);
-        int reserved = NativeTheme.dp(getContext(), 120.0f);
-        int max = Math.max(1, (height - this.statusInset) - reserved);
-        return Math.max(1, Math.min(videoHeight, max));
+        float aspect = this.videoAspect;
+        if (aspect <= 0.15f || aspect >= 8.0f) {
+            aspect = 1.7777778f;
+        }
+        int natural = Math.max(1, Math.round(width / aspect));
+        int available = Math.max(1, height - this.statusInset);
+        int max = Math.max(1, Math.round(available * 0.62f));
+        int min = Math.max(1, NativeTheme.dp(getContext(), 150.0f));
+        return Math.max(1, Math.min(Math.max(natural, min), max));
     }
 
     private void updateBackdropCapture() {
@@ -1357,14 +1362,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private int[] videoSizeForStage(int stageWidth, int stageHeight) {
-        int[] size = fittedVideoSize(stageWidth, stageHeight);
-        if (!this.landscapeStage && !this.portraitFullscreen) {
-            size[0] = stageWidth;
-            if (this.videoAspect > 0.15f && this.videoAspect < 8.0f) {
-                size[1] = Math.max(1, Math.round(stageWidth / this.videoAspect));
-            }
-        }
-        return size;
+        return fittedVideoSize(stageWidth, stageHeight);
     }
 
     private int[] fittedVideoSize(int stageWidth, int stageHeight) {
