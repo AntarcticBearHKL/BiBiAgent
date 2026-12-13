@@ -2944,7 +2944,7 @@ final class PlayerOverlay extends FrameLayout {
     private ImageButton createFullscreenButton() {
         ImageButton button = new ImageButton(getContext());
         button.setBackgroundColor(0);
-        button.setColorFilter(-1);
+        button.setImageTintList(null);
         button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         int padding = NativeTheme.dp(getContext(), 10.0f);
         button.setPadding(padding, padding, padding, padding);
