@@ -536,6 +536,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             case "history":
                 openHomeModuleView(ModuleView.Type.HISTORY, "历史", R.drawable.ic_nav_history);
                 break;
+            case "watch_later":
+                openHomeModuleView(ModuleView.Type.WATCH_LATER, "稍后", R.drawable.ic_nav_watch_later);
+                break;
             case "settings":
                 showSettings();
                 break;
@@ -821,7 +824,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.moduleView != null) {
             this.tabBar.setHidden(true, false);
         } else {
-            this.tabBar.setHidden(this.toolbarHidden, false);
+            this.tabBar.setHidden(this.toolbarHidden || (this.feed != null && this.feed.isSearchOpen()), false);
         }
         if (this.feed != null && this.currentView == this.feed) {
             this.feed.onResumeFeed();
@@ -1576,12 +1579,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             closeModuleView();
             return;
         }
-        if (this.feed != null && this.feed.isSearchOpen()) {
-            this.feed.closeSearchFromHost();
-            return;
-        }
         if (this.overlay != null) {
             this.overlay.handleSystemBack();
+            return;
+        }
+        if (this.feed != null && this.feed.isSearchOpen()) {
+            this.feed.closeSearchFromHost();
             return;
         }
         if (this.currentView instanceof SettingsHomeView && ((SettingsHomeView) this.currentView).handleBack()) {
@@ -1615,12 +1618,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             closeModuleView();
             return;
         }
-        if (this.feed != null && this.feed.isSearchOpen()) {
-            this.feed.closeSearchFromHost();
-            return;
-        }
         if (this.overlay != null) {
             this.overlay.handleSystemBack();
+            return;
+        }
+        if (this.feed != null && this.feed.isSearchOpen()) {
+            this.feed.closeSearchFromHost();
             return;
         }
         if (this.currentView instanceof SettingsHomeView && ((SettingsHomeView) this.currentView).handleBack()) {

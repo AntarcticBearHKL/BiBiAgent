@@ -175,6 +175,62 @@ final class BiliExtras {
         return out;
     }
 
+    JSONObject watchLater(int page) {
+        if (!cookies.loggedIn()) return needLogin("登录后查看稍后再看");
+        JSONObject out = new JSONObject();
+        try {
+            JSONObject json = fetch("https://api.bilibili.com/x/v2/history/toview");
+            int code = json.optInt("code", -1);
+            if (code == -101) return needLogin("登录后查看稍后再看");
+            if (code != 0) return apiFailure(code, json.optString("message", "稍后再看接口不可用"));
+            JSONObject data = json.optJSONObject("data");
+            JSONArray list = data == null ? null : data.optJSONArray("list");
+            JSONArray items = new JSONArray();
+            if (list != null) {
+                for (int i = 0; i < list.length(); i += 1) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item == null) continue;
+                    JSONObject owner = item.optJSONObject("owner");
+                    JSONObject stats = item.optJSONObject("stat");
+                    int durationSec = item.optInt("duration", 0);
+                    int progress = item.optInt("progress", 0);
+                    String ownerName = owner == null ? "UP 主" : strip(owner.optString("name", "UP 主"));
+                    String meta = ownerName;
+                    if (durationSec > 0) {
+                        meta += progress > 0
+                            ? " · 看到 " + duration(progress) + " / " + duration(durationSec)
+                            : " · 时长 " + duration(durationSec);
+                    }
+                    JSONObject row = new JSONObject();
+                    row.put("bvid", item.optString("bvid", ""));
+                    row.put("aid", item.optLong("aid", 0));
+                    row.put("cid", item.optLong("cid", 0));
+                    row.put("mid", owner == null ? 0 : owner.optLong("mid", 0));
+                    row.put("title", strip(item.optString("title", "视频")));
+                    row.put("pic", https(item.optString("pic", "")));
+                    row.put("owner", ownerName);
+                    row.put("duration", duration(durationSec));
+                    row.put("durationSec", durationSec);
+                    row.put("progress", progress);
+                    row.put("play", stats == null ? 0 : stats.optLong("view", 0));
+                    row.put("playText", "");
+                    row.put("meta", meta);
+                    items.put(row);
+                }
+            }
+            out.put("ok", true);
+            out.put("loggedIn", true);
+            out.put("items", items);
+            out.put("page", Math.max(1, page));
+            out.put("hasMore", false);
+            out.put("title", "稍后");
+            if (items.length() == 0) out.put("note", "暂无稍后再看");
+        } catch (Throwable error) {
+            out = error(error);
+        }
+        return out;
+    }
+
     JSONObject following(int page) {
         if (!cookies.loggedIn()) return needLogin("登录后查看关注动态");
         JSONObject out = new JSONObject();

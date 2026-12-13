@@ -297,7 +297,7 @@ final class MyView extends FrameLayout {
     }
 
     private void showContentModules() {
-        String[] items = {"热门", "排行", "番剧", "影视", "直播", "分区", "收藏", "历史", "关注", "动态", "消息", "会员中心", "养鱼", "我的主页"};
+        String[] items = {"热门", "排行", "番剧", "影视", "直播", "分区", "收藏", "稍后再看", "历史", "关注", "动态", "消息", "会员中心", "养鱼", "我的主页"};
         new AlertDialog.Builder(this.context).setTitle("内容模块").setItems(items, new DialogInterface.OnClickListener() {
         final MyView f$0 = MyView.this; // from class: com.o11a1.videotest.MyView$$ExternalSyntheticLambda11
             @Override // android.content.DialogInterface.OnClickListener
@@ -332,18 +332,21 @@ final class MyView extends FrameLayout {
                 this.host.openModule(ModuleView.Type.FAVORITES, 0L, "收藏");
                 break;
             case 7:
-                this.host.openModule(ModuleView.Type.HISTORY, 0L, "历史");
+                this.host.openModule(ModuleView.Type.WATCH_LATER, 0L, "稍后");
                 break;
             case 8:
-                this.host.openModule(ModuleView.Type.FOLLOWING, 0L, "关注");
+                this.host.openModule(ModuleView.Type.HISTORY, 0L, "历史");
                 break;
             case 9:
-                this.host.openModule(ModuleView.Type.DYNAMIC, 0L, "动态");
+                this.host.openModule(ModuleView.Type.FOLLOWING, 0L, "关注");
                 break;
             case 10:
-                this.host.openModule(ModuleView.Type.MESSAGES, 0L, "消息");
+                this.host.openModule(ModuleView.Type.DYNAMIC, 0L, "动态");
                 break;
             case 11:
+                this.host.openModule(ModuleView.Type.MESSAGES, 0L, "消息");
+                break;
+            case 12:
                 MemberView.show(this.context, this.extras, new Runnable() {
         final MyView f$0 = MyView.this; // from class: com.o11a1.videotest.MyView$$ExternalSyntheticLambda6
                     @Override // java.lang.Runnable
@@ -352,7 +355,7 @@ final class MyView extends FrameLayout {
                     }
                 });
                 break;
-            case 12:
+            case 13:
                 this.host.openFish();
                 break;
             default:

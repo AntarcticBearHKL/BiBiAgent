@@ -67,7 +67,8 @@ final class ModuleView extends FrameLayout {
         DYNAMIC,
         MESSAGES,
         SEASON,
-        SPACE
+        SPACE,
+        WATCH_LATER
     }
 
     ModuleView(Context context, BiliApi api, BiliExtras extras, Type type, long targetId, String title, Listener listener) {
@@ -124,7 +125,7 @@ final class ModuleView extends FrameLayout {
         titleRow.addView(back, new LinearLayout.LayoutParams(NativeTheme.dp(context, 44.0f), NativeTheme.dp(context, 44.0f)));
         this.titleView = new TextView(context);
         this.titleView.setText(this.initialTitle);
-        if (type == Type.HISTORY) {
+        if (isHistoryStyle()) {
             this.titleView.setVisibility(8);
         }
         this.titleView.setTextColor(NativeTheme.foreground(context));
@@ -174,11 +175,11 @@ final class ModuleView extends FrameLayout {
         this.list = new RecyclerView(context);
         this.list.setLayoutManager(new LinearLayoutManager(context));
         this.list.setClipToPadding(false);
-        if (type == Type.HISTORY) {
+        if (isHistoryStyle()) {
             this.list.setVerticalScrollBarEnabled(false);
             this.list.setHorizontalScrollBarEnabled(false);
         }
-        int rowPadding = NativeTheme.dp(context, type == Type.HISTORY ? 10.0f : 16.0f);
+        int rowPadding = NativeTheme.dp(context, isHistoryStyle() ? 10.0f : 16.0f);
         this.adapter = new ModuleAdapter(context, rowPadding, new ModuleAdapter.OnClick() {
         final ModuleView f$0 = ModuleView.this; // from class: com.o11a1.videotest.ModuleView$$ExternalSyntheticLambda5
             @Override // com.o11a1.videotest.ModuleAdapter.OnClick
@@ -202,7 +203,7 @@ final class ModuleView extends FrameLayout {
         int headerHeight = embedded ? NativeTheme.dp(context, 56.0f) + filterHeight : TopBlur.insetTop(this) + NativeTheme.dp(context, 58.0f) + filterHeight;
         listParams.topMargin = 0;
         this.list.setClipToPadding(false);
-        this.list.setPadding(0, type == Type.HISTORY ? NativeTheme.dp(context, 8.0f) + headerHeight : headerHeight, 0, embedded ? NativeTheme.dp(context, 96.0f) : 0);
+        this.list.setPadding(0, isHistoryStyle() ? NativeTheme.dp(context, 8.0f) + headerHeight : headerHeight, 0, embedded ? NativeTheme.dp(context, 96.0f) : 0);
         FrameLayout contentHost = new FrameLayout(context);
         contentHost.setBackgroundColor(NativeTheme.background(context));
         contentHost.addView(this.list, listParams);
@@ -266,6 +267,10 @@ final class ModuleView extends FrameLayout {
         if (this.context instanceof MainActivity) {
             ((MainActivity) this.context).setBottomBarHidden(hide);
         }
+    }
+
+    private boolean isHistoryStyle() {
+        return this.type == Type.HISTORY || this.type == Type.WATCH_LATER;
     }
 
     private int statusBar() {
@@ -394,6 +399,9 @@ final class ModuleView extends FrameLayout {
             case HISTORY:
                 value = this.extras.history(requestPage, requestCursor);
                 break;
+            case WATCH_LATER:
+                value = this.extras.watchLater(requestPage);
+                break;
             case FOLLOWING:
                 value = this.extras.following(requestPage);
                 break;
@@ -498,7 +506,7 @@ final class ModuleView extends FrameLayout {
         this.page++;
         this.status.setVisibility((rows.isEmpty() && this.adapter.itemCount() == 0) ? 0 : 8);
         if (rows.isEmpty() && this.adapter.itemCount() == 0) {
-            this.status.setText(this.type == Type.MESSAGES ? "暂无消息" : "暂无内容");
+            this.status.setText(this.type == Type.MESSAGES ? "暂无消息" : this.type == Type.WATCH_LATER ? "暂无稍后再看" : "暂无内容");
         }
     }
 

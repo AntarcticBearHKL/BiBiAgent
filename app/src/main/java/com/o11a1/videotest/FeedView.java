@@ -1459,9 +1459,6 @@ final class FeedView extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$ensureSearch$11(VideoItem item) {
         this.host.onOpenPlayer(item, null, null);
-        if (this.searchOpen) {
-            closeSearch(false);
-        }
     }
 
     void openSearchFromHost() {
@@ -1803,6 +1800,9 @@ final class FeedView extends FrameLayout {
     void onResumeFeed() {
         this.feedPaused = false;
         this.api.setBackgroundPrefetchPaused(false);
+        if (this.searchOpen) {
+            return;
+        }
         if (this.immersiveMode) {
             if (this.immersive != null) {
                 this.immersive.resume();
