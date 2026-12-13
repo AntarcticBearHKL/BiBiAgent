@@ -1899,6 +1899,7 @@ final class BiliExtras {
             out.put("title", strip(item.optString("title", "视频")));
             out.put("pic", https(item.optString("pic", item.optString("cover", ""))));
             out.put("owner", name);
+            out.put("ownerFace", https(owner == null ? "" : owner.optString("face", "")));
             out.put("duration", duration(item.optInt("duration", 0)));
             out.put("durationSec", item.optInt("duration", 0));
             out.put("pubdate", item.optLong("pubdate", 0));

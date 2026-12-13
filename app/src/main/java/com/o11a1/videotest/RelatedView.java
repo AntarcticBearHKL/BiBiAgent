@@ -37,6 +37,8 @@ final class RelatedView extends FrameLayout {
     private boolean swipeTracking;
 
     interface Listener {
+        void onOpenProfile(long mid);
+
         void onOpenVideo(VideoItem videoItem);
     }
 
@@ -98,7 +100,7 @@ final class RelatedView extends FrameLayout {
         headerBar.addView(headerLine, headerLineParams);
         this.stack = new LinearLayout(context);
         this.stack.setOrientation(1);
-        this.stack.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 4.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 16.0f));
+        this.stack.setPadding(0, NativeTheme.dp(context, 4.0f), 0, NativeTheme.dp(context, 16.0f));
         scroll.addView(this.stack, new FrameLayout.LayoutParams(-1, -2));
         this.status = new TextView(context);
         this.status.setText("正在加载推荐…");
@@ -224,7 +226,7 @@ final class RelatedView extends FrameLayout {
                 if (!video.bvid.isEmpty()) {
                     View view = videoRow(video);
                     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-                    params.topMargin = NativeTheme.dp(this.context, 6.0f);
+                    params.bottomMargin = NativeTheme.dp(this.context, 14.0f);
                     this.stack.addView(view, params);
                     if (i < 4) {
                         this.extras.prefetchPlay(video, NativeTheme.quality(this.context));
@@ -235,8 +237,16 @@ final class RelatedView extends FrameLayout {
     }
 
     private View videoRow(final VideoItem video) {
-        VideoRowView view = new VideoRowView(this.context);
-        view.setItem(video, new Runnable() {
+        HomeCardView view = new HomeCardView(this.context);
+        Runnable avatar = video.mid > 0 ? new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (RelatedView.this.listener != null) {
+                    RelatedView.this.listener.onOpenProfile(video.mid);
+                }
+            }
+        } : null;
+        view.setItem(video, avatar, new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
                 if (RelatedView.this.listener != null) {

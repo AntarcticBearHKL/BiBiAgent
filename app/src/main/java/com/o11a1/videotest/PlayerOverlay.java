@@ -4058,6 +4058,11 @@ final class PlayerOverlay extends FrameLayout {
             public final void onOpenVideo(VideoItem videoItem) {
                 this.f$0.openRelated(videoItem);
             }
+
+            @Override // com.o11a1.videotest.RelatedView.Listener
+            public final void onOpenProfile(long mid) {
+                this.f$0.openProfile(mid);
+            }
         });
         this.relatedView.setOnSwipeListener(new PlayerOverlay$$ExternalSyntheticLambda8(this));
         this.relatedView.setOnContentScrollListener(new PlayerOverlay$$ExternalSyntheticLambda11(this));
