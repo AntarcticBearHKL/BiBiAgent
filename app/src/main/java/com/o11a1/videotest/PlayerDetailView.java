@@ -1307,98 +1307,20 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
             VideoItem video = videos.get(i);
             View row = videoRow(video);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            if (i > 0) {
-                params.topMargin = 0;
-            }
+            params.topMargin = NativeTheme.dp(this.context, 6.0f);
             container.addView(row, params);
         }
     }
 
     private View videoRow(final VideoItem video) {
-        LinearLayout linearLayout = new LinearLayout(this.context);
-        linearLayout.setOrientation(0);
-        linearLayout.setGravity(48);
-        linearLayout.setPadding(0, NativeTheme.dp(this.context, 6.0f), 0, NativeTheme.dp(this.context, 6.0f));
-        linearLayout.setOnClickListener(new View.OnClickListener() {
-        final PlayerDetailView f$0 = PlayerDetailView.this; // from class: com.o11a1.videotest.PlayerDetailView$$ExternalSyntheticLambda10
-            @Override // android.view.View.OnClickListener
-            public final void onClick(View view) {
-                this.f$0.lambda$videoRow$26(video, view);
+        VideoRowView view = new VideoRowView(this.context);
+        view.setItem(video, new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                PlayerDetailView.this.lambda$videoRow$26(video, view);
             }
         });
-        FrameLayout thumb = new FrameLayout(this.context);
-        thumb.setBackground(NativeTheme.rounded(NativeTheme.mediaPlaceholder(this.context), NativeTheme.videoCornerRadius(this.context)));
-        thumb.setClipToOutline(true);
-        linearLayout.addView(thumb, new LinearLayout.LayoutParams(NativeTheme.dp(this.context, 124.0f), NativeTheme.dp(this.context, 70.0f)));
-        ImageView image = new ImageView(this.context);
-        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        thumb.addView(image, new FrameLayout.LayoutParams(-1, -1));
-        Glide.with(this).load(video.pic).centerCrop().into(image);
-        TextView duration = new TextView(this.context);
-        duration.setText(video.duration);
-        duration.setTextColor(-1);
-        duration.setTextSize(2, 11.0f);
-        duration.setTypeface(NativeTheme.numberTypeface());
-        duration.setPadding(NativeTheme.dp(this.context, 4.0f), 0, NativeTheme.dp(this.context, 4.0f), 0);
-        duration.setBackground(NativeTheme.rounded(-1291845632, NativeTheme.dp(this.context, 4.0f)));
-        FrameLayout.LayoutParams durationParams = new FrameLayout.LayoutParams(-2, -2);
-        durationParams.gravity = 8388693;
-        durationParams.rightMargin = NativeTheme.dp(this.context, 4.0f);
-        durationParams.bottomMargin = NativeTheme.dp(this.context, 4.0f);
-        thumb.addView(duration, durationParams);
-        LinearLayout linearLayout2 = new LinearLayout(this.context);
-        linearLayout2.setOrientation(1);
-        LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, -2, 1.0f);
-        copyParams.leftMargin = NativeTheme.dp(this.context, 10.0f);
-        linearLayout.addView(linearLayout2, copyParams);
-        TextView title = new TextView(this.context);
-        title.setText(video.title);
-        title.setTextColor(NativeTheme.foreground(this.context));
-        title.setTextSize(2, 14.0f);
-        title.setTypeface(NativeTheme.bodyTypeface());
-        title.setMaxLines(2);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        NativeTheme.applyIosLineHeight(title, 17.0f);
-        linearLayout2.addView(title, new LinearLayout.LayoutParams(-1, -2));
-        TextView owner = new TextView(this.context);
-        owner.setText(video.owner);
-        owner.setTextColor(NativeTheme.secondary(this.context));
-        owner.setTextSize(2, 11.0f);
-        owner.setSingleLine(true);
-        owner.setEllipsize(TextUtils.TruncateAt.END);
-        owner.setVisibility(video.owner.isEmpty() ? 8 : 0);
-        LinearLayout.LayoutParams ownerParams = new LinearLayout.LayoutParams(-1, -2);
-        ownerParams.topMargin = NativeTheme.dp(this.context, 2.0f);
-        linearLayout2.addView(owner, ownerParams);
-        LinearLayout metaRow = new LinearLayout(this.context);
-        metaRow.setOrientation(0);
-        metaRow.setGravity(16);
-        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(-1, -2);
-        metaParams.topMargin = NativeTheme.dp(this.context, 3.0f);
-        linearLayout2.addView(metaRow, metaParams);
-        TextView play = new TextView(this.context);
-        play.setTextSize(2, 11.0f);
-        play.setTypeface(NativeTheme.bodyTypeface());
-        play.setSingleLine(true);
-        play.setTextColor(NativeTheme.playColor(this.context, video.play));
-        if (video.play > 0) {
-            play.setText(NativeTheme.count(video.play) + "播放");
-        } else {
-            play.setVisibility(8);
-        }
-        metaRow.addView(play);
-        View metaGap = new View(this.context);
-        metaRow.addView(metaGap, new LinearLayout.LayoutParams(0, 1, 1.0f));
-        TextView fresh = new TextView(this.context);
-        fresh.setTextSize(2, 11.0f);
-        fresh.setTypeface(NativeTheme.bodyTypeface());
-        fresh.setSingleLine(true);
-        fresh.setGravity(GravityCompat.END);
-        fresh.setText(NativeTheme.freshness(video.pubdate));
-        fresh.setTextColor(NativeTheme.freshnessColor(video.pubdate));
-        fresh.setVisibility(fresh.getText().length() == 0 ? 8 : 0);
-        metaRow.addView(fresh);
-        return linearLayout;
+        return view;
     }
 
     /* JADX INFO: Access modifiers changed from: private */
