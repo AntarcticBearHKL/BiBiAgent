@@ -104,6 +104,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         setTheme(R.style.Theme_O11A1);
         super.onCreate(savedInstanceState);
         NativeTheme.init(this);
+        PlaybackSession.clearNotification(this);
         RobustDns.init(this);
         SideLyingMode.addListener(this);
         setRequestedOrientation(1);
@@ -133,9 +134,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.cookies.prewarm();
         ImageGlideModule.prewarm();
         requestHighRefreshRate();
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 91);
-        }
         this.screenReceiver = new BroadcastReceiver() {
             @Override // android.content.BroadcastReceiver
             public void onReceive(Context context, Intent intent) {
