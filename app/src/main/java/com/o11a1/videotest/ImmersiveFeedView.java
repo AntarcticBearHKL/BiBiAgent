@@ -1407,6 +1407,15 @@ final class ImmersiveFeedView extends FrameLayout {
         private Runnable onSpeedStart;
         private LinearLayout shareGroup;
         private ImageView shareIcon;
+        private TextView shareLabel;
+        private final Runnable shareResetRunnable = new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (ImmersivePageView.this.shareLabel != null) {
+                    ImmersivePageView.this.shareLabel.setText("分享");
+                }
+            }
+        };
         private final TextView speedHint;
         private boolean longPressConsumed;
         private final TextView owner;
@@ -1643,9 +1652,9 @@ final class ImmersiveFeedView extends FrameLayout {
             this.rail.addView(coinGroup, statParams());
             this.rail.addView(favGroup, statParams());
             this.shareIcon = actionIcon(R.drawable.ic_share, RAIL_ICON);
-            TextView shareText = actionValue();
-            shareText.setText("分享");
-            this.shareGroup = actionGroup(this.shareIcon, shareText, 26);
+            this.shareLabel = actionValue();
+            this.shareLabel.setText("分享");
+            this.shareGroup = actionGroup(this.shareIcon, this.shareLabel, 26);
             this.shareGroup.setOnClickListener(new View.OnClickListener() {
                 @Override // android.view.View.OnClickListener
                 public final void onClick(View view) {
@@ -1882,7 +1891,11 @@ final class ImmersiveFeedView extends FrameLayout {
             if (manager != null) {
                 manager.setPrimaryClip(ClipData.newPlainText("video", text));
             }
-            Toast.makeText(getContext(), "已复制分享链接", 0).show();
+            if (this.shareLabel != null) {
+                this.shareLabel.setText("已复制");
+                this.main.removeCallbacks(this.shareResetRunnable);
+                this.main.postDelayed(this.shareResetRunnable, 1600L);
+            }
             if (cached == null || cached.trim().isEmpty()) {
                 this.api.prefetchShareContent(aid, title);
             }
@@ -1977,6 +1990,10 @@ final class ImmersiveFeedView extends FrameLayout {
                 this.avatar.setImageDrawable(null);
             } else {
                 Glide.with(this).load(item.ownerFace).transform(new CircleCrop()).into(this.avatar);
+            }
+            this.main.removeCallbacks(this.shareResetRunnable);
+            if (this.shareLabel != null) {
+                this.shareLabel.setText("分享");
             }
             updateActionUI();
             this.rail.post(new ImmersiveFeedView$ImmersivePageView$$ExternalSyntheticLambda13(this));
