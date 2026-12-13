@@ -1290,6 +1290,17 @@ final class PlayerOverlay extends FrameLayout {
         this.videoBackdrop.setLayoutParams(params);
     }
 
+    private int[] videoSizeForStage(int stageWidth, int stageHeight) {
+        int[] size = fittedVideoSize(stageWidth, stageHeight);
+        if (!this.landscapeStage && !this.portraitFullscreen) {
+            size[0] = stageWidth;
+            if (this.videoAspect > 0.15f && this.videoAspect < 8.0f) {
+                size[1] = Math.max(1, Math.round(stageWidth / this.videoAspect));
+            }
+        }
+        return size;
+    }
+
     private int[] fittedVideoSize(int stageWidth, int stageHeight) {
         int width = stageWidth;
         int height = stageHeight;
@@ -1309,7 +1320,7 @@ final class PlayerOverlay extends FrameLayout {
         if (this.dim == null || stageWidth <= 0 || stageHeight <= 0) {
             return;
         }
-        int[] size = fittedVideoSize(stageWidth, stageHeight);
+        int[] size = videoSizeForStage(stageWidth, stageHeight);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) this.dim.getLayoutParams();
         params.width = size[0];
         params.height = size[1];
@@ -1327,7 +1338,7 @@ final class PlayerOverlay extends FrameLayout {
         if (surface == null) {
             return;
         }
-        int[] size = fittedVideoSize(stageWidth, stageHeight);
+        int[] size = videoSizeForStage(stageWidth, stageHeight);
         ViewGroup.LayoutParams raw = surface.getLayoutParams();
         if (raw instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
