@@ -435,6 +435,23 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (index == 0 && this.feed != null && this.overlay == null && this.myView == null && this.moduleView == null && !this.playerOpening) {
             this.feed.onResumeFeed();
         }
+        refreshHomeStatusBar();
+    }
+
+    private void refreshHomeStatusBar() {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        WindowInsetsController controller = getWindow().getInsetsController();
+        if (controller == null) {
+            return;
+        }
+        boolean home = this.currentView == this.feed && this.overlay == null && this.myView == null && this.moduleView == null;
+        if (home) {
+            controller.hide(WindowInsets.Type.statusBars());
+        } else {
+            controller.show(WindowInsets.Type.statusBars());
+        }
     }
 
     private void refreshSystemEdgeGestures() {
@@ -809,6 +826,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.feed != null && this.currentView == this.feed) {
             this.feed.onResumeFeed();
         }
+        refreshHomeStatusBar();
         if (fast) {
             FrameLayout frameLayout = this.root;
             Objects.requireNonNull(view);
@@ -1056,6 +1074,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.feed != null) {
             this.feed.onPauseFeed();
         }
+        refreshHomeStatusBar();
     }
 
     private void closeMyView() {
@@ -1083,6 +1102,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.feed != null && this.currentView == this.feed) {
             this.feed.onResumeFeed();
         }
+        refreshHomeStatusBar();
         refreshSystemEdgeGestures();
     }
 
@@ -1124,6 +1144,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.feed != null) {
             this.feed.onPauseFeed();
         }
+        refreshHomeStatusBar();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1139,6 +1160,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.tabBar.setHidden(this.toolbarHidden, false);
         }
         refreshSystemEdgeGestures();
+        refreshHomeStatusBar();
         if (this.feed == null || this.currentView != this.feed) {
             return;
         }
@@ -1482,6 +1504,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.feed != null && this.overlay == null && !this.playerOpening && !isInPictureInPictureMode() && this.currentView == this.feed) {
             this.feed.onResumeFeed();
         }
+        refreshHomeStatusBar();
     }
 
     private boolean gestureNavigation() {
