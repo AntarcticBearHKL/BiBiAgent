@@ -20,9 +20,11 @@ import androidx.core.view.ViewCompat;
 
 /* JADX INFO: loaded from: classes3.dex */
 final class LiveVideoBackdropView extends View implements FrostedGlyphView.FrameSource {
-    private static final float BLUR_RADIUS_DP = 32.0f;
+    private static final float BLUR_RADIUS_DP = 64.0f;
     private static final int DIM = 855638016;
     private static final long FRAME_INTERVAL_MS = 33;
+    private static final float CAPTURE_HEIGHT = 240.0f;
+    private static final float CAPTURE_MAX_WIDTH = 640.0f;
     private boolean captureEnabled;
     private boolean copyPending;
     private final Paint dimPaint;
@@ -166,9 +168,9 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
             if (tw <= 1 || th <= 1) {
                 return;
             }
-            float textureScale = 180.0f / th;
-            if (tw * textureScale > 480.0f) {
-                textureScale = 480.0f / tw;
+            float textureScale = CAPTURE_HEIGHT / th;
+            if (tw * textureScale > CAPTURE_MAX_WIDTH) {
+                textureScale = CAPTURE_MAX_WIDTH / tw;
             }
             int targetWidth = Math.max(32, Math.round(tw * textureScale));
             int targetHeight = Math.max(32, Math.round(th * textureScale));
@@ -194,9 +196,9 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
         if (width <= 1 || height <= 1) {
             return;
         }
-        float scale = 180.0f / height;
-        if (width * scale > 480.0f) {
-            scale = 480.0f / width;
+        float scale = CAPTURE_HEIGHT / height;
+        if (width * scale > CAPTURE_MAX_WIDTH) {
+            scale = CAPTURE_MAX_WIDTH / width;
         }
         int targetWidth = Math.max(32, Math.round(width * scale));
         int targetHeight = Math.max(32, Math.round(height * scale));

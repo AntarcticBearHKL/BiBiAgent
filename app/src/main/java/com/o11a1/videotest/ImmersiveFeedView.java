@@ -1419,7 +1419,7 @@ final class ImmersiveFeedView extends FrameLayout {
             this.backdrop = new ImageView(context);
             this.backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
             if (Build.VERSION.SDK_INT >= 31) {
-                this.backdrop.setRenderEffect(RenderEffect.createBlurEffect(NativeTheme.dp(context, 28.0f), NativeTheme.dp(context, 28.0f), Shader.TileMode.CLAMP));
+                this.backdrop.setRenderEffect(RenderEffect.createBlurEffect(NativeTheme.dp(context, 64.0f), NativeTheme.dp(context, 64.0f), Shader.TileMode.CLAMP));
             }
             addView(this.backdrop, new FrameLayout.LayoutParams(-1, -1));
             this.backdropScrim = new View(context);
