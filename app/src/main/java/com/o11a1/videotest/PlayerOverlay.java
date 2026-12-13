@@ -2837,7 +2837,10 @@ final class PlayerOverlay extends FrameLayout {
         if (this.quickSideLyingButton == null) {
             return;
         }
-        this.quickSideLyingButton.setColorFilter(enabled ? NativeTheme.ACCENT : -1);
+        this.quickSideLyingButton.setColorFilter(-1);
+        this.quickSideLyingButton.setBackground(enabled
+            ? NativeTheme.rounded(NativeTheme.ACCENT, NativeTheme.dp(getContext(), 22.0f))
+            : null);
         this.quickSideLyingButton.setContentDescription(enabled ? "侧躺模式：开" : "侧躺模式：关");
     }
 
@@ -3094,6 +3097,7 @@ final class PlayerOverlay extends FrameLayout {
                             hideControls();
                         } else {
                             enterPortraitFullscreen();
+                            showQuickBar();
                         }
                     } else {
                         this.lastTapAt = now;
