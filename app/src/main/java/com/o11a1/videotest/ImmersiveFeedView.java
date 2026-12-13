@@ -53,6 +53,7 @@ final class ImmersiveFeedView extends FrameLayout {
     private static final int MEDIA_PRELOAD_AHEAD = 2;
     private boolean active;
     private boolean activeReady;
+    private boolean userPaused;
     private final Adapter adapter;
     private final BiliApi api;
     private final CookieStore cookies;
@@ -203,6 +204,7 @@ final class ImmersiveFeedView extends FrameLayout {
         this.items.addAll(next);
         if (reset) {
             this.token++;
+            this.userPaused = false;
             if (this.engine != null) {
                 this.engine.pause();
             }
@@ -275,8 +277,25 @@ final class ImmersiveFeedView extends FrameLayout {
     void resume() {
         if (this.active) {
             this.suspended = false;
+            if (this.userPaused) {
+                if (this.engine != null && this.engine.isPlaying()) {
+                    this.engine.pause();
+                }
+                View pausedPage = this.layoutManager.findViewByPosition(this.currentIndex);
+                if (pausedPage instanceof ImmersivePageView) {
+                    ((ImmersivePageView) pausedPage).setPaused(true);
+                }
+                return;
+            }
             if (this.engine != null && this.currentIndex >= 0 && this.playerView != null && this.playerView.getParent() != null) {
                 this.engine.play();
+                View child = this.layoutManager.findViewByPosition(this.currentIndex);
+                if (child instanceof ImmersivePageView) {
+                    ((ImmersivePageView) child).setPaused(false);
+                }
+                if (this.danmaku != null) {
+                    this.danmaku.setPlaying(true, this.engine.player().getCurrentPosition());
+                }
             } else if (!this.items.isEmpty()) {
                 post(new Runnable() {
         final ImmersiveFeedView f$0 = ImmersiveFeedView.this; // from class: com.o11a1.videotest.ImmersiveFeedView$$ExternalSyntheticLambda13
@@ -403,8 +422,10 @@ final class ImmersiveFeedView extends FrameLayout {
         }
         if (this.engine.isPlaying()) {
             this.engine.pause();
+            this.userPaused = true;
         } else {
             this.engine.play();
+            this.userPaused = false;
         }
         if (this.danmaku != null) {
             this.danmaku.setPlaying(this.engine.isPlaying(), this.engine.player().getCurrentPosition());
@@ -427,6 +448,7 @@ final class ImmersiveFeedView extends FrameLayout {
         }
         saveCurrentProgress();
         this.currentIndex = index;
+        this.userPaused = false;
         this.token++;
         this.activeReady = false;
         final int requestToken = this.token;
@@ -529,6 +551,7 @@ final class ImmersiveFeedView extends FrameLayout {
             return;
         }
         this.suspended = false;
+        this.userPaused = false;
         this.engine = handoff.engine;
         VideoItem item = this.items.get(this.currentIndex);
         this.currentCid = handoff.cid > 0 ? handoff.cid : item.cid;
@@ -624,6 +647,7 @@ final class ImmersiveFeedView extends FrameLayout {
     }
 
     private void play(final ImmersivePageView page, VideoItem item, JSONObject value) {
+        this.userPaused = false;
         String url = value.optString("url", "");
         String backup = value.optString("backup", "");
         if (url.isEmpty()) {
