@@ -93,6 +93,7 @@ final class PlayerOverlay extends FrameLayout {
     private final ImageButton quickSideLyingButton;
     private final TextView quickSideLyingLabel;
     private final ImageButton fullscreenButton;
+    private final ImageButton fullscreenButtonLeft;
     private boolean quickBarVisible;
     private final CookieStore cookies;
     private final ImageView coverBackdrop;
@@ -798,27 +799,18 @@ final class PlayerOverlay extends FrameLayout {
         quickParams.bottomMargin = NativeTheme.dp(context, 18.0f);
         this.videoStage.addView(this.quickBar, quickParams);
         updateQuickSideLying(SideLyingMode.enabled(context));
-        this.fullscreenButton = new ImageButton(context);
-        this.fullscreenButton.setImageResource(R.drawable.ic_player_fullscreen);
-        this.fullscreenButton.setBackgroundColor(0);
-        this.fullscreenButton.setColorFilter(-1);
-        this.fullscreenButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        this.fullscreenButton.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 10.0f));
-        this.fullscreenButton.setContentDescription("全屏");
-        this.fullscreenButton.setOnClickListener(new View.OnClickListener() {
-        final PlayerOverlay f$0 = PlayerOverlay.this;
-            @Override // android.view.View.OnClickListener
-            public void onClick(View view) {
-                Haptics.tap(view);
-                view.setVisibility(8);
-                enterPortraitFullscreen();
-            }
-        });
+        this.fullscreenButton = createFullscreenButton();
         FrameLayout.LayoutParams fullscreenParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 44.0f), NativeTheme.dp(context, 44.0f));
-        fullscreenParams.gravity = 85;
+        fullscreenParams.gravity = Gravity.BOTTOM | Gravity.RIGHT;
         fullscreenParams.rightMargin = NativeTheme.dp(context, 10.0f);
         fullscreenParams.bottomMargin = NativeTheme.dp(context, 10.0f);
         this.videoStage.addView(this.fullscreenButton, fullscreenParams);
+        this.fullscreenButtonLeft = createFullscreenButton();
+        FrameLayout.LayoutParams fullscreenLeftParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 44.0f), NativeTheme.dp(context, 44.0f));
+        fullscreenLeftParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
+        fullscreenLeftParams.leftMargin = NativeTheme.dp(context, 10.0f);
+        fullscreenLeftParams.bottomMargin = NativeTheme.dp(context, 10.0f);
+        this.videoStage.addView(this.fullscreenButtonLeft, fullscreenLeftParams);
         updateFullscreenButton();
         this.grid = new GridProgressView(context);
         LinearLayout.LayoutParams gridParams = new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 18.0f));
@@ -2911,13 +2903,47 @@ final class PlayerOverlay extends FrameLayout {
         this.quickSideLyingButton.setContentDescription(enabled ? "侧躺模式：开" : "侧躺模式：关");
     }
 
+    private ImageButton createFullscreenButton() {
+        ImageButton button = new ImageButton(getContext());
+        button.setBackgroundColor(0);
+        button.setColorFilter(-1);
+        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int padding = NativeTheme.dp(getContext(), 10.0f);
+        button.setPadding(padding, padding, padding, padding);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                if (PlayerOverlay.this.fullscreenButton != null) {
+                    PlayerOverlay.this.fullscreenButton.setVisibility(8);
+                }
+                if (PlayerOverlay.this.fullscreenButtonLeft != null) {
+                    PlayerOverlay.this.fullscreenButtonLeft.setVisibility(8);
+                }
+                if (PlayerOverlay.this.portraitFullscreen) {
+                    PlayerOverlay.this.exitPortraitFullscreen();
+                } else {
+                    PlayerOverlay.this.enterPortraitFullscreen();
+                }
+            }
+        });
+        return button;
+    }
+
     private void updateFullscreenButton() {
-        if (this.fullscreenButton == null) {
+        if (this.fullscreenButton == null || this.fullscreenButtonLeft == null) {
             return;
         }
-        boolean show = !this.portraitFullscreen && !this.landscapeStage && !this.closing && !this.destroyed
+        boolean show = !this.landscapeStage && !this.closing && !this.destroyed
             && !this.controlsVisible && !this.quickBarVisible;
+        int icon = this.portraitFullscreen ? R.drawable.ic_player_collapse : R.drawable.ic_player_fullscreen;
+        String description = this.portraitFullscreen ? "退出全屏" : "全屏";
+        this.fullscreenButton.setImageResource(icon);
+        this.fullscreenButton.setContentDescription(description);
         this.fullscreenButton.setVisibility(show ? 0 : 8);
+        this.fullscreenButtonLeft.setImageResource(icon);
+        this.fullscreenButtonLeft.setContentDescription(description);
+        this.fullscreenButtonLeft.setVisibility(show ? 0 : 8);
     }
 
     private void showQuickBar() {
@@ -4070,9 +4096,10 @@ final class PlayerOverlay extends FrameLayout {
             if (this.quickBarVisible && y >= getHeight() - NativeTheme.dp(getContext(), 130.0f)) {
                 return false;
             }
-            if (!this.portraitFullscreen && !this.landscapeStage && this.fullscreenButton.getVisibility() == 0
-                && this.videoBottomPx > 0 && x >= getWidth() - NativeTheme.dp(getContext(), 64.0f)
-                && y >= this.videoBottomPx - NativeTheme.dp(getContext(), 64.0f) && y <= this.videoBottomPx) {
+            if (!this.landscapeStage && this.fullscreenButton.getVisibility() == 0
+                && this.videoBottomPx > 0
+                && y >= this.videoBottomPx - NativeTheme.dp(getContext(), 64.0f) && y <= this.videoBottomPx
+                && (x <= NativeTheme.dp(getContext(), 64.0f) || x >= getWidth() - NativeTheme.dp(getContext(), 64.0f))) {
                 return false;
             }
             if (!this.landscapeStage && !this.portraitFullscreen && y > this.videoBottomPx && inEdgeGestureLane(x)) {
@@ -4163,6 +4190,7 @@ final class PlayerOverlay extends FrameLayout {
             this.videoBackdrop.setVisibility(8);
             this.coverBackdrop.setVisibility(8);
             this.fullscreenButton.setVisibility(8);
+            this.fullscreenButtonLeft.setVisibility(8);
             setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
             return;
         }
