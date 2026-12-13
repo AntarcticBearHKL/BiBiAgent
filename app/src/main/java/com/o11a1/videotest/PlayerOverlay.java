@@ -493,6 +493,7 @@ final class PlayerOverlay extends FrameLayout {
         this.dim = new View(context);
         this.dim.setBackgroundColor(436207616);
         this.dim.setClickable(false);
+        this.dim.setAlpha(0.0f);
         this.videoStage.addView(this.dim, new FrameLayout.LayoutParams(-1, -1));
         this.playButton = new FrostedGlyphView(context);
         this.playButton.setFrameSource(this.videoBackdrop);
@@ -1710,7 +1711,7 @@ final class PlayerOverlay extends FrameLayout {
                 PlayerOverlay.this.bringChildToFront(PlayerOverlay.this.bottomPanel);
                 PlayerOverlay.this.bringChildToFront(PlayerOverlay.this.seekBubble);
                 PlayerOverlay.this.danmaku.setAlpha(1.0f);
-                PlayerOverlay.this.dim.setAlpha(1.0f);
+                PlayerOverlay.this.dim.setAlpha(0.0f);
                 if (PlayerOverlay.this.controlsVisible) {
                     PlayerOverlay.this.showControls();
                 }
