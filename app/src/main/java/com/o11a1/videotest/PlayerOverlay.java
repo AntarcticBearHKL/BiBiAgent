@@ -91,6 +91,7 @@ final class PlayerOverlay extends FrameLayout {
     private boolean controlsVisible;
     private final LinearLayout quickBar;
     private final ImageButton quickSideLyingButton;
+    private final TextView quickSideLyingLabel;
     private boolean quickBarVisible;
     private final CookieStore cookies;
     private final ImageView coverBackdrop;
@@ -755,7 +756,7 @@ final class PlayerOverlay extends FrameLayout {
         this.quickBar.setOrientation(0);
         this.quickBar.setGravity(17);
         this.quickBar.setPadding(NativeTheme.dp(context, 6.0f), 0, NativeTheme.dp(context, 6.0f), 0);
-        GradientDrawable quickBg = NativeTheme.rounded(NativeTheme.glassBarColor(context), NativeTheme.dp(context, 18.0f));
+        GradientDrawable quickBg = NativeTheme.rounded(NativeTheme.solidGlassColor(context), NativeTheme.dp(context, 8.0f));
         quickBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.5f)), NativeTheme.hairline(context));
         this.quickBar.setBackground(quickBg);
         this.quickBar.setElevation(NativeTheme.dp(context, 10.0f));
@@ -772,9 +773,8 @@ final class PlayerOverlay extends FrameLayout {
                 showQuickBar();
             }
         });
-        addQuickButton(this.quickSideLyingButton, "侧躺模式");
+        this.quickSideLyingLabel = addQuickButton(this.quickSideLyingButton, "侧躺", "侧躺模式", true);
         ImageButton progressButton = quickIcon(R.drawable.ic_player_progress);
-        progressButton.setContentDescription("进度条");
         progressButton.setOnClickListener(new View.OnClickListener() {
         final PlayerOverlay f$0 = PlayerOverlay.this;
             @Override // android.view.View.OnClickListener
@@ -783,20 +783,15 @@ final class PlayerOverlay extends FrameLayout {
                 showControls();
             }
         });
-        addQuickButton(progressButton, null);
+        addQuickButton(progressButton, "进度", "进度条", true);
         ImageButton danmakuButton = quickIcon(R.drawable.ic_player_danmaku);
-        danmakuButton.setEnabled(false);
-        danmakuButton.setAlpha(0.35f);
-        addQuickButton(danmakuButton, "弹幕（暂未开放）");
+        addQuickButton(danmakuButton, "弹幕", "弹幕（暂未开放）", false);
         ImageButton speedButton = quickIcon(R.drawable.ic_clock);
-        speedButton.setEnabled(false);
-        speedButton.setAlpha(0.35f);
-        addQuickButton(speedButton, "倍速（暂未开放）");
+        addQuickButton(speedButton, "倍速", "倍速（暂未开放）", false);
         ImageButton moreButton = quickIcon(R.drawable.ic_player_more);
-        moreButton.setEnabled(false);
-        moreButton.setAlpha(0.35f);
-        addQuickButton(moreButton, "更多（暂未开放）");
-        FrameLayout.LayoutParams quickParams = new FrameLayout.LayoutParams(-2, NativeTheme.dp(context, 52.0f));
+        addQuickButton(moreButton, "更多", "更多（暂未开放）", false);
+        int quickWidth = Math.round(context.getResources().getDisplayMetrics().widthPixels * 0.9f);
+        FrameLayout.LayoutParams quickParams = new FrameLayout.LayoutParams(quickWidth, NativeTheme.dp(context, 78.0f));
         quickParams.gravity = 81;
         quickParams.bottomMargin = NativeTheme.dp(context, 18.0f);
         this.videoStage.addView(this.quickBar, quickParams);
@@ -2817,31 +2812,61 @@ final class PlayerOverlay extends FrameLayout {
         ImageButton button = new ImageButton(getContext());
         button.setImageResource(resource);
         button.setBackgroundColor(0);
-        button.setColorFilter(-1);
+        button.setColorFilter(NativeTheme.foreground(getContext()));
         button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        button.setPadding(NativeTheme.dp(getContext(), 10.0f), NativeTheme.dp(getContext(), 10.0f), NativeTheme.dp(getContext(), 10.0f), NativeTheme.dp(getContext(), 10.0f));
+        button.setPadding(NativeTheme.dp(getContext(), 6.0f), NativeTheme.dp(getContext(), 6.0f), NativeTheme.dp(getContext(), 6.0f), NativeTheme.dp(getContext(), 6.0f));
         return button;
     }
 
-    private void addQuickButton(ImageButton button, String description) {
+    private TextView addQuickButton(ImageButton button, String labelText, String description, boolean enabled) {
         if (description != null) {
             button.setContentDescription(description);
         }
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(NativeTheme.dp(getContext(), 44.0f), NativeTheme.dp(getContext(), 44.0f));
-        if (this.quickBar.getChildCount() > 0) {
-            params.leftMargin = NativeTheme.dp(getContext(), 2.0f);
+        LinearLayout column = new LinearLayout(getContext());
+        column.setOrientation(1);
+        column.setGravity(17);
+        column.setClickable(enabled);
+        column.setFocusable(enabled);
+        button.setEnabled(enabled);
+        button.setClickable(enabled);
+        button.setFocusable(enabled);
+        column.addView(button, new LinearLayout.LayoutParams(NativeTheme.dp(getContext(), 38.0f), NativeTheme.dp(getContext(), 38.0f)));
+        TextView label = new TextView(getContext());
+        label.setText(labelText);
+        label.setTextSize(2, 11.0f);
+        label.setTypeface(NativeTheme.bodyTypeface());
+        label.setGravity(17);
+        label.setTextColor(enabled ? NativeTheme.secondary(getContext()) : NativeTheme.tertiary(getContext()));
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(-2, -2);
+        labelParams.topMargin = NativeTheme.dp(getContext(), 4.0f);
+        column.addView(label, labelParams);
+        if (enabled) {
+            column.setOnClickListener(new View.OnClickListener() {
+            final PlayerOverlay f$0 = PlayerOverlay.this;
+            final ImageButton f$1 = button;
+                @Override // android.view.View.OnClickListener
+                public void onClick(View view) {
+                    this.f$1.performClick();
+                }
+            });
+        } else {
+            column.setAlpha(0.55f);
         }
-        this.quickBar.addView(button, params);
+        this.quickBar.addView(column, new LinearLayout.LayoutParams(0, -1, 1.0f));
+        return label;
     }
 
     private void updateQuickSideLying(boolean enabled) {
         if (this.quickSideLyingButton == null) {
             return;
         }
-        this.quickSideLyingButton.setColorFilter(-1);
+        this.quickSideLyingButton.setColorFilter(enabled ? -1 : NativeTheme.foreground(getContext()));
         this.quickSideLyingButton.setBackground(enabled
-            ? NativeTheme.rounded(NativeTheme.ACCENT, NativeTheme.dp(getContext(), 22.0f))
+            ? NativeTheme.rounded(NativeTheme.ACCENT, NativeTheme.dp(getContext(), 19.0f))
             : null);
+        if (this.quickSideLyingLabel != null) {
+            this.quickSideLyingLabel.setTextColor(enabled ? NativeTheme.ACCENT : NativeTheme.secondary(getContext()));
+        }
         this.quickSideLyingButton.setContentDescription(enabled ? "侧躺模式：开" : "侧躺模式：关");
     }
 
