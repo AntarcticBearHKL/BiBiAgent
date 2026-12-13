@@ -1748,6 +1748,7 @@ final class PlayerOverlay extends FrameLayout {
 
     void start() {
         this.started = true;
+        PlaybackSession.attach(getContext(), this.engine.player(), this.item);
         setAlpha(1.0f);
         this.contentHost.setAlpha(1.0f);
         this.bottomPanel.setVisibility(this.controlsVisible ? 0 : 8);
@@ -4243,6 +4244,14 @@ final class PlayerOverlay extends FrameLayout {
         setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
     }
 
+    void pausePlayback() {
+        if (this.engine == null || !this.engine.isPlaying()) {
+            return;
+        }
+        this.engine.pause();
+        updatePlayState(false);
+    }
+
     boolean isPlaying() {
         return this.engine.isPlaying();
     }
@@ -4619,6 +4628,7 @@ final class PlayerOverlay extends FrameLayout {
         Log.i("O11A1Back", "destroy child views");
         this.danmaku.destroy();
         Log.i("O11A1Back", "destroy danmaku done");
+        PlaybackSession.detach(this.engine.player());
         if (!this.handedBack) {
             Log.i("O11A1Back", "destroy engine.release start");
             this.engine.release();

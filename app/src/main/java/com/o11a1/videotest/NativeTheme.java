@@ -366,6 +366,10 @@ final class NativeTheme {
         loadRoundFonts();
     }
 
+    static Context appContext() {
+        return appContext;
+    }
+
     private static void loadRoundFonts() {
         if (roundRegular != null || appContext == null) {
             return;

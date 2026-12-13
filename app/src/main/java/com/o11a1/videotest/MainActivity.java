@@ -4,8 +4,12 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.PictureInPictureParams;
+import android.content.BroadcastReceiver;
 import android.content.ComponentCallbacks2;
+import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
 import android.net.ConnectivityManager;
@@ -59,6 +63,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private OrientationEventListener playerOrientationListener;
     private Dialog profileDialog;
     private Dialog profileHiddenForPlayer;
+    private BroadcastReceiver screenReceiver;
     private FrameLayout root;
     private boolean searchVisible;
     private ImageButton settingsButton;
@@ -128,6 +133,24 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.cookies.prewarm();
         ImageGlideModule.prewarm();
         requestHighRefreshRate();
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 91);
+        }
+        this.screenReceiver = new BroadcastReceiver() {
+            @Override // android.content.BroadcastReceiver
+            public void onReceive(Context context, Intent intent) {
+                if (!Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) || PlaybackSettings.lockScreen(MainActivity.this)) {
+                    return;
+                }
+                if (MainActivity.this.overlay != null) {
+                    MainActivity.this.overlay.pausePlayback();
+                }
+                if (MainActivity.this.feed != null) {
+                    MainActivity.this.feed.onPauseFeed();
+                }
+            }
+        };
+        registerReceiver(this.screenReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -765,6 +788,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
             this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
             view.start();
+            configurePip(true);
             if (openComments) {
                 view.openCommentsTab();
             }
@@ -801,6 +825,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         final PlayerOverlay view = this.overlay;
         this.overlay = null;
         this.playerOpening = false;
+        configurePip(false);
         if (this.sideLyingGesture != null) {
             this.sideLyingGesture.setOnTwoFingerSwipeUp(null);
         }
@@ -1462,11 +1487,37 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // android.app.Activity
     public void onUserLeaveHint() {
-        if (this.overlay != null && this.overlay.isPlaying()) {
-            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9));
-            enterPictureInPictureMode(builder.build());
+        if (PlaybackSettings.pip(this) && this.overlay != null && this.overlay.isPlaying()) {
+            enterPip();
+        } else if (this.overlay != null && !PlaybackSettings.lockScreen(this)) {
+            this.overlay.pausePlayback();
         }
         super.onUserLeaveHint();
+    }
+
+    private void enterPip() {
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9));
+            if (Build.VERSION.SDK_INT >= 31) {
+                builder.setAutoEnterEnabled(true);
+            }
+            setPictureInPictureParams(builder.build());
+            enterPictureInPictureMode(builder.build());
+        } catch (Throwable th) {
+        }
+    }
+
+    private void configurePip(boolean enabled) {
+        if (Build.VERSION.SDK_INT < 31) {
+            return;
+        }
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                .setAspectRatio(new Rational(16, 9))
+                .setAutoEnterEnabled(enabled && PlaybackSettings.pip(this));
+            setPictureInPictureParams(builder.build());
+        } catch (Throwable th) {
+        }
     }
 
     @Override // android.app.Activity
@@ -1681,6 +1732,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // android.app.Activity
     protected void onDestroy() {
+        if (this.screenReceiver != null) {
+            try {
+                unregisterReceiver(this.screenReceiver);
+            } catch (Throwable th) {
+            }
+            this.screenReceiver = null;
+        }
         if (this.networkCallback != null) {
             try {
                 ConnectivityManager manager = (ConnectivityManager) getSystemService("connectivity");

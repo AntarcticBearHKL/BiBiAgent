@@ -153,6 +153,21 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 this.f$0.showQualityDrawer();
             }
         });
+        addToggle("小窗播放", PlaybackSettings.pip(this.context), new SettingsToggle.OnCheckedChangeListener() {
+            @Override // com.o11a1.videotest.SettingsToggle.OnCheckedChangeListener
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                PlaybackSettings.setPip(SettingsHomeView.this.context, checked);
+            }
+        });
+        addToggle("锁屏播放", PlaybackSettings.lockScreen(this.context), new SettingsToggle.OnCheckedChangeListener() {
+            @Override // com.o11a1.videotest.SettingsToggle.OnCheckedChangeListener
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                PlaybackSettings.setLockScreen(SettingsHomeView.this.context, checked);
+                if (!checked) {
+                    PlaybackSession.detach(null);
+                }
+            }
+        });
         addSection("音效");
         this.audioFxValue = addNavigation("均衡器 · 音量统一", AudioFxController.get(this.context).summary(), new Runnable() {
         final SettingsHomeView f$0 = SettingsHomeView.this;
