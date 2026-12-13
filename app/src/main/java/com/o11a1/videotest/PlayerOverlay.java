@@ -730,7 +730,7 @@ final class PlayerOverlay extends FrameLayout {
         this.bottomPanel.setOrientation(1);
         this.bottomPanel.setPadding(NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 8.0f));
         boolean darkChrome = NativeTheme.isDark(context);
-        GradientDrawable panelBg = NativeTheme.rounded(NativeTheme.glassBarColor(context), NativeTheme.dp(context, 8.0f));
+        GradientDrawable panelBg = NativeTheme.rounded(NativeTheme.solidGlassColor(context), NativeTheme.dp(context, 8.0f));
         panelBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.5f)), darkChrome ? 654311423 : 335544320);
         this.bottomPanel.setBackground(panelBg);
         this.bottomPanel.setElevation(NativeTheme.dp(context, 10.0f));
@@ -749,6 +749,7 @@ final class PlayerOverlay extends FrameLayout {
         this.panelBlur.setBackground(blurOutline);
         this.panelBlur.setClipToOutline(true);
         addView(this.panelBlur, blurParams);
+        this.panelBlur.setVisibility(8);
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(panelWidth, panelHeight);
         panelParams.gravity = 49;
         addView(this.bottomPanel, panelParams);
@@ -791,7 +792,7 @@ final class PlayerOverlay extends FrameLayout {
         ImageButton moreButton = quickIcon(R.drawable.ic_player_more);
         addQuickButton(moreButton, "更多", "更多（暂未开放）", false);
         int quickWidth = Math.round(context.getResources().getDisplayMetrics().widthPixels * 0.9f);
-        FrameLayout.LayoutParams quickParams = new FrameLayout.LayoutParams(quickWidth, NativeTheme.dp(context, 78.0f));
+        FrameLayout.LayoutParams quickParams = new FrameLayout.LayoutParams(quickWidth, NativeTheme.dp(context, 100.0f));
         quickParams.gravity = 81;
         quickParams.bottomMargin = NativeTheme.dp(context, 18.0f);
         this.videoStage.addView(this.quickBar, quickParams);
@@ -1222,12 +1223,6 @@ final class PlayerOverlay extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ boolean lambda$new$14() {
         final PlayerOverlay f$0 = PlayerOverlay.this;
-        if (this.panelBlur != null && this.bottomPanel != null) {
-            this.panelBlur.setVisibility(this.bottomPanel.getVisibility());
-            this.panelBlur.setAlpha(this.bottomPanel.getAlpha());
-            this.panelBlur.setTranslationX(this.bottomPanel.getTranslationX());
-            this.panelBlur.setTranslationY(this.bottomPanel.getTranslationY());
-        }
         if (this.dockBlur != null && this.tabDock != null) {
             this.dockBlur.setVisibility(this.tabDock.getVisibility());
             this.dockBlur.setAlpha(this.tabDock.getAlpha());
@@ -1435,6 +1430,14 @@ final class PlayerOverlay extends FrameLayout {
         if (width > 0 && height > 0) {
             this.landscapeStage = landscape;
         }
+        FrameLayout.LayoutParams quickParams = (FrameLayout.LayoutParams) this.quickBar.getLayoutParams();
+        int quickWidth = Math.max(1, Math.round(width * 0.9f));
+        int quickHeight = NativeTheme.dp(getContext(), 100.0f);
+        if (quickParams.width != quickWidth || quickParams.height != quickHeight) {
+            quickParams.width = quickWidth;
+            quickParams.height = quickHeight;
+            this.quickBar.setLayoutParams(quickParams);
+        }
         if (width > 0 && height > 0 && !this.openingTransition) {
             if (this.portraitStageAnimating) {
                 cancelPortraitStageAnimation();
@@ -1562,7 +1565,7 @@ final class PlayerOverlay extends FrameLayout {
             this.contentHost.setAlpha(1.0f);
             this.seekBubble.setVisibility(8);
             int panelHeight3 = NativeTheme.dp(getContext(), 100.0f);
-            int panelWidth2 = Math.round(width * 0.5f);
+            int panelWidth2 = Math.round(width * 0.9f);
             int panelBottom2 = NativeTheme.dp(getContext(), 18.0f);
             panelParams.width = panelWidth2;
             panelParams.height = panelHeight3;
@@ -1733,8 +1736,7 @@ final class PlayerOverlay extends FrameLayout {
         this.contentHost.setAlpha(1.0f);
         this.bottomPanel.setVisibility(this.controlsVisible ? 0 : 8);
         this.bottomPanel.setAlpha(this.controlsVisible ? 1.0f : 0.0f);
-        this.panelBlur.setVisibility(this.bottomPanel.getVisibility());
-        this.panelBlur.setAlpha(this.bottomPanel.getAlpha());
+        this.panelBlur.setVisibility(8);
         setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
         if (!this.progressTicking) {
             this.progressTicking = true;
@@ -2165,9 +2167,8 @@ final class PlayerOverlay extends FrameLayout {
                 this.panelBlur.setVisibility(8);
             } else {
                 this.bottomPanel.setVisibility(0);
-                this.panelBlur.setVisibility(0);
+                this.panelBlur.setVisibility(8);
                 this.bottomPanel.setAlpha(1.0f);
-                this.panelBlur.setAlpha(1.0f);
             }
             applyPlayButtonState(this.engine.isPlaying());
         }
@@ -2264,9 +2265,8 @@ final class PlayerOverlay extends FrameLayout {
         }
         updateGestureExclusion();
         this.bottomPanel.setVisibility(this.controlsVisible ? 0 : 8);
-        this.panelBlur.setVisibility(this.bottomPanel.getVisibility());
+        this.panelBlur.setVisibility(8);
         this.bottomPanel.setAlpha(this.controlsVisible ? 1.0f : 0.0f);
-        this.panelBlur.setAlpha(this.bottomPanel.getAlpha());
         applyPlayButtonState(this.engine.isPlaying());
     }
 
@@ -2830,15 +2830,15 @@ final class PlayerOverlay extends FrameLayout {
         button.setEnabled(enabled);
         button.setClickable(enabled);
         button.setFocusable(enabled);
-        column.addView(button, new LinearLayout.LayoutParams(NativeTheme.dp(getContext(), 38.0f), NativeTheme.dp(getContext(), 38.0f)));
+        column.addView(button, new LinearLayout.LayoutParams(NativeTheme.dp(getContext(), 42.0f), NativeTheme.dp(getContext(), 42.0f)));
         TextView label = new TextView(getContext());
         label.setText(labelText);
-        label.setTextSize(2, 11.0f);
+        label.setTextSize(2, 12.0f);
         label.setTypeface(NativeTheme.bodyTypeface());
         label.setGravity(17);
         label.setTextColor(enabled ? NativeTheme.secondary(getContext()) : NativeTheme.tertiary(getContext()));
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(-2, -2);
-        labelParams.topMargin = NativeTheme.dp(getContext(), 4.0f);
+        labelParams.topMargin = NativeTheme.dp(getContext(), 5.0f);
         column.addView(label, labelParams);
         if (enabled) {
             column.setOnClickListener(new View.OnClickListener() {
@@ -2862,7 +2862,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         this.quickSideLyingButton.setColorFilter(enabled ? -1 : NativeTheme.foreground(getContext()));
         this.quickSideLyingButton.setBackground(enabled
-            ? NativeTheme.rounded(NativeTheme.ACCENT, NativeTheme.dp(getContext(), 19.0f))
+            ? NativeTheme.rounded(NativeTheme.ACCENT, NativeTheme.dp(getContext(), 21.0f))
             : null);
         if (this.quickSideLyingLabel != null) {
             this.quickSideLyingLabel.setTextColor(enabled ? NativeTheme.ACCENT : NativeTheme.secondary(getContext()));
@@ -4009,7 +4009,7 @@ final class PlayerOverlay extends FrameLayout {
                 this.videoBottomPx = getHeight();
             }
             Log.d(TAG, "intercept down x=" + x + " y=" + y + " fs=" + this.portraitFullscreen + " land=" + this.landscapeStage + " bottom=" + this.videoBottomPx + " panel=" + this.panelTopPx);
-            if (this.quickBarVisible && y >= getHeight() - NativeTheme.dp(getContext(), 100.0f)) {
+            if (this.quickBarVisible && y >= getHeight() - NativeTheme.dp(getContext(), 130.0f)) {
                 return false;
             }
             if (!this.landscapeStage && !this.portraitFullscreen && y > this.videoBottomPx && inEdgeGestureLane(x)) {
