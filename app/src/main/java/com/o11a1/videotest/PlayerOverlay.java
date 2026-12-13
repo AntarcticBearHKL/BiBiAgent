@@ -4536,14 +4536,6 @@ final class PlayerOverlay extends FrameLayout {
         Log.i("O11A1Back", "destroy child views");
         this.danmaku.destroy();
         Log.i("O11A1Back", "destroy danmaku done");
-        Activity host = activity();
-        if (host != null) {
-            WindowManager.LayoutParams params = host.getWindow().getAttributes();
-            if (params.screenBrightness >= 0.0f) {
-                params.screenBrightness = -1.0f;
-                host.getWindow().setAttributes(params);
-            }
-        }
         if (!this.handedBack) {
             Log.i("O11A1Back", "destroy engine.release start");
             this.engine.release();
