@@ -26,9 +26,11 @@ import androidx.core.view.GravityCompat;
 import androidx.core.view.ViewCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.MimeTypes;
+import androidx.media3.common.Player;
 import androidx.media3.exoplayer.upstream.CmcdConfiguration;
 import androidx.media3.extractor.metadata.dvbsi.AppInfoTableDecoder;
 import androidx.media3.ui.DefaultTimeBar;
+import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.PagerSnapHelper;
 import androidx.recyclerview.widget.RecyclerView;
@@ -53,6 +55,7 @@ final class ImmersiveFeedView extends FrameLayout {
     private static final int MEDIA_PRELOAD_AHEAD = 2;
     private boolean active;
     private boolean activeReady;
+    private Runnable activateAfterScroll;
     private boolean userPaused;
     private final Adapter adapter;
     private final BiliApi api;
@@ -190,8 +193,25 @@ final class ImmersiveFeedView extends FrameLayout {
                 if (state == 1) {
                     ImmersiveFeedView.this.suspendPreloading();
                     ImmersiveFeedView.this.performHapticFeedback(4);
+                    if (ImmersiveFeedView.this.activateAfterScroll != null) {
+                        ImmersiveFeedView.this.main.removeCallbacks(ImmersiveFeedView.this.activateAfterScroll);
+                        ImmersiveFeedView.this.activateAfterScroll = null;
+                    }
                 } else if (state == 0) {
-                    ImmersiveFeedView.this.lambda$start$1(ImmersiveFeedView.this.currentPosition());
+                    final Runnable activate = new Runnable() {
+                        @Override // java.lang.Runnable
+                        public final void run() {
+                            if (ImmersiveFeedView.this.active && !ImmersiveFeedView.this.suspended
+                                    && ImmersiveFeedView.this.list.getScrollState() == 0) {
+                                ImmersiveFeedView.this.lambda$start$1(ImmersiveFeedView.this.currentPosition());
+                            }
+                        }
+                    };
+                    if (ImmersiveFeedView.this.activateAfterScroll != null) {
+                        ImmersiveFeedView.this.main.removeCallbacks(ImmersiveFeedView.this.activateAfterScroll);
+                    }
+                    ImmersiveFeedView.this.activateAfterScroll = activate;
+                    ImmersiveFeedView.this.main.postDelayed(activate, 90L);
                 }
             }
         });
@@ -706,26 +726,49 @@ final class ImmersiveFeedView extends FrameLayout {
             this.engine.activate();
             this.engine.play();
             markActiveReady();
-            final VideoEngine adopted = this.engine;
-            this.main.postDelayed(new Runnable() {
-        final ImmersiveFeedView f$0 = ImmersiveFeedView.this; // from class: com.o11a1.videotest.ImmersiveFeedView$$ExternalSyntheticLambda2
-                @Override // java.lang.Runnable
-                public final void run() {
-                    this.f$0.lambda$play$5(adopted, page);
-                }
-            }, 160L);
+            revealPlayerAfter(this.engine, page, 160L);
             return;
         }
         this.engine.load(url, backup, audio, audioBackup, true, false, true, resumeStartMs(item), value);
+        revealPlayerAfter(this.engine, page, 360L);
     }
 
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$play$5(VideoEngine adopted, ImmersivePageView page) {
-        if (this.engine == adopted && this.playerView != null && this.playerView.getAlpha() < 1.0f) {
-            this.playerView.setAlpha(1.0f);
-            this.playerView.setVisibility(0);
-            page.hideLoading();
+    private void revealPlayerAfter(final VideoEngine target, final ImmersivePageView page, long delay) {
+        this.main.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (ImmersiveFeedView.this.engine != target || ImmersiveFeedView.this.playerView == null) {
+                    return;
+                }
+                if (ImmersiveFeedView.this.playerView.getAlpha() >= 1.0f) {
+                    return;
+                }
+                if (target.player().getPlaybackState() != Player.STATE_READY) {
+                    if (ImmersiveFeedView.this.engine == target) {
+                        ImmersiveFeedView.this.revealPlayerAfter(target, page, 250L);
+                    }
+                    return;
+                }
+                ImmersiveFeedView.this.rebindPlayerSurface(target);
+                if (!target.hasRenderedFirstFrame()) {
+                    long position = Math.max(0L, target.player().getCurrentPosition());
+                    target.player().seekTo(position + 1L);
+                }
+                ImmersiveFeedView.this.playerView.setAlpha(1.0f);
+                ImmersiveFeedView.this.playerView.setVisibility(0);
+                page.hideLoading();
+            }
+        }, delay);
+    }
+
+    private void rebindPlayerSurface(VideoEngine target) {
+        if (!(this.playerView instanceof PlayerView) || target == null) {
+            return;
         }
+        PlayerView view = (PlayerView) this.playerView;
+        view.setPlayer(null);
+        view.setPlayer(target.player());
+        view.setResizeMode(0);
     }
 
     private void ensureEngine() {
@@ -750,16 +793,17 @@ final class ImmersiveFeedView extends FrameLayout {
 
         @Override // com.o11a1.videotest.VideoEngine.Listener
         public void onProgress(long positionMs, long durationMs, boolean playing) {
-            if (ImmersiveFeedView.this.engine == this.val$value) {
-                View child = ImmersiveFeedView.this.layoutManager.findViewByPosition(ImmersiveFeedView.this.currentIndex);
-                if (child instanceof ImmersivePageView) {
-                    ImmersivePageView page = (ImmersivePageView) child;
-                    if (this.val$value.player().getPlaybackState() == 2) {
-                        page.bindLoading(this.val$value);
-                        page.showBuffering();
-                    } else if (this.val$value.hasRenderedFirstFrame()) {
-                        page.hideLoading();
-                    }
+            if (ImmersiveFeedView.this.engine != this.val$value) {
+                return;
+            }
+            View child = ImmersiveFeedView.this.layoutManager.findViewByPosition(ImmersiveFeedView.this.currentIndex);
+            if (child instanceof ImmersivePageView) {
+                ImmersivePageView page = (ImmersivePageView) child;
+                if (this.val$value.player().getPlaybackState() == 2) {
+                    page.bindLoading(this.val$value);
+                    page.showBuffering();
+                } else if (this.val$value.hasRenderedFirstFrame()) {
+                    page.hideLoading();
                 }
             }
             if (ImmersiveFeedView.this.danmaku != null) {
@@ -790,7 +834,7 @@ final class ImmersiveFeedView extends FrameLayout {
 
         @Override // com.o11a1.videotest.VideoEngine.Listener
         public void onFirstFrame() {
-            if (ImmersiveFeedView.this.playerView == null) {
+            if (ImmersiveFeedView.this.engine != this.val$value || ImmersiveFeedView.this.playerView == null) {
                 return;
             }
             ImmersiveFeedView.this.playerView.setAlpha(1.0f);
@@ -799,9 +843,7 @@ final class ImmersiveFeedView extends FrameLayout {
             if (child instanceof ImmersivePageView) {
                 ((ImmersivePageView) child).hideLoading();
             }
-            if (ImmersiveFeedView.this.engine == this.val$value) {
-                ImmersiveFeedView.this.markActiveReady();
-            }
+            ImmersiveFeedView.this.markActiveReady();
         }
 
         @Override // com.o11a1.videotest.VideoEngine.Listener
@@ -822,6 +864,9 @@ final class ImmersiveFeedView extends FrameLayout {
 
         @Override // com.o11a1.videotest.VideoEngine.Listener
         public void onError(String message) {
+            if (ImmersiveFeedView.this.engine != this.val$value) {
+                return;
+            }
             if (ImmersiveFeedView.this.danmaku != null) {
                 ImmersiveFeedView.this.danmaku.setPlaying(false, 0L);
             }
