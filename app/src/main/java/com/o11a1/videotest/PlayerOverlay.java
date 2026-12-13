@@ -1504,7 +1504,7 @@ final class PlayerOverlay extends FrameLayout {
                     this.contentHost.setVisibility(8);
                     this.portraitStageFraction = 1.0f;
                     int panelHeight = NativeTheme.dp(getContext(), 100.0f);
-                    int panelBottom = NativeTheme.dp(getContext(), 18.0f) + this.navInset;
+                    int panelBottom = NativeTheme.dp(getContext(), 18.0f);
                     int panelWidth3 = Math.round(width * 0.9f);
                     panelParams.width = panelWidth3;
                     panelParams.height = panelHeight;
