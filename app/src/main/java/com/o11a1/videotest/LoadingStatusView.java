@@ -212,12 +212,13 @@ final class LoadingStatusView extends LinearLayout {
     }
 
     static String formatSpeed(long bytesPerSecond) {
-        if (bytesPerSecond >= 1048576L) {
-            return String.format(Locale.US, "%.1f MB/s", bytesPerSecond / 1048576.0d);
+        long bps = Math.max(0L, bytesPerSecond) * 8L;
+        if (bps >= 1000000L) {
+            return String.format(Locale.US, "%.1f Mbps", bps / 1000000.0d);
         }
-        if (bytesPerSecond >= 1024L) {
-            return String.format(Locale.US, "%.0f KB/s", bytesPerSecond / 1024.0d);
+        if (bps >= 1000L) {
+            return String.format(Locale.US, "%.0f kbps", bps / 1000.0d);
         }
-        return Math.max(0L, bytesPerSecond) + " B/s";
+        return bps + " bps";
     }
 }
