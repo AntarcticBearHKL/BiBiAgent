@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.GestureDetector;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -1361,7 +1362,7 @@ final class ImmersiveFeedView extends FrameLayout {
     }
 
     static final class ImmersivePageView extends FrameLayout implements FavoriteFolderDrawer.Host {
-        private static final int RAIL_ICON = ViewCompat.MEASURED_STATE_MASK;
+        private static final int RAIL_ICON = -1;
         private long actionAid;
         private int actionRevision;
         private boolean actionStateLoaded;
@@ -1413,6 +1414,8 @@ final class ImmersiveFeedView extends FrameLayout {
         private final FrostedGlyphView pauseGlyph;
         private final TextView playCount;
         private final LinearLayout rail;
+        private final FrostedBackdropView railBlur;
+        private final View railTint;
         private final TextView title;
         private int userCoins;
 
@@ -1552,6 +1555,29 @@ final class ImmersiveFeedView extends FrameLayout {
             ownerPageParams.rightMargin = NativeTheme.dp(context, 94.0f);
             ownerPageParams.bottomMargin = NativeTheme.dp(context, 146.0f) + nav;
             addView(this.owner, ownerPageParams);
+            this.railBlur = new FrostedBackdropView(context);
+            this.railBlur.setSource(this.liveBackdrop);
+            this.railBlur.setFrameIntervalMs(120L);
+            this.railBlur.setBlurRadiusDp(28.0f);
+            this.railBlur.setGpuBlurEnabled(true);
+            this.railBlur.setSolidColor(0);
+            GradientDrawable railBlurBackground = NativeTheme.rounded(0x66000000, NativeTheme.dp(context, 14.0f));
+            railBlurBackground.setStroke(Math.max(1, Math.round(NativeTheme.dp(context, 0.5f))), 0x33FFFFFF);
+            this.railBlur.setBackground(railBlurBackground);
+            this.railBlur.setClipToOutline(true);
+            this.railBlur.setAlpha(0.88f);
+            FrameLayout.LayoutParams railBlurParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 64.0f), 1);
+            railBlurParams.gravity = Gravity.TOP | Gravity.RIGHT;
+            railBlurParams.rightMargin = 0;
+            addView(this.railBlur, railBlurParams);
+            this.railTint = new View(context);
+            GradientDrawable railTintBackground = NativeTheme.rounded(0x40000000, NativeTheme.dp(context, 14.0f));
+            railTintBackground.setStroke(Math.max(1, Math.round(NativeTheme.dp(context, 0.5f))), 0x26FFFFFF);
+            this.railTint.setBackground(railTintBackground);
+            FrameLayout.LayoutParams railTintParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 64.0f), 1);
+            railTintParams.gravity = Gravity.TOP | Gravity.RIGHT;
+            railTintParams.rightMargin = 0;
+            addView(this.railTint, railTintParams);
             this.rail = new LinearLayout(context);
             this.rail.setOrientation(1);
             this.rail.setGravity(1);
@@ -1559,6 +1585,10 @@ final class ImmersiveFeedView extends FrameLayout {
             railParams.gravity = 8388661;
             railParams.rightMargin = 0;
             addView(this.rail, railParams);
+            this.title.bringToFront();
+            this.playCount.bringToFront();
+            this.owner.bringToFront();
+            this.rail.bringToFront();
             NativeTheme.blockSystemBackGesture(this.rail);
             this.avatarBox = new FrameLayout(context);
             this.rail.addView(this.avatarBox, new LinearLayout.LayoutParams(NativeTheme.dp(context, 50.0f), NativeTheme.dp(context, 50.0f)));
@@ -1623,7 +1653,7 @@ final class ImmersiveFeedView extends FrameLayout {
                 }
             });
             this.rail.addView(this.shareGroup, statParams());
-            ImageView commentIcon = actionIcon(R.drawable.ic_player_danmaku, RAIL_ICON);
+            ImageView commentIcon = actionIcon(R.drawable.ic_player_comment, RAIL_ICON);
             this.commentValue = actionValue();
             this.commentValue.setText("评论");
             this.commentGroup = actionGroup(commentIcon, this.commentValue, 28);
@@ -1769,6 +1799,22 @@ final class ImmersiveFeedView extends FrameLayout {
             int commentHeight = Math.max(NativeTheme.dp(getContext(), 40.0f), this.commentGroup.getHeight());
             int commentCenterY = shareCenterY + (shareHeight / 2) + NativeTheme.dp(getContext(), 8.0f) + (commentHeight / 2);
             placeCenter(this.commentGroup, commentCenterY);
+            int avatarHeight = Math.max(NativeTheme.dp(getContext(), 50.0f), this.avatarBox.getHeight());
+            int panelTop = Math.max(0, avatarCenterY - (avatarHeight / 2) - NativeTheme.dp(getContext(), 8.0f));
+            int panelBottom = commentCenterY + (commentHeight / 2) + NativeTheme.dp(getContext(), 8.0f);
+            int panelHeight = Math.max(NativeTheme.dp(getContext(), 80.0f), panelBottom - panelTop);
+            FrameLayout.LayoutParams railBlurParams = (FrameLayout.LayoutParams) this.railBlur.getLayoutParams();
+            if (railBlurParams.topMargin != panelTop || railBlurParams.height != panelHeight) {
+                railBlurParams.topMargin = panelTop;
+                railBlurParams.height = panelHeight;
+                this.railBlur.setLayoutParams(railBlurParams);
+            }
+            FrameLayout.LayoutParams railTintParams = (FrameLayout.LayoutParams) this.railTint.getLayoutParams();
+            if (railTintParams.topMargin != panelTop || railTintParams.height != panelHeight) {
+                railTintParams.topMargin = panelTop;
+                railTintParams.height = panelHeight;
+                this.railTint.setLayoutParams(railTintParams);
+            }
             FrameLayout.LayoutParams ownerParams = (FrameLayout.LayoutParams) this.owner.getLayoutParams();
             int ownerBottom = (height - titleTop) + NativeTheme.dp(getContext(), 4.0f);
             if (ownerParams.bottomMargin != ownerBottom) {
