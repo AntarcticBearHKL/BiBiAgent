@@ -92,6 +92,7 @@ final class PlayerOverlay extends FrameLayout {
     private final LinearLayout quickBar;
     private final ImageButton quickSideLyingButton;
     private final TextView quickSideLyingLabel;
+    private final ImageButton fullscreenButton;
     private boolean quickBarVisible;
     private final CookieStore cookies;
     private final ImageView coverBackdrop;
@@ -797,6 +798,28 @@ final class PlayerOverlay extends FrameLayout {
         quickParams.bottomMargin = NativeTheme.dp(context, 18.0f);
         this.videoStage.addView(this.quickBar, quickParams);
         updateQuickSideLying(SideLyingMode.enabled(context));
+        this.fullscreenButton = new ImageButton(context);
+        this.fullscreenButton.setImageResource(R.drawable.ic_player_fullscreen);
+        this.fullscreenButton.setBackgroundColor(0);
+        this.fullscreenButton.setColorFilter(-1);
+        this.fullscreenButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        this.fullscreenButton.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 10.0f));
+        this.fullscreenButton.setContentDescription("全屏");
+        this.fullscreenButton.setOnClickListener(new View.OnClickListener() {
+        final PlayerOverlay f$0 = PlayerOverlay.this;
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                view.setVisibility(8);
+                enterPortraitFullscreen();
+            }
+        });
+        FrameLayout.LayoutParams fullscreenParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 44.0f), NativeTheme.dp(context, 44.0f));
+        fullscreenParams.gravity = 85;
+        fullscreenParams.rightMargin = NativeTheme.dp(context, 10.0f);
+        fullscreenParams.bottomMargin = NativeTheme.dp(context, 10.0f);
+        this.videoStage.addView(this.fullscreenButton, fullscreenParams);
+        updateFullscreenButton();
         this.grid = new GridProgressView(context);
         LinearLayout.LayoutParams gridParams = new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 18.0f));
         gridParams.topMargin = NativeTheme.dp(context, 6.0f);
@@ -1438,6 +1461,7 @@ final class PlayerOverlay extends FrameLayout {
             quickParams.height = quickHeight;
             this.quickBar.setLayoutParams(quickParams);
         }
+        updateFullscreenButton();
         if (width > 0 && height > 0 && !this.openingTransition) {
             if (this.portraitStageAnimating) {
                 cancelPortraitStageAnimation();
@@ -1504,6 +1528,7 @@ final class PlayerOverlay extends FrameLayout {
                     return;
                 }
                 this.controlsVisible = false;
+                updateFullscreenButton();
                 this.main.removeCallbacks(this.hideControlsRunnable);
                 this.bottomPanel.setVisibility(8);
                 this.panelBlur.setVisibility(8);
@@ -2249,6 +2274,7 @@ final class PlayerOverlay extends FrameLayout {
         boolean full = z;
         this.portraitFullscreen = z;
         this.portraitStageFraction = full ? 1.0f : 0.0f;
+        updateFullscreenButton();
         this.videoStage.setTranslationY(0.0f);
         if (full) {
             hideSystemBars();
@@ -2291,6 +2317,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         this.portraitFullscreen = false;
         this.landscapeReturnDrag = false;
+        updateFullscreenButton();
         this.videoStage.setTranslationY(0.0f);
         resetPull();
         host.setRequestedOrientation(1);
@@ -2870,6 +2897,15 @@ final class PlayerOverlay extends FrameLayout {
         this.quickSideLyingButton.setContentDescription(enabled ? "侧躺模式：开" : "侧躺模式：关");
     }
 
+    private void updateFullscreenButton() {
+        if (this.fullscreenButton == null) {
+            return;
+        }
+        boolean show = !this.portraitFullscreen && !this.landscapeStage && !this.closing && !this.destroyed
+            && !this.controlsVisible && !this.quickBarVisible;
+        this.fullscreenButton.setVisibility(show ? 0 : 8);
+    }
+
     private void showQuickBar() {
         if (this.closing || this.destroyed) {
             return;
@@ -2882,6 +2918,7 @@ final class PlayerOverlay extends FrameLayout {
             this.seekBubble.setVisibility(8);
         }
         this.quickBarVisible = true;
+        updateFullscreenButton();
         this.quickBar.animate().cancel();
         this.quickBar.setVisibility(0);
         this.quickBar.setAlpha(0.0f);
@@ -2898,6 +2935,7 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         this.quickBarVisible = false;
+        updateFullscreenButton();
         this.main.removeCallbacks(this.hideControlsRunnable);
         this.quickBar.animate().cancel();
         this.quickBar.animate().alpha(0.0f).translationY(NativeTheme.dp(getContext(), 10.0f)).setDuration(160L).withEndAction(new Runnable() {
@@ -2920,6 +2958,7 @@ final class PlayerOverlay extends FrameLayout {
             hideQuickBar();
         }
         this.controlsVisible = true;
+        updateFullscreenButton();
         this.bottomPanel.animate().cancel();
         this.bottomPanel.setVisibility(0);
         this.bottomPanel.setAlpha(1.0f);
@@ -2939,6 +2978,7 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         this.controlsVisible = false;
+        updateFullscreenButton();
         this.bottomPanel.animate().alpha(0.0f).translationY(NativeTheme.dp(getContext(), 28.0f)).setDuration(220L).withEndAction(new Runnable() {
         final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay$$ExternalSyntheticLambda3
             @Override // java.lang.Runnable
@@ -4012,6 +4052,11 @@ final class PlayerOverlay extends FrameLayout {
             if (this.quickBarVisible && y >= getHeight() - NativeTheme.dp(getContext(), 130.0f)) {
                 return false;
             }
+            if (!this.portraitFullscreen && !this.landscapeStage && this.fullscreenButton.getVisibility() == 0
+                && this.videoBottomPx > 0 && x >= getWidth() - NativeTheme.dp(getContext(), 64.0f)
+                && y >= this.videoBottomPx - NativeTheme.dp(getContext(), 64.0f) && y <= this.videoBottomPx) {
+                return false;
+            }
             if (!this.landscapeStage && !this.portraitFullscreen && y > this.videoBottomPx && inEdgeGestureLane(x)) {
                 this.contentSwipePending = true;
                 this.contentSwipeStartX = x;
@@ -4099,6 +4144,7 @@ final class PlayerOverlay extends FrameLayout {
             this.dim.setVisibility(8);
             this.videoBackdrop.setVisibility(8);
             this.coverBackdrop.setVisibility(8);
+            this.fullscreenButton.setVisibility(8);
             setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
             return;
         }
@@ -4112,6 +4158,7 @@ final class PlayerOverlay extends FrameLayout {
         updateCoverBackdrop(this.landscapeStage);
         this.danmaku.setVisibility(this.danmakuOn ? 0 : 8);
         this.liveChat.setVisibility(this.live ? 0 : 8);
+        updateFullscreenButton();
         setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
     }
 
