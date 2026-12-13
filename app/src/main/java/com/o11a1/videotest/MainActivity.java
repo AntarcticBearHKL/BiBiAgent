@@ -432,6 +432,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.overlay != null) {
             this.root.bringChildToFront(this.overlay);
         }
+        if (index == 0 && this.feed != null && this.overlay == null && this.myView == null && this.moduleView == null && !this.playerOpening) {
+            this.feed.onResumeFeed();
+        }
     }
 
     private void refreshSystemEdgeGestures() {
