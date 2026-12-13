@@ -22,7 +22,7 @@ import androidx.core.view.ViewCompat;
 final class LiveVideoBackdropView extends View implements FrostedGlyphView.FrameSource {
     private static final float BLUR_RADIUS_DP = 64.0f;
     private static final int DIM = 855638016;
-    private static final long FRAME_INTERVAL_MS = 33;
+    private long frameIntervalMs = 33;
     private static final float CAPTURE_HEIGHT = 240.0f;
     private static final float CAPTURE_MAX_WIDTH = 640.0f;
     private boolean captureEnabled;
@@ -53,7 +53,7 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
                     return;
                 }
                 long now = frameTimeNanos / 1000000;
-                if (now - LiveVideoBackdropView.this.lastCaptureAt >= LiveVideoBackdropView.FRAME_INTERVAL_MS) {
+                if (now - LiveVideoBackdropView.this.lastCaptureAt >= LiveVideoBackdropView.this.frameIntervalMs) {
                     LiveVideoBackdropView.this.lastCaptureAt = now;
                     LiveVideoBackdropView.this.capture();
                 }
@@ -72,6 +72,10 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
     void setDim(int color) {
         this.dimPaint.setColor(color);
         invalidate();
+    }
+
+    void setFrameIntervalMs(long value) {
+        this.frameIntervalMs = Math.max(16L, value);
     }
 
     void setCaptureEnabled(boolean enabled) {

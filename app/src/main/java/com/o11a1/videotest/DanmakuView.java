@@ -2,12 +2,15 @@ package com.o11a1.videotest;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.Log;
+import android.util.LruCache;
 import android.util.TypedValue;
-import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 import androidx.core.os.EnvironmentCompat;
 import androidx.core.view.ViewCompat;
 import androidx.media3.common.C;
@@ -50,6 +53,11 @@ final class DanmakuView extends FrameLayout {
     private TraceListener onTrace;
     private float opacity;
     private boolean playing;
+    private final Paint paint;
+    private final Paint bitmapPaint;
+    private final TextPaint measurePaint;
+    private final LruCache<String, Bitmap> textureCache;
+    private final float texturePad;
     private final ExecutorService pool;
     private long positionMs;
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener;
@@ -81,10 +89,12 @@ final class DanmakuView extends FrameLayout {
     }
 
     private static final class Active {
+        Bitmap bitmap;
         float laneY;
         float speed;
         long startedAt;
-        TextView view;
+        float width;
+        float x;
 
         private Active() {
         }
@@ -115,6 +125,20 @@ final class DanmakuView extends FrameLayout {
     DanmakuView(Context context, BiliApi api, BiliExtras extras) {
         super(context);
         this.pool = Executors.newSingleThreadExecutor();
+        this.paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        this.bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        this.measurePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        this.textureCache = new LruCache<String, Bitmap>(6 * 1024 * 1024) {
+            /* JADX INFO: Access modifiers changed from: protected */
+            @Override // android.util.LruCache
+            public int sizeOf(String key, Bitmap value) {
+                return value.getAllocationByteCount();
+            }
+        };
+        this.texturePad = NativeTheme.dp(context, 3.0f);
+        this.paint.setTypeface(NativeTheme.bodyTypeface());
+        this.paint.setShadowLayer(NativeTheme.dp(context, 2.0f), NativeTheme.dp(context, 1.0f), NativeTheme.dp(context, 1.0f), 0x99000000);
+        this.measurePaint.setTypeface(NativeTheme.bodyTypeface());
         this.items = new ArrayList();
         this.active = new ArrayList();
         this.cid = 0L;
@@ -165,6 +189,7 @@ final class DanmakuView extends FrameLayout {
         this.api = api;
         this.extras = extras;
         setClipChildren(true);
+        setWillNotDraw(false);
         setClickable(false);
         applyStoredSettings();
         NativeTheme.prefs(context).registerOnSharedPreferenceChangeListener(this.prefListener);
@@ -610,11 +635,9 @@ final class DanmakuView extends FrameLayout {
     }
 
     private void clearActive() {
-        for (Active item : this.active) {
-            removeView(item.view);
-        }
         this.active.clear();
         this.laneFreeAt.clear();
+        invalidate();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -642,12 +665,12 @@ final class DanmakuView extends FrameLayout {
             Active item2 = this.active.get(i);
             float elapsed = (now - item2.startedAt) / 1000.0f;
             float x = width - (item2.speed * elapsed);
-            item2.view.setTranslationX(x);
-            if (x < (-item2.view.getWidth()) - 20) {
-                removeView(item2.view);
+            item2.x = x;
+            if (x < (-item2.width) - 20) {
                 this.active.remove(i);
             }
         }
+        invalidate();
         startTicker();
     }
 
@@ -683,37 +706,70 @@ final class DanmakuView extends FrameLayout {
         if (this.active.size() >= MAX_ACTIVE) {
             return false;
         }
-        TextView view = new TextView(this.context);
-        view.setText(item.text);
-        view.setTypeface(NativeTheme.bodyTypeface());
-        view.setTextSize(2, textSp);
-        view.setAlpha(this.opacity);
-        view.setTextColor(item.color == 0 ? -1 : (-16777216) | item.color);
-        view.setShadowLayer(2.0f, 1.0f, 1.0f, -872415232);
-        view.setSingleLine(true);
-        view.setEllipsize(TextUtils.TruncateAt.END);
-        view.setGravity(16);
+        this.measurePaint.setTextSize(textPx);
+        String text = item.text;
         int maxWidth = Math.max(NativeTheme.dp(this.context, 120.0f), getWidth() - NativeTheme.dp(this.context, 32.0f));
-        view.setMaxWidth(maxWidth);
-        addView(view, new FrameLayout.LayoutParams(-2, -2));
+        float measured = this.measurePaint.measureText(text);
+        if (measured > maxWidth) {
+            text = TextUtils.ellipsize(text, this.measurePaint, maxWidth, TextUtils.TruncateAt.END).toString();
+            measured = this.measurePaint.measureText(text);
+        }
         float y = NativeTheme.dp(this.context, 12.0f) + (chosen * laneHeight);
-        view.setY(y);
-        view.measure(View.MeasureSpec.makeMeasureSpec(0, 0), View.MeasureSpec.makeMeasureSpec(0, 0));
         float speed = Math.max(NativeTheme.dp(this.context, 80.0f), getWidth() * 0.18f) * this.speedFactor;
-        view.setTranslationX(getWidth());
-        this.laneFreeAt.set(chosen, Long.valueOf(((long) Math.round(((view.getMeasuredWidth() + NativeTheme.dp(this.context, 18.0f)) / speed) * 1000.0f)) + now));
+        int itemColor = item.color == 0 ? -1 : (-16777216) | item.color;
         Active entry = new Active();
-        entry.view = view;
-        entry.startedAt = now;
+        entry.bitmap = texture(text, measured, textPx, itemColor, laneHeight);
+        entry.width = measured;
         entry.laneY = y;
         entry.speed = speed;
+        entry.startedAt = now;
+        entry.x = getWidth();
+        this.laneFreeAt.set(chosen, Long.valueOf(((long) Math.round(((measured + NativeTheme.dp(this.context, 18.0f)) / speed) * 1000.0f)) + now));
         this.active.add(entry);
         if (!this.loggedSpawn) {
             this.loggedSpawn = true;
             trace("首条弹幕已显示（视频 " + String.format(Locale.CHINA, "%.1f", Double.valueOf(item.time)) + " 秒）");
-            return true;
         }
+        invalidate();
         return true;
+    }
+
+    @Override // android.view.View
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if (!this.enabled || this.active.isEmpty()) {
+            return;
+        }
+        int alpha = Math.round(Math.max(0.0f, Math.min(1.0f, this.opacity)) * 255.0f);
+        this.bitmapPaint.setAlpha(alpha);
+        float pad = this.texturePad;
+        for (Active item : this.active) {
+            if (item.bitmap != null) {
+                canvas.drawBitmap(item.bitmap, item.x - pad, item.laneY, this.bitmapPaint);
+            }
+        }
+    }
+
+    private Bitmap texture(String text, float measured, float textPx, int color, float laneHeight) {
+        String key = color + ":" + Math.round(textPx * 10.0f) + ":" + text;
+        Bitmap cached = this.textureCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        float pad = this.texturePad;
+        int width = Math.max(1, (int) Math.ceil(measured + (pad * 2.0f)));
+        int height = Math.max(1, (int) Math.ceil(laneHeight));
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        bitmap.setDensity(Bitmap.DENSITY_NONE);
+        Canvas canvas = new Canvas(bitmap);
+        Paint.FontMetrics metrics = this.measurePaint.getFontMetrics();
+        float baseline = ((height - (metrics.descent - metrics.ascent)) / 2.0f) - metrics.ascent;
+        this.paint.setTextSize(textPx);
+        this.paint.setColor(color);
+        this.paint.setAlpha(255);
+        canvas.drawText(text, pad, baseline, this.paint);
+        this.textureCache.put(key, bitmap);
+        return bitmap;
     }
 
     void send(String text, final long progressMs) {
@@ -759,6 +815,7 @@ final class DanmakuView extends FrameLayout {
         this.pool.shutdownNow();
         removeCallbacks(this.ticker);
         this.ticking = false;
+        this.textureCache.evictAll();
         clearActive();
     }
 }

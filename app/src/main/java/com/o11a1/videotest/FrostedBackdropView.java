@@ -35,6 +35,7 @@ final class FrostedBackdropView extends View {
     private int capTop;
     private Bitmap captureBitmap;
     private int[] capturePixels;
+    private boolean capturePaused;
     private boolean fadeBottom;
     private float fadeClearEnd;
     private LinearGradient fadeGradient;
@@ -72,6 +73,7 @@ final class FrostedBackdropView extends View {
         this.main = new Handler(Looper.getMainLooper());
         this.capturePixels = new int[0];
         this.blurTemp = new int[0];
+        this.capturePaused = false;
         this.frameIntervalMs = FRAME_INTERVAL_MS;
         this.tint = 0;
         this.solidColor = 0;
@@ -92,7 +94,7 @@ final class FrostedBackdropView extends View {
         final FrostedBackdropView f$0 = FrostedBackdropView.this; // from class: com.o11a1.videotest.FrostedBackdropView.1
             @Override // android.view.Choreographer.FrameCallback
             public void doFrame(long frameTimeNanos) {
-                if (!FrostedBackdropView.this.isAttachedToWindow()) {
+                if (!FrostedBackdropView.this.isAttachedToWindow() || FrostedBackdropView.this.capturePaused) {
                     return;
                 }
                 long now = frameTimeNanos / 1000000;
@@ -141,6 +143,19 @@ final class FrostedBackdropView extends View {
 
     void setFrameIntervalMs(long value) {
         this.frameIntervalMs = Math.max(16L, value);
+    }
+
+    void setCapturePaused(boolean paused) {
+        if (this.capturePaused == paused) {
+            return;
+        }
+        this.capturePaused = paused;
+        Choreographer.getInstance().removeFrameCallback(this.frameCallback);
+        if (!paused && isAttachedToWindow() && this.solidColor == 0) {
+            this.lastCaptureAt = 0L;
+            Choreographer.getInstance().postFrameCallback(this.frameCallback);
+            invalidate();
+        }
     }
 
     void setFadeBottom(boolean value) {
@@ -198,7 +213,7 @@ final class FrostedBackdropView extends View {
         super.onAttachedToWindow();
         this.lastCaptureAt = 0L;
         updateRenderEffect();
-        if (this.solidColor == 0) {
+        if (this.solidColor == 0 && !this.capturePaused) {
             Choreographer.getInstance().postFrameCallback(this.frameCallback);
         }
     }
@@ -235,7 +250,7 @@ final class FrostedBackdropView extends View {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void capture() {
-        if (this.solidColor != 0) {
+        if (this.capturePaused || this.solidColor != 0) {
             return;
         }
         View source = this.sourceView;

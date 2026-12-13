@@ -57,6 +57,7 @@ final class CommentsPanelView extends FrameLayout {
     private static final int ROW_COMMENT = 0;
     private static final int ROW_MORE = 2;
     private static final int ROW_REPLY = 1;
+    private static final Map<String, Bitmap> TINT_CACHE = new HashMap<>();
     private final CommentAdapter adapter;
     private final long aid;
     private final int commentType;
@@ -66,6 +67,7 @@ final class CommentsPanelView extends FrameLayout {
     private boolean dismissing;
     private final BiliExtras extras;
     private boolean hasMore;
+    private FrostedBackdropView headerBlur;
     private final TextView hot;
     private final TextView latest;
     private final RecyclerView list;
@@ -77,6 +79,14 @@ final class CommentsPanelView extends FrameLayout {
     private final ExecutorService replyPool;
     private final Map<Long, ReplyState> replyStates;
     private ContentScrollListener scrollListener;
+    private final Runnable blurResumeRunnable = new Runnable() {
+        @Override // java.lang.Runnable
+        public void run() {
+            if (CommentsPanelView.this.headerBlur != null) {
+                CommentsPanelView.this.headerBlur.setCapturePaused(false);
+            }
+        }
+    };
     private int sort;
     private final LinearLayout sortDock;
     private final TextView status;
@@ -210,7 +220,12 @@ final class CommentsPanelView extends FrameLayout {
         this.list.setBackgroundColor(0);
         this.list.setItemAnimator(null);
         this.list.setHasFixedSize(true);
-        this.list.setItemViewCacheSize(10);
+        this.list.setItemViewCacheSize(24);
+        RecyclerView.RecycledViewPool recyclePool = new RecyclerView.RecycledViewPool();
+        recyclePool.setMaxRecycledViews(0, 16);
+        recyclePool.setMaxRecycledViews(1, 16);
+        recyclePool.setMaxRecycledViews(2, 6);
+        this.list.setRecycledViewPool(recyclePool);
         this.adapter.setHasStableIds(true);
         this.list.setClipToPadding(false);
         this.list.setPadding(0, NativeTheme.dp(context, 58.0f), 0, NativeTheme.dp(context, 96.0f));
@@ -219,6 +234,11 @@ final class CommentsPanelView extends FrameLayout {
         final CommentsPanelView f$0 = CommentsPanelView.this; // from class: com.o11a1.videotest.CommentsPanelView.1
             @Override // androidx.recyclerview.widget.RecyclerView.OnScrollListener
             public void onScrolled(RecyclerView view, int dx, int dy) {
+                if (dy != 0 && CommentsPanelView.this.headerBlur != null) {
+                    CommentsPanelView.this.headerBlur.setCapturePaused(true);
+                    CommentsPanelView.this.main.removeCallbacks(CommentsPanelView.this.blurResumeRunnable);
+                    CommentsPanelView.this.main.postDelayed(CommentsPanelView.this.blurResumeRunnable, 140L);
+                }
                 if (CommentsPanelView.this.scrollListener != null && dy != 0) {
                     CommentsPanelView.this.scrollListener.onContentScroll(dy, view.computeVerticalScrollOffset());
                 }
@@ -231,15 +251,15 @@ final class CommentsPanelView extends FrameLayout {
         contentHost.setBackgroundColor(NativeTheme.surface(context));
         contentHost.addView(this.list, new FrameLayout.LayoutParams(-1, -1));
         addView(contentHost, new FrameLayout.LayoutParams(-1, -1));
-        FrostedBackdropView headerBlur = new FrostedBackdropView(context);
-        headerBlur.setSource(contentHost);
-        headerBlur.setSolidColor(NativeTheme.solidGlassColor(context));
-        headerBlur.setFrameIntervalMs(30L);
-        headerBlur.setBlurRadiusDp(44.0f);
-        headerBlur.setGpuBlurEnabled(false);
+        this.headerBlur = new FrostedBackdropView(context);
+        this.headerBlur.setSource(contentHost);
+        this.headerBlur.setSolidColor(NativeTheme.solidGlassColor(context));
+        this.headerBlur.setFrameIntervalMs(60L);
+        this.headerBlur.setBlurRadiusDp(44.0f);
+        this.headerBlur.setGpuBlurEnabled(false);
         FrameLayout.LayoutParams headerBlurParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 56.0f));
         headerBlurParams.gravity = 48;
-        addView(headerBlur, headerBlurParams);
+        addView(this.headerBlur, headerBlurParams);
         headerBar.bringToFront();
         this.sortDock.bringToFront();
         heading.bringToFront();
@@ -754,18 +774,27 @@ final class CommentsPanelView extends FrameLayout {
     }
 
     static Drawable tinted(Context context, int resource, int color) {
-        Drawable drawable2 = context.getDrawable(resource);
-        if (drawable2 == null) {
-            return null;
-        }
         int size = NativeTheme.dp(context, 9.5f);
-        Drawable drawable3 = drawable2.mutate();
-        drawable3.setTint(color);
-        drawable3.setBounds(0, 0, size, size);
-        Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(bitmap);
-        drawable3.draw(canvas);
-        return new BitmapDrawable(context.getResources(), bitmap);
+        String key = resource + ":" + color + ":" + size;
+        Bitmap cached;
+        synchronized (TINT_CACHE) {
+            cached = TINT_CACHE.get(key);
+        }
+        if (cached == null) {
+            Drawable drawable2 = context.getDrawable(resource);
+            if (drawable2 == null) {
+                return null;
+            }
+            Drawable drawable3 = drawable2.mutate();
+            drawable3.setTint(color);
+            drawable3.setBounds(0, 0, size, size);
+            cached = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            drawable3.draw(new Canvas(cached));
+            synchronized (TINT_CACHE) {
+                TINT_CACHE.put(key, cached);
+            }
+        }
+        return new BitmapDrawable(context.getResources(), cached);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1586,7 +1615,7 @@ final class CommentsPanelView extends FrameLayout {
                             ratio = 1.3333334f;
                         }
                         float ratio2 = Math.max(0.2f, Math.min(5.0f, ratio));
-                        nextUrls.add(ImageGlideModule.commentImageUrl(url, 1080));
+                        nextUrls.add(ImageGlideModule.commentImageUrl(url, 540));
                         nextRatios.add(Float.valueOf(ratio2));
                     }
                     i++;
@@ -1596,13 +1625,14 @@ final class CommentsPanelView extends FrameLayout {
             if (nextUrls.equals(this.urls) && this.tiles.size() == nextUrls.size()) {
                 return;
             }
-            removeAllViews();
-            this.tiles.clear();
             this.urls.clear();
             this.ratios.clear();
             this.urls.addAll(nextUrls);
             this.ratios.addAll(nextRatios);
             if (this.urls.isEmpty()) {
+                for (int i2 = 0; i2 < this.tiles.size(); i2++) {
+                    removeView(this.tiles.get(i2));
+                }
                 setVisibility(8);
                 this.plannedHeight = 0;
                 requestLayout();
@@ -1611,26 +1641,42 @@ final class CommentsPanelView extends FrameLayout {
             setVisibility(0);
             this.tileHeight = NativeTheme.dp(getContext(), compact ? 92.0f : 136.0f);
             for (int i2 = 0; i2 < this.urls.size(); i2++) {
-                ImageView image = new ImageView(getContext());
-                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                image.setBackground(NativeTheme.rounded(-1118482, NativeTheme.dp(getContext(), 9.0f)));
-                image.setClipToOutline(true);
-                final int index = i2;
-                image.setOnClickListener(new View.OnClickListener() {
+                ImageView image;
+                if (i2 < this.tiles.size()) {
+                    image = this.tiles.get(i2);
+                } else {
+                    image = new ImageView(getContext());
+                    image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    image.setBackground(NativeTheme.rounded(-1118482, NativeTheme.dp(getContext(), 9.0f)));
+                    image.setClipToOutline(true);
+                    final int index = i2;
+                    image.setOnClickListener(new View.OnClickListener() {
         final ImageStrip f$0 = ImageStrip.this; // from class: com.o11a1.videotest.CommentsPanelView$ImageStrip$$ExternalSyntheticLambda0
-                    @Override // android.view.View.OnClickListener
-                    public final void onClick(View view) {
-                        this.f$0.lambda$setImages$0(index, view);
-                    }
-                });
-                Glide.with(this)
-                        .load(this.urls.get(i2))
-                        .override(1080, 720)
-                        .format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)
-                        .dontAnimate()
-                        .into(image);
-                addView(image);
-                this.tiles.add(image);
+                        @Override // android.view.View.OnClickListener
+                        public final void onClick(View view) {
+                            this.f$0.lambda$setImages$0(index, view);
+                        }
+                    });
+                    this.tiles.add(image);
+                }
+                if (image.getParent() == null) {
+                    addView(image);
+                }
+                String url = this.urls.get(i2);
+                if (!url.equals(image.getTag())) {
+                    image.setTag(url);
+                    Glide.with(this)
+                            .load(url)
+                            .override(540, 540)
+                            .format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)
+                            .dontAnimate()
+                            .into(image);
+                }
+            }
+            while (this.tiles.size() > this.urls.size()) {
+                ImageView extra = this.tiles.remove(this.tiles.size() - 1);
+                removeView(extra);
+                extra.setTag(null);
             }
             requestLayout();
             invalidate();
@@ -1879,6 +1925,7 @@ final class CommentsPanelView extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     static final class CommentRow extends LinearLayout {
         private final ImageView avatar;
+        private String avatarUrl;
         private final ImageStrip imageStrip;
         private final TextView likes;
         private final TextView location;
@@ -1888,10 +1935,12 @@ final class CommentsPanelView extends FrameLayout {
         private final LinearLayout repliesStack;
         private final TextView replyCount;
         private final Drawable replyIcon;
+        private boolean replyLoading;
         private final RotateDrawable replySpinner;
         private final ValueAnimator replySpinnerAnimator;
         private final View separator;
         private final TextView time;
+        private int timeIconColor = Integer.MIN_VALUE;
 
         CommentRow(Context context) {
             super(context);
@@ -1941,6 +1990,7 @@ final class CommentsPanelView extends FrameLayout {
             this.location.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_location, NativeTheme.tertiary(context)), (Drawable) null, (Drawable) null, (Drawable) null);
             metricRow.addView(this.location, new LinearLayout.LayoutParams(0, -2, 1.5f));
             this.likes = metric(context);
+            this.likes.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_heart, -41867), (Drawable) null, (Drawable) null, (Drawable) null);
             metricRow.addView(this.likes, new LinearLayout.LayoutParams(0, -2, 1.5f));
             this.replyCount = metric(context);
             metricRow.addView(this.replyCount, new LinearLayout.LayoutParams(0, -2, 1.5f));
@@ -1962,6 +2012,7 @@ final class CommentsPanelView extends FrameLayout {
             });
             this.time = metric(context);
             this.time.setGravity(8388627);
+            this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(this.replyIcon, (Drawable) null, (Drawable) null, (Drawable) null);
             metricRow.addView(this.time, new LinearLayout.LayoutParams(0, -2, 1.0f));
             LinearLayout body = new LinearLayout(context);
             body.setOrientation(1);
@@ -2013,6 +2064,13 @@ final class CommentsPanelView extends FrameLayout {
         }
 
         void setReplyLoading(boolean loading) {
+            if (this.replyLoading == loading) {
+                if (loading && !this.replySpinnerAnimator.isStarted()) {
+                    this.replySpinnerAnimator.start();
+                }
+                return;
+            }
+            this.replyLoading = loading;
             if (loading) {
                 this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(this.replySpinner, (Drawable) null, (Drawable) null, (Drawable) null);
                 if (!this.replySpinnerAnimator.isStarted()) {
@@ -2034,36 +2092,45 @@ final class CommentsPanelView extends FrameLayout {
         }
 
         void setItem(CommentItem item, ReplyState state, RunnableAction toggle, ImageAction image, boolean showsTopSeparator) {
-            setPadding(NativeTheme.dp(getContext(), 14.0f), 0, NativeTheme.dp(getContext(), 14.0f), 0);
             ViewGroup.LayoutParams params = getLayoutParams();
             if (params instanceof RecyclerView.LayoutParams) {
                 RecyclerView.LayoutParams rowParams = (RecyclerView.LayoutParams) params;
-                rowParams.topMargin = showsTopSeparator ? NativeTheme.dp(getContext(), 18.0f) : 0;
-                setLayoutParams(rowParams);
+                int target = showsTopSeparator ? NativeTheme.dp(getContext(), 18.0f) : 0;
+                if (rowParams.topMargin != target) {
+                    rowParams.topMargin = target;
+                    setLayoutParams(rowParams);
+                }
             }
             this.onToggle = toggle;
             this.name.setText((item.user == null || item.user.isEmpty()) ? "用户" : item.user);
             this.location.setText(normalizeLocation(item.location));
             this.message.setText(CommentText.build(getContext(), item.message, item.emotes, 20, this.message));
             this.time.setText(NativeTheme.commentTime(item.time));
-            this.time.setTextColor(NativeTheme.freshnessColor(item.time));
-            this.time.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(getContext(), R.drawable.ic_clock, NativeTheme.freshnessColor(item.time)), (Drawable) null, (Drawable) null, (Drawable) null);
+            int timeColor = NativeTheme.freshnessColor(item.time);
+            this.time.setTextColor(timeColor);
+            if (timeColor != this.timeIconColor) {
+                this.timeIconColor = timeColor;
+                this.time.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(getContext(), R.drawable.ic_clock, timeColor), (Drawable) null, (Drawable) null, (Drawable) null);
+            }
             this.likes.setText(" " + NativeTheme.count(item.like));
             this.likes.setTextColor(NativeTheme.tertiary(getContext()));
-            this.likes.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(getContext(), R.drawable.ic_heart, -41867), (Drawable) null, (Drawable) null, (Drawable) null);
             int total = item.rcount;
             if (state != null) {
                 total = Math.max(total, state.total);
             }
             this.replyCount.setText(" " + NativeTheme.count(total));
             this.replyCount.setTextColor(NativeTheme.tertiary(getContext()));
-            this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(this.replyIcon, (Drawable) null, (Drawable) null, (Drawable) null);
             boolean loading = state != null && state.userLoading;
             setReplyLoading(loading);
-            if (item.avatar == null || item.avatar.isEmpty()) {
-                this.avatar.setImageResource(android.R.drawable.sym_def_app_icon);
-            } else {
-                Glide.with(this).load(ImageGlideModule.imageHost(item.avatar)).override(NativeTheme.dp(getContext(), 76.0f), NativeTheme.dp(getContext(), 76.0f)).format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).dontAnimate().transform(new CircleCrop()).into(this.avatar);
+            String nextAvatar = item.avatar == null ? "" : item.avatar;
+            if (!nextAvatar.equals(this.avatarUrl)) {
+                this.avatarUrl = nextAvatar;
+                if (nextAvatar.isEmpty()) {
+                    Glide.with(this).clear(this.avatar);
+                    this.avatar.setImageResource(android.R.drawable.sym_def_app_icon);
+                } else {
+                    Glide.with(this).load(ImageGlideModule.imageHost(nextAvatar)).override(NativeTheme.dp(getContext(), 76.0f), NativeTheme.dp(getContext(), 76.0f)).format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).dontAnimate().transform(new CircleCrop()).into(this.avatar);
+                }
             }
             this.imageStrip.setImages(item.images, item.imageRatios, false, image);
             this.repliesStack.setVisibility(8);

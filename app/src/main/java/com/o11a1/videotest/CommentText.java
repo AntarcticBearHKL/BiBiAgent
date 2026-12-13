@@ -33,15 +33,29 @@ final class CommentText {
             return 1;
         }
     };
+    private static final LruCache<String, String> HTML_CACHE = new LruCache<>(256);
 
     private CommentText() {
     }
 
     static CharSequence build(Context context, String raw, Map<String, String> emotes, int emoteDp, TextView host) {
         String text = raw == null ? "" : raw;
-        try {
-            text = Html.fromHtml(text, 0).toString();
-        } catch (Throwable th) {
+        if (text.indexOf('<') >= 0 || text.indexOf('&') >= 0) {
+            String cached;
+            synchronized (HTML_CACHE) {
+                cached = HTML_CACHE.get(text);
+            }
+            if (cached == null) {
+                try {
+                    cached = Html.fromHtml(text, 0).toString();
+                } catch (Throwable th) {
+                    cached = text;
+                }
+                synchronized (HTML_CACHE) {
+                    HTML_CACHE.put(text, cached);
+                }
+            }
+            text = cached;
         }
         if (emotes == null || emotes.isEmpty() || text.isEmpty()) {
             return text;

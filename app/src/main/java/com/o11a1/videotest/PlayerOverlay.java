@@ -1356,12 +1356,14 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) this.videoBackdrop.getLayoutParams();
+        boolean halfScreen = !landscape && !this.portraitFullscreen;
         params.width = -1;
-        params.height = -1;
+        params.height = halfScreen ? this.statusInset + baseVideoHeight() : -1;
         params.gravity = Gravity.TOP | Gravity.LEFT;
         params.leftMargin = 0;
         params.rightMargin = 0;
         params.topMargin = 0;
+        this.videoBackdrop.setFrameIntervalMs(halfScreen ? 100L : 33L);
         this.videoBackdrop.setLayoutParams(params);
     }
 
@@ -2148,6 +2150,18 @@ final class PlayerOverlay extends FrameLayout {
             this.videoStage.setLayoutParams(stageParams);
             layoutVideoDim(width, stageHeight);
             layoutVideoSurface(width, stageHeight);
+            if (this.videoBackdrop != null) {
+                FrameLayout.LayoutParams backdropParams = (FrameLayout.LayoutParams) this.videoBackdrop.getLayoutParams();
+                int backdropHeight = stageTop + stageHeight;
+                if (backdropParams.height != backdropHeight) {
+                    backdropParams.width = -1;
+                    backdropParams.height = backdropHeight;
+                    backdropParams.gravity = Gravity.TOP | Gravity.LEFT;
+                    backdropParams.topMargin = 0;
+                    this.videoBackdrop.setLayoutParams(backdropParams);
+                }
+                this.videoBackdrop.setFrameIntervalMs(f < 0.5f ? 100L : 33L);
+            }
             int contentTop = this.statusInset + videoHeight;
             int contentHeight = Math.max(0, (height - this.statusInset) - videoHeight);
             FrameLayout.LayoutParams contentParams = (FrameLayout.LayoutParams) this.contentHost.getLayoutParams();
