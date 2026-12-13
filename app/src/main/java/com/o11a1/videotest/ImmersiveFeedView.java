@@ -1787,21 +1787,17 @@ final class ImmersiveFeedView extends FrameLayout {
                 titleTop = ((height - navigationBar(getContext())) - NativeTheme.dp(getContext(), 146.0f)) - titleHeight2;
             }
             int shareHeight = Math.max(NativeTheme.dp(getContext(), 42.0f), this.shareGroup.getHeight());
-            int favoriteHeight = this.favoriteGroup.getHeight();
             int shareCenterY = ((titleTop - NativeTheme.dp(getContext(), 10.0f)) - (shareHeight / 2)) - lift;
-            int favoriteCenterY = shareCenterY - ((shareHeight + favoriteHeight) / 2) - NativeTheme.dp(getContext(), 12.0f);
-            int gap = Math.max(0, (favoriteCenterY - avatarCenterY) / 3);
+            float step = (shareCenterY - avatarCenterY) / 5.0f;
             placeCenter(this.avatarBox, avatarCenterY);
-            placeCenter(this.likeGroup, avatarCenterY + gap);
-            placeCenter(this.coinGroup, (gap * 2) + avatarCenterY);
-            placeCenter(this.favoriteGroup, favoriteCenterY);
+            placeCenter(this.likeGroup, Math.round(avatarCenterY + step));
+            placeCenter(this.coinGroup, Math.round(avatarCenterY + (step * 2.0f)));
+            placeCenter(this.favoriteGroup, Math.round(avatarCenterY + (step * 3.0f)));
+            placeCenter(this.commentGroup, Math.round(avatarCenterY + (step * 4.0f)));
             placeCenter(this.shareGroup, shareCenterY);
-            int commentHeight = Math.max(NativeTheme.dp(getContext(), 40.0f), this.commentGroup.getHeight());
-            int commentCenterY = shareCenterY + (shareHeight / 2) + NativeTheme.dp(getContext(), 8.0f) + (commentHeight / 2);
-            placeCenter(this.commentGroup, commentCenterY);
             int avatarHeight = Math.max(NativeTheme.dp(getContext(), 50.0f), this.avatarBox.getHeight());
             int panelTop = Math.max(0, avatarCenterY - (avatarHeight / 2) - NativeTheme.dp(getContext(), 8.0f));
-            int panelBottom = commentCenterY + (commentHeight / 2) + NativeTheme.dp(getContext(), 8.0f);
+            int panelBottom = shareCenterY + (shareHeight / 2) + NativeTheme.dp(getContext(), 8.0f);
             int panelHeight = Math.max(NativeTheme.dp(getContext(), 80.0f), panelBottom - panelTop);
             FrameLayout.LayoutParams railBlurParams = (FrameLayout.LayoutParams) this.railBlur.getLayoutParams();
             if (railBlurParams.topMargin != panelTop || railBlurParams.height != panelHeight) {
@@ -2087,11 +2083,11 @@ final class ImmersiveFeedView extends FrameLayout {
             if (this.shareIcon != null) {
                 this.shareIcon.setColorFilter(RAIL_ICON);
             }
-            this.likeValue.setText(NativeTheme.count(this.likeCount));
-            this.coinValue.setText(NativeTheme.count(this.coinCount));
-            this.favoriteValue.setText(NativeTheme.count(this.favoriteCount));
+            this.likeValue.setText(this.actionStateLoaded ? NativeTheme.count(this.likeCount) : "点赞");
+            this.coinValue.setText(this.actionStateLoaded ? NativeTheme.count(this.coinCount) : "投币");
+            this.favoriteValue.setText(this.actionStateLoaded ? NativeTheme.count(this.favoriteCount) : "收藏");
             if (this.commentValue != null) {
-                this.commentValue.setText(this.commentCount > 0 ? NativeTheme.count(this.commentCount) : "评论");
+                this.commentValue.setText(this.actionStateLoaded ? NativeTheme.count(this.commentCount) : "评论");
             }
         }
 
