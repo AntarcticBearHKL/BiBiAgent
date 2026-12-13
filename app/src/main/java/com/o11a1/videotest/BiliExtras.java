@@ -724,7 +724,8 @@ final class BiliExtras {
                     row.put("mid", video.optLong("mid", mid));
                     row.put("duration", durationText);
                     row.put("durationSec", durationSec);
-                    row.put("pubdate", video.optLong("pubdate", 0));
+                    long published = video.optLong("pubdate", video.optLong("created", 0L));
+                    row.put("pubdate", published);
                     row.put("play", video.optLong("play", 0));
                     row.put("desc", strip(video.optString("description", "")));
                     row.put("meta", strip(video.optString("author", "")) + " · " + count(video.optLong("play", 0)) + " 播放");
