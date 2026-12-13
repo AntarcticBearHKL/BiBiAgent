@@ -1431,6 +1431,14 @@ final class ImmersiveFeedView extends FrameLayout {
             this.cover = new ImageView(context);
             this.cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
             addView(this.cover, new FrameLayout.LayoutParams(-1, -1));
+            this.liveBackdrop.setOnFrameReady(new Runnable() {
+                @Override // java.lang.Runnable
+                public void run() {
+                    ImmersivePageView.this.backdrop.setVisibility(8);
+                    ImmersivePageView.this.backdropScrim.setVisibility(8);
+                    ImmersivePageView.this.cover.setVisibility(8);
+                }
+            });
             this.mediaHost = new FrameLayout(context);
             addView(this.mediaHost, new FrameLayout.LayoutParams(-1, -1));
             View topShade = new View(context);
@@ -1763,9 +1771,19 @@ final class ImmersiveFeedView extends FrameLayout {
         }
 
         void setLiveVideoSource(View view) {
-            if (this.liveBackdrop != null) {
-                this.liveBackdrop.setSourceView(view);
+            if (this.liveBackdrop == null) {
+                return;
             }
+            if (view == null) {
+                this.liveBackdrop.setSourceView(null);
+                this.cover.setVisibility(0);
+                this.backdrop.setVisibility(0);
+                this.backdropScrim.setVisibility(0);
+                return;
+            }
+            this.liveBackdrop.setSourceView(view);
+            this.liveBackdrop.setCaptureEnabled(true);
+            this.liveBackdrop.restartCapture();
         }
 
         void showLoading() {
@@ -1821,6 +1839,9 @@ final class ImmersiveFeedView extends FrameLayout {
             this.owner.setVisibility((item.owner == null || item.owner.isEmpty()) ? 4 : 0);
             this.cover.setImageDrawable(null);
             this.backdrop.setImageDrawable(null);
+            this.cover.setVisibility(0);
+            this.backdrop.setVisibility(0);
+            this.backdropScrim.setVisibility(0);
             if (!item.pic.isEmpty()) {
                 Glide.with(this).load(item.pic).fitCenter().into(this.cover);
                 Glide.with(this).load(item.pic).centerCrop().into(this.backdrop);

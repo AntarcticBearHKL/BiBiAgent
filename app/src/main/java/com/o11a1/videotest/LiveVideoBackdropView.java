@@ -34,6 +34,8 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
     private long copyStartedAt;
     private final Handler main;
     private boolean opaqueFallback;
+    private Runnable onFrameReady;
+    private boolean frameReadyNotified;
     private final Paint paint;
     private View sourceView;
     private SurfaceView surfaceView;
@@ -78,6 +80,10 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
         this.frameIntervalMs = Math.max(16L, value);
     }
 
+    void setOnFrameReady(Runnable value) {
+        this.onFrameReady = value;
+    }
+
     void setCaptureEnabled(boolean enabled) {
         if (this.captureEnabled == enabled) {
             return;
@@ -97,6 +103,7 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
         this.sourceView = view;
         this.surfaceView = null;
         this.textureView = findTexture(view);
+        this.frameReadyNotified = false;
         if (this.frame != null && !this.frame.isRecycled()) {
         }
         this.frame = null;
@@ -297,12 +304,15 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
         }
 
         Rect src = new Rect(0, 0, bitmap.getWidth(), bitmap.getHeight());
-        float zoom = 0.55f;
-        int size = Math.max(1, Math.round(Math.min(bitmap.getWidth(), bitmap.getHeight()) * zoom));
-        int left = Math.max(0, (bitmap.getWidth() - size) / 2);
-        int centerY = Math.round(bitmap.getHeight() * 0.55f);
-        int top = Math.max(0, Math.min(bitmap.getHeight() - size, centerY - (size / 2)));
-        src.set(left, top, left + size, top + size);
+        if (!this.frameReadyNotified && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
+            int alpha = bitmap.getPixel(bitmap.getWidth() / 2, bitmap.getHeight() / 2) >>> 24;
+            if (alpha > 0) {
+                this.frameReadyNotified = true;
+                if (this.onFrameReady != null) {
+                    post(this.onFrameReady);
+                }
+            }
+        }
         canvas.drawBitmap(bitmap, src, new Rect(0, 0, width, height), this.paint);
         canvas.drawRect(0.0f, 0.0f, width, height, this.dimPaint);
     }
