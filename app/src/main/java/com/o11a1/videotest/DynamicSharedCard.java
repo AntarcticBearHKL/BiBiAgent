@@ -323,6 +323,14 @@ final class DynamicSharedCard extends LinearLayout {
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             image.setClipToOutline(true);
             image.setBackground(NativeTheme.rounded(NativeTheme.tertiary(getContext()), dp(8.0f)));
+            final int index = i;
+            image.setOnClickListener(new View.OnClickListener() {
+                @Override // android.view.View.OnClickListener
+                public void onClick(View view) {
+                    Haptics.tap(view);
+                    CommentsPanelView.CommentImageViewer.show(getContext(), images, index);
+                }
+            });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(140.0f), dp(140.0f));
             if (i < count - 1) {
                 params.rightMargin = dp(8.0f);

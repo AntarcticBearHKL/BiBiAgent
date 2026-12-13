@@ -457,6 +457,14 @@ final class DynamicPostRow extends FrameLayout {
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             image.setBackground(NativeTheme.rounded(NativeTheme.surface(getContext()), dp(12.0f)));
             image.setClipToOutline(true);
+            final int index = i;
+            image.setOnClickListener(new View.OnClickListener() {
+                @Override // android.view.View.OnClickListener
+                public void onClick(View view) {
+                    Haptics.tap(view);
+                    CommentsPanelView.CommentImageViewer.show(getContext(), images, index);
+                }
+            });
             Glide.with(this).load(images.get(i)).centerCrop().into(image);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(count == 1 ? singleWidth : cardWidth, cardHeight);
             if (i > 0) {
