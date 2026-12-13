@@ -83,6 +83,8 @@ final class FeedView extends FrameLayout {
     private final ExecutorService feedLoadPool = Executors.newFixedThreadPool(2);
     private int[] previewAvailableQn;
     private long previewCid;
+    private DanmakuView previewDanmaku;
+    private long previewDanmakuCid;
     private boolean previewEnabled;
     private VideoEngine previewEngine;
     private String previewKey;
@@ -938,6 +940,7 @@ final class FeedView extends FrameLayout {
             mediaHost.addView(this.previewEngine.view(), new FrameLayout.LayoutParams(-1, -1));
             this.previewEngine.view().setAlpha(0.0f);
             this.previewEngine.view().setVisibility(4);
+            attachPreviewDanmaku(mediaHost, item.cid);
             showPreviewResolving(mediaHost);
             this.pool.execute(new Runnable() {
         final FeedView f$0 = FeedView.this; // from class: com.o11a1.videotest.FeedView$$ExternalSyntheticLambda18
@@ -949,6 +952,7 @@ final class FeedView extends FrameLayout {
             return;
         }
         previewHidden(false);
+        attachPreviewDanmaku(mediaHost, this.previewCid);
         this.previewEngine.play();
         schedulePreviewPreload();
     }
@@ -995,6 +999,7 @@ final class FeedView extends FrameLayout {
             statusHost = ((HomeCardView) current).mediaHost();
         }
         showPreviewLoading(statusHost, this.previewEngine);
+        attachPreviewDanmaku(statusHost, this.previewCid);
     }
 
     private void bindPreviewListener(final VideoEngine value) {
@@ -1004,6 +1009,9 @@ final class FeedView extends FrameLayout {
             public void onProgress(long positionMs, long durationMs, boolean playing) {
                 if (FeedView.this.previewEngine != value) {
                     return;
+                }
+                if (FeedView.this.previewDanmaku != null) {
+                    FeedView.this.previewDanmaku.setPlaying(playing, positionMs);
                 }
                 if (value.player().getPlaybackState() == 2) {
                     View child = FeedView.this.previewPosition < 0 ? null : FeedView.this.layoutManager.findViewByPosition(FeedView.this.previewPosition);
@@ -1147,6 +1155,7 @@ final class FeedView extends FrameLayout {
         mediaHost.addView(adopted.view(), new FrameLayout.LayoutParams(-1, -1));
         adopted.view().setAlpha(0.0f);
         adopted.view().setVisibility(4);
+        attachPreviewDanmaku(mediaHost, this.previewCid);
         adopted.play();
         showPreviewLoading(mediaHost, adopted);
         this.main.postDelayed(new Runnable() {
@@ -1305,6 +1314,38 @@ final class FeedView extends FrameLayout {
             return;
         }
         this.previewEngine.view().setVisibility(hidden ? 4 : 0);
+        if (this.previewDanmaku != null) {
+            this.previewDanmaku.setVisibility(hidden ? 8 : 0);
+            long position = this.previewEngine.player().getCurrentPosition();
+            this.previewDanmaku.setPlaying(!hidden && this.previewEngine.isPlaying(), position);
+        }
+    }
+
+    private void attachPreviewDanmaku(FrameLayout host, long cid) {
+        if (host == null) {
+            return;
+        }
+        if (this.previewDanmaku == null) {
+            this.previewDanmaku = new DanmakuView(this.context, this.api, this.extras);
+        }
+        if (this.previewDanmaku.getParent() instanceof ViewGroup) {
+            ViewGroup parent = (ViewGroup) this.previewDanmaku.getParent();
+            if (parent != host) {
+                parent.removeView(this.previewDanmaku);
+            }
+        }
+        if (this.previewDanmaku.getParent() == null) {
+            host.addView(this.previewDanmaku, new FrameLayout.LayoutParams(-1, -1));
+        }
+        this.previewDanmaku.bringToFront();
+        this.previewDanmaku.setVisibility(0);
+        if (cid > 0 && cid != this.previewDanmakuCid) {
+            this.previewDanmakuCid = cid;
+            this.previewDanmaku.load(cid);
+        }
+        if (this.previewEngine != null) {
+            this.previewDanmaku.setPlaying(this.previewEngine.isPlaying(), this.previewEngine.player().getCurrentPosition());
+        }
     }
 
     @Override // android.view.ViewGroup, android.view.View
@@ -1849,6 +1890,11 @@ final class FeedView extends FrameLayout {
         if (this.previewEngine != null) {
             this.previewEngine.release();
             this.previewEngine = null;
+        }
+        if (this.previewDanmaku != null) {
+            this.previewDanmaku.destroy();
+            this.previewDanmaku = null;
+            this.previewDanmakuCid = 0L;
         }
         if (this.searchView != null) {
             this.searchView.destroy();
