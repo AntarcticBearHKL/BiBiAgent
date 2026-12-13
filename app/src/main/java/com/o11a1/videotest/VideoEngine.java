@@ -210,6 +210,15 @@ final class VideoEngine {
         this.playerView.setResizeMode(0);
     }
 
+    void rebindView() {
+        if (this.playerView == null) {
+            return;
+        }
+        this.playerView.setPlayer(null);
+        this.playerView.setPlayer(this.player);
+        this.playerView.setResizeMode(0);
+    }
+
     float videoAspect() {
         return this.videoAspect;
     }

@@ -86,6 +86,7 @@ final class FeedView extends FrameLayout {
     private DanmakuView previewDanmaku;
     private long previewDanmakuCid;
     private boolean previewEnabled;
+    private boolean previewSuppressed;
     private VideoEngine previewEngine;
     private String previewKey;
     private int previewPosition;
@@ -939,7 +940,7 @@ final class FeedView extends FrameLayout {
             }
             mediaHost.addView(this.previewEngine.view(), new FrameLayout.LayoutParams(-1, -1));
             this.previewEngine.view().setAlpha(0.0f);
-            this.previewEngine.view().setVisibility(4);
+            this.previewEngine.view().setVisibility(0);
             attachPreviewDanmaku(mediaHost, item.cid);
             showPreviewResolving(mediaHost);
             this.pool.execute(new Runnable() {
@@ -954,6 +955,7 @@ final class FeedView extends FrameLayout {
         previewHidden(false);
         attachPreviewDanmaku(mediaHost, this.previewCid);
         this.previewEngine.play();
+        schedulePreviewReveal();
         schedulePreviewPreload();
     }
 
@@ -1000,6 +1002,7 @@ final class FeedView extends FrameLayout {
         }
         showPreviewLoading(statusHost, this.previewEngine);
         attachPreviewDanmaku(statusHost, this.previewCid);
+        schedulePreviewReveal();
     }
 
     private void bindPreviewListener(final VideoEngine value) {
@@ -1012,6 +1015,11 @@ final class FeedView extends FrameLayout {
                 }
                 if (FeedView.this.previewDanmaku != null) {
                     FeedView.this.previewDanmaku.setPlaying(playing, positionMs);
+                }
+                if (!FeedView.this.previewSuppressed && value.hasRenderedFirstFrame()) {
+                    FeedView.this.previewEngine.view().setAlpha(1.0f);
+                    FeedView.this.previewEngine.view().setVisibility(0);
+                    FeedView.this.hidePreviewStatus();
                 }
                 if (value.player().getPlaybackState() == 2) {
                     View child = FeedView.this.previewPosition < 0 ? null : FeedView.this.layoutManager.findViewByPosition(FeedView.this.previewPosition);
@@ -1154,10 +1162,11 @@ final class FeedView extends FrameLayout {
         }
         mediaHost.addView(adopted.view(), new FrameLayout.LayoutParams(-1, -1));
         adopted.view().setAlpha(0.0f);
-        adopted.view().setVisibility(4);
+        adopted.view().setVisibility(0);
         attachPreviewDanmaku(mediaHost, this.previewCid);
         adopted.play();
         showPreviewLoading(mediaHost, adopted);
+        schedulePreviewReveal();
         this.main.postDelayed(new Runnable() {
         final FeedView f$0 = FeedView.this; // from class: com.o11a1.videotest.FeedView$$ExternalSyntheticLambda10
             @Override // java.lang.Runnable
@@ -1302,6 +1311,7 @@ final class FeedView extends FrameLayout {
     }
 
     private void previewHidden(boolean hidden) {
+        this.previewSuppressed = hidden;
         if (hidden) {
             hidePreviewStatus();
         } else if (this.previewEngine != null && this.previewEngine.player().getPlaybackState() == 2) {
@@ -1321,8 +1331,42 @@ final class FeedView extends FrameLayout {
         }
     }
 
-    private void attachPreviewDanmaku(FrameLayout host, long cid) {
-        if (host == null) {
+    private void schedulePreviewReveal() {
+        final VideoEngine engine = this.previewEngine;
+        final int position = this.previewPosition;
+        if (engine == null || position < 0) {
+            return;
+        }
+        final int[] tries = new int[1];
+        this.main.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (FeedView.this.previewEngine != engine || FeedView.this.previewSuppressed) {
+                    return;
+                }
+                View child = FeedView.this.layoutManager.findViewByPosition(position);
+                if (!(child instanceof HomeCardView)) {
+                    return;
+                }
+                if (engine.player().getPlaybackState() != 3) {
+                    if (tries[0]++ < 6) {
+                        FeedView.this.main.postDelayed(this, 300L);
+                    }
+                    return;
+                }
+                if (!engine.hasRenderedFirstFrame()) {
+                    engine.view().setVisibility(0);
+                    engine.rebindView();
+                    engine.player().seekTo(Math.max(0L, engine.player().getCurrentPosition() + 1L));
+                }
+                engine.view().setAlpha(1.0f);
+                engine.view().setVisibility(0);
+                FeedView.this.hidePreviewStatus();
+            }
+        }, 300L);
+    }
+
+    private void attachPreviewDanmaku(FrameLayout host, long cid) {        if (host == null) {
             return;
         }
         if (this.previewDanmaku == null) {
