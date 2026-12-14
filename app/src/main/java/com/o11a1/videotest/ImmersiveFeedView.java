@@ -1329,6 +1329,13 @@ final class ImmersiveFeedView extends FrameLayout {
                     this.f$0.lambda$onBindViewHolder$1(item, view);
                 }
             });
+            holder.page.railOwnerView().setOnClickListener(new View.OnClickListener() {
+        final Adapter f$0 = Adapter.this;
+                @Override // android.view.View.OnClickListener
+                public final void onClick(View view) {
+                    this.f$0.lambda$onBindViewHolder$1(item, view);
+                }
+            });
         }
 
         /* JADX INFO: Access modifiers changed from: private */
@@ -1424,7 +1431,7 @@ final class ImmersiveFeedView extends FrameLayout {
         private final TextView playCount;
         private final LinearLayout rail;
         private final FrostedBackdropView railBlur;
-        private final View railTint;
+        private final TextView railOwner;
         private final TextView title;
         private int userCoins;
 
@@ -1567,26 +1574,15 @@ final class ImmersiveFeedView extends FrameLayout {
             this.railBlur = new FrostedBackdropView(context);
             this.railBlur.setSource(this.liveBackdrop);
             this.railBlur.setFrameIntervalMs(120L);
-            this.railBlur.setBlurRadiusDp(28.0f);
+            this.railBlur.setBlurRadiusDp(60.0f);
             this.railBlur.setGpuBlurEnabled(true);
             this.railBlur.setSolidColor(0);
-            GradientDrawable railBlurBackground = NativeTheme.rounded(0x66000000, NativeTheme.dp(context, 14.0f));
-            railBlurBackground.setStroke(Math.max(1, Math.round(NativeTheme.dp(context, 0.5f))), 0x33FFFFFF);
-            this.railBlur.setBackground(railBlurBackground);
-            this.railBlur.setClipToOutline(true);
-            this.railBlur.setAlpha(0.88f);
-            FrameLayout.LayoutParams railBlurParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 64.0f), 1);
+            this.railBlur.setTint(0x66000000);
+            this.railBlur.setFadeEdges(true);
+            FrameLayout.LayoutParams railBlurParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 140.0f), 1);
             railBlurParams.gravity = Gravity.TOP | Gravity.RIGHT;
             railBlurParams.rightMargin = 0;
             addView(this.railBlur, railBlurParams);
-            this.railTint = new View(context);
-            GradientDrawable railTintBackground = NativeTheme.rounded(0x40000000, NativeTheme.dp(context, 14.0f));
-            railTintBackground.setStroke(Math.max(1, Math.round(NativeTheme.dp(context, 0.5f))), 0x26FFFFFF);
-            this.railTint.setBackground(railTintBackground);
-            FrameLayout.LayoutParams railTintParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 64.0f), 1);
-            railTintParams.gravity = Gravity.TOP | Gravity.RIGHT;
-            railTintParams.rightMargin = 0;
-            addView(this.railTint, railTintParams);
             this.rail = new LinearLayout(context);
             this.rail.setOrientation(1);
             this.rail.setGravity(1);
@@ -1614,6 +1610,16 @@ final class ImmersiveFeedView extends FrameLayout {
             avatarRing.setBackground(ringBg);
             avatarRing.setClickable(false);
             this.avatarBox.addView(avatarRing, new FrameLayout.LayoutParams(NativeTheme.dp(context, 50.0f), NativeTheme.dp(context, 50.0f)));
+            this.railOwner = new TextView(context);
+            this.railOwner.setTextColor(-1);
+            this.railOwner.setTextSize(2, 9.5f);
+            this.railOwner.setTypeface(NativeTheme.boldTypeface());
+            this.railOwner.setGravity(17);
+            this.railOwner.setSingleLine(true);
+            this.railOwner.setEllipsize(TextUtils.TruncateAt.END);
+            this.railOwner.setShadowLayer(NativeTheme.dp(context, 4.0f), 0.0f, 1.0f, -1291845632);
+            this.railOwner.setVisibility(8);
+            this.rail.addView(this.railOwner, new LinearLayout.LayoutParams(NativeTheme.dp(context, 64.0f), -2));
             this.likeIcon = actionIcon(R.drawable.ic_thumb_up, RAIL_ICON);
             this.coinIcon = new CoinStateView(context);
             this.coinIcon.setNeutralColor(RAIL_ICON);
@@ -1786,39 +1792,56 @@ final class ImmersiveFeedView extends FrameLayout {
             if (height <= 0) {
                 return;
             }
-            int lift = Math.round(height * 0.06f);
-            int spacingBoost = Math.round(height * 0.03f);
-            int avatarCenterY = ((height / 2) - lift) - spacingBoost;
             int titleTop = this.title.getTop();
             int titleHeight = this.title.getHeight();
             if (titleHeight <= 0) {
                 int titleHeight2 = Math.max(NativeTheme.dp(getContext(), 24.0f), this.title.getMeasuredHeight());
                 titleTop = ((height - navigationBar(getContext())) - NativeTheme.dp(getContext(), 146.0f)) - titleHeight2;
             }
-            int shareHeight = Math.max(NativeTheme.dp(getContext(), 42.0f), this.shareGroup.getHeight());
-            int shareCenterY = ((titleTop - NativeTheme.dp(getContext(), 10.0f)) - (shareHeight / 2)) - lift;
-            float step = (shareCenterY - avatarCenterY) / 5.0f;
-            placeCenter(this.avatarBox, avatarCenterY);
-            placeCenter(this.likeGroup, Math.round(avatarCenterY + step));
-            placeCenter(this.coinGroup, Math.round(avatarCenterY + (step * 2.0f)));
-            placeCenter(this.favoriteGroup, Math.round(avatarCenterY + (step * 3.0f)));
-            placeCenter(this.commentGroup, Math.round(avatarCenterY + (step * 4.0f)));
-            placeCenter(this.shareGroup, shareCenterY);
             int avatarHeight = Math.max(NativeTheme.dp(getContext(), 50.0f), this.avatarBox.getHeight());
-            int panelTop = Math.max(0, avatarCenterY - (avatarHeight / 2) - NativeTheme.dp(getContext(), 8.0f));
-            int panelBottom = shareCenterY + (shareHeight / 2) + NativeTheme.dp(getContext(), 8.0f);
-            int panelHeight = Math.max(NativeTheme.dp(getContext(), 80.0f), panelBottom - panelTop);
-            FrameLayout.LayoutParams railBlurParams = (FrameLayout.LayoutParams) this.railBlur.getLayoutParams();
-            if (railBlurParams.topMargin != panelTop || railBlurParams.height != panelHeight) {
-                railBlurParams.topMargin = panelTop;
-                railBlurParams.height = panelHeight;
-                this.railBlur.setLayoutParams(railBlurParams);
+            int nameHeight = this.railOwner.getVisibility() == 0 ? Math.max(NativeTheme.dp(getContext(), 12.0f), this.railOwner.getHeight()) : 0;
+            int nameGap = nameHeight > 0 ? NativeTheme.dp(getContext(), 3.0f) : 0;
+            int likeHeight = Math.max(NativeTheme.dp(getContext(), 42.0f), this.likeGroup.getHeight());
+            int coinHeight = Math.max(NativeTheme.dp(getContext(), 38.0f), this.coinGroup.getHeight());
+            int favoriteHeight = Math.max(NativeTheme.dp(getContext(), 42.0f), this.favoriteGroup.getHeight());
+            int commentHeight = Math.max(NativeTheme.dp(getContext(), 40.0f), this.commentGroup.getHeight());
+            int shareHeight = Math.max(NativeTheme.dp(getContext(), 38.0f), this.shareGroup.getHeight());
+            int iconTotal = likeHeight + coinHeight + favoriteHeight + commentHeight + shareHeight;
+            int blockHeight = avatarHeight + nameGap + nameHeight;
+            int shareBottom = titleTop - NativeTheme.dp(getContext(), 12.0f);
+            int gap = NativeTheme.dp(getContext(), 14.0f);
+            int columnTop = shareBottom - (blockHeight + iconTotal + (gap * 5));
+            int minTop = statusBar(getContext()) + NativeTheme.dp(getContext(), 20.0f);
+            if (columnTop < minTop) {
+                columnTop = minTop;
+                gap = Math.max(NativeTheme.dp(getContext(), 6.0f), (shareBottom - columnTop - blockHeight - iconTotal) / 5);
             }
-            FrameLayout.LayoutParams railTintParams = (FrameLayout.LayoutParams) this.railTint.getLayoutParams();
-            if (railTintParams.topMargin != panelTop || railTintParams.height != panelHeight) {
-                railTintParams.topMargin = panelTop;
-                railTintParams.height = panelHeight;
-                this.railTint.setLayoutParams(railTintParams);
+            int y = columnTop;
+            placeTop(this.avatarBox, y);
+            y += avatarHeight + nameGap;
+            if (nameHeight > 0) {
+                placeTop(this.railOwner, y);
+                y += nameHeight;
+            }
+            y += gap;
+            placeTop(this.likeGroup, y);
+            y += likeHeight + gap;
+            placeTop(this.coinGroup, y);
+            y += coinHeight + gap;
+            placeTop(this.favoriteGroup, y);
+            y += favoriteHeight + gap;
+            placeTop(this.commentGroup, y);
+            placeTop(this.shareGroup, shareBottom - shareHeight);
+            int panelTop = Math.max(0, columnTop - NativeTheme.dp(getContext(), 10.0f));
+            int panelBottom = shareBottom + NativeTheme.dp(getContext(), 10.0f);
+            int glowPad = NativeTheme.dp(getContext(), 60.0f);
+            int blurTop = Math.max(0, panelTop - glowPad);
+            int blurHeight = (panelBottom + glowPad) - blurTop;
+            FrameLayout.LayoutParams railBlurParams = (FrameLayout.LayoutParams) this.railBlur.getLayoutParams();
+            if (railBlurParams.topMargin != blurTop || railBlurParams.height != blurHeight) {
+                railBlurParams.topMargin = blurTop;
+                railBlurParams.height = blurHeight;
+                this.railBlur.setLayoutParams(railBlurParams);
             }
             FrameLayout.LayoutParams ownerParams = (FrameLayout.LayoutParams) this.owner.getLayoutParams();
             int ownerBottom = (height - titleTop) + NativeTheme.dp(getContext(), 4.0f);
@@ -1828,9 +1851,8 @@ final class ImmersiveFeedView extends FrameLayout {
             }
         }
 
-        private void placeCenter(View child, int centerY) {
-            int laidOutCenter = child.getTop() + (child.getHeight() / 2);
-            child.setTranslationY(centerY - laidOutCenter);
+        private void placeTop(View child, int top) {
+            child.setTranslationY(top - child.getTop());
         }
 
         FrameLayout mediaHost() {
@@ -1839,6 +1861,10 @@ final class ImmersiveFeedView extends FrameLayout {
 
         ImageView avatarView() {
             return this.avatar;
+        }
+
+        TextView railOwnerView() {
+            return this.railOwner;
         }
 
         void setPageTapActions(Runnable open, Runnable toggle) {
@@ -1977,6 +2003,8 @@ final class ImmersiveFeedView extends FrameLayout {
             this.playCount.setText(count + " 播放");
             this.owner.setText(item.owner);
             this.owner.setVisibility((item.owner == null || item.owner.isEmpty()) ? 4 : 0);
+            this.railOwner.setText(item.owner);
+            this.railOwner.setVisibility((item.owner == null || item.owner.isEmpty()) ? 8 : 0);
             this.cover.setImageDrawable(null);
             this.backdrop.setImageDrawable(null);
             this.cover.setVisibility(0);

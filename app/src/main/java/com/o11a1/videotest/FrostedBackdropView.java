@@ -37,6 +37,11 @@ final class FrostedBackdropView extends View {
     private int[] capturePixels;
     private boolean capturePaused;
     private boolean fadeBottom;
+    private boolean fadeEdges;
+    private int edgeWidth;
+    private int edgeHeight;
+    private LinearGradient edgeVerticalGradient;
+    private LinearGradient edgeHorizontalGradient;
     private float fadeClearEnd;
     private LinearGradient fadeGradient;
     private int fadeHeight;
@@ -78,6 +83,9 @@ final class FrostedBackdropView extends View {
         this.tint = 0;
         this.solidColor = 0;
         this.fadeBottom = false;
+        this.fadeEdges = false;
+        this.edgeWidth = -1;
+        this.edgeHeight = -1;
         this.blurRadiusDp = 26.0f;
         this.gpuBlur = false;
         this.gpuBlurEnabled = false;
@@ -166,6 +174,16 @@ final class FrostedBackdropView extends View {
         invalidate();
     }
 
+    void setFadeEdges(boolean value) {
+        if (this.fadeEdges == value) {
+            return;
+        }
+        this.fadeEdges = value;
+        this.edgeVerticalGradient = null;
+        this.edgeHorizontalGradient = null;
+        invalidate();
+    }
+
     void setFadeStops(float solidEnd, float clearEnd) {
         float solid = Math.max(0.0f, Math.min(0.96f, solidEnd));
         float clear = Math.max(0.01f + solid, Math.min(1.0f, clearEnd));
@@ -232,6 +250,10 @@ final class FrostedBackdropView extends View {
         super.onSizeChanged(w, h, oldw, oldh);
         this.fadeGradient = null;
         this.fadeWidth = -1;
+        this.edgeVerticalGradient = null;
+        this.edgeHorizontalGradient = null;
+        this.edgeWidth = -1;
+        this.edgeHeight = -1;
         this.lastCaptureAt = 0L;
     }
 
@@ -460,7 +482,7 @@ final class FrostedBackdropView extends View {
             src.right = Math.max(src.left + 1, Math.min(this.blurred.getWidth(), src.right));
             src.bottom = Math.max(src.top + 1, Math.min(this.blurred.getHeight(), src.bottom));
             Rect dst = new Rect(0, 0, getWidth(), getHeight());
-            if (!this.fadeBottom && this.tint == 0) {
+            if (!this.fadeBottom && !this.fadeEdges && this.tint == 0) {
                 canvas.drawBitmap(this.blurred, src, dst, this.paint);
                 return;
             }
@@ -468,6 +490,21 @@ final class FrostedBackdropView extends View {
             canvas.drawBitmap(this.blurred, src, dst, this.paint);
             if (this.tint != 0) {
                 canvas.drawColor(this.tint);
+            }
+            if (this.fadeEdges) {
+                if (this.edgeVerticalGradient == null || this.edgeWidth != getWidth() || this.edgeHeight != getHeight()) {
+                    this.edgeWidth = getWidth();
+                    this.edgeHeight = getHeight();
+                    this.edgeVerticalGradient = new LinearGradient(0.0f, 0.0f, 0.0f, this.edgeHeight, new int[]{0, ViewCompat.MEASURED_STATE_MASK, ViewCompat.MEASURED_STATE_MASK, 0}, new float[]{0.0f, 0.15f, 0.85f, 1.0f}, Shader.TileMode.CLAMP);
+                    this.edgeHorizontalGradient = new LinearGradient(0.0f, 0.0f, this.edgeWidth, 0.0f, new int[]{0, ViewCompat.MEASURED_STATE_MASK, ViewCompat.MEASURED_STATE_MASK}, new float[]{0.0f, 0.3f, 1.0f}, Shader.TileMode.CLAMP);
+                }
+                this.fadePaint.setShader(this.edgeVerticalGradient);
+                this.fadePaint.setXfermode(this.fadeMode);
+                canvas.drawRect(0.0f, 0.0f, getWidth(), getHeight(), this.fadePaint);
+                this.fadePaint.setShader(this.edgeHorizontalGradient);
+                canvas.drawRect(0.0f, 0.0f, getWidth(), getHeight(), this.fadePaint);
+                this.fadePaint.setShader(null);
+                this.fadePaint.setXfermode(null);
             }
             if (this.fadeBottom) {
                 if (this.fadeGradient == null || this.fadeWidth != getWidth() || this.fadeHeight != getHeight()) {
