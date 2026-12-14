@@ -1902,7 +1902,8 @@ final class CommentsPanelView extends FrameLayout {
             this.location.setText(CommentRow.normalizeLocation(item.location));
             this.location.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(getContext(), R.drawable.ic_location, NativeTheme.tertiary(getContext())), (Drawable) null, (Drawable) null, (Drawable) null);
             this.likes.setText(" " + NativeTheme.count(item.like));
-            this.likes.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(getContext(), R.drawable.ic_heart, NativeTheme.tertiary(getContext())), (Drawable) null, (Drawable) null, (Drawable) null);
+            this.likes.setTextColor(-41867);
+            this.likes.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(getContext(), R.drawable.ic_heart, -41867), (Drawable) null, (Drawable) null, (Drawable) null);
             this.time.setText(NativeTheme.commentTime(item.time));
             this.time.setTextColor(NativeTheme.freshnessColor(item.time));
             this.time.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(getContext(), R.drawable.ic_clock, NativeTheme.freshnessColor(item.time)), (Drawable) null, (Drawable) null, (Drawable) null);
@@ -1997,11 +1998,11 @@ final class CommentsPanelView extends FrameLayout {
             this.location.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_location, NativeTheme.tertiary(context)), (Drawable) null, (Drawable) null, (Drawable) null);
             metricRow.addView(this.location, new LinearLayout.LayoutParams(0, -2, 1.5f));
             this.likes = metric(context);
-            this.likes.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_heart, NativeTheme.tertiary(context)), (Drawable) null, (Drawable) null, (Drawable) null);
+            this.likes.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_heart, -41867), (Drawable) null, (Drawable) null, (Drawable) null);
             metricRow.addView(this.likes, new LinearLayout.LayoutParams(0, -2, 1.5f));
             this.replyCount = metric(context);
             metricRow.addView(this.replyCount, new LinearLayout.LayoutParams(0, -2, 1.5f));
-            this.replyIcon = CommentsPanelView.tinted(context, R.drawable.ic_comment_bubble, NativeTheme.tertiary(context));
+            this.replyIcon = CommentsPanelView.tinted(context, R.drawable.ic_comment_bubble, NativeTheme.navBlue(context));
             this.replySpinner = new RotateDrawable();
             this.replySpinner.setDrawable(this.replyIcon);
             this.replySpinner.setPivotX(0.5f);
@@ -2119,7 +2120,7 @@ final class CommentsPanelView extends FrameLayout {
                 this.time.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(getContext(), R.drawable.ic_clock, timeColor), (Drawable) null, (Drawable) null, (Drawable) null);
             }
             this.likes.setText(" " + NativeTheme.count(item.like));
-            this.likes.setTextColor(NativeTheme.tertiary(getContext()));
+            this.likes.setTextColor(-41867);
             int total = item.rcount;
             if (state != null) {
                 total = Math.max(total, state.total);
@@ -2127,7 +2128,7 @@ final class CommentsPanelView extends FrameLayout {
             boolean expandable = total > 0 || (state != null && (!state.items.isEmpty() || state.expanded));
             this.onToggle = expandable ? toggle : null;
             this.replyCount.setText(" " + NativeTheme.count(total));
-            this.replyCount.setTextColor(NativeTheme.tertiary(getContext()));
+            this.replyCount.setTextColor(NativeTheme.navBlue(getContext()));
             boolean loading = state != null && state.userLoading;
             setReplyLoading(loading);
             String nextAvatar = item.avatar == null ? "" : item.avatar;
