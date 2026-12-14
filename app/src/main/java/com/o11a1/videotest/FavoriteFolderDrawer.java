@@ -7,6 +7,7 @@ import android.content.DialogInterface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
@@ -16,6 +17,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -38,6 +40,7 @@ final class FavoriteFolderDrawer {
     private final List<FavoriteFolder> folders = new ArrayList();
     private final Set<Long> busy = new HashSet();
     private boolean loading = false;
+    private boolean loadStarted = false;
 
     interface CreateCallback {
         void done(FavoriteFolder favoriteFolder, String str);
@@ -153,6 +156,10 @@ final class FavoriteFolderDrawer {
         if (window != null) {
             window.setLayout(-1, -1);
         }
+        this.loadStarted = false;
+        this.loading = true;
+        this.loadError = null;
+        rebuild();
         sheet.post(new Runnable() {
         final FavoriteFolderDrawer f$0 = FavoriteFolderDrawer.this; // from class: com.o11a1.videotest.FavoriteFolderDrawer$$ExternalSyntheticLambda1
             @Override // java.lang.Runnable
@@ -160,15 +167,17 @@ final class FavoriteFolderDrawer {
                 sheet.animate().translationY(0.0f).setDuration(220L).start();
             }
         });
-        rebuild();
         loadFolders();
     }
 
     private void loadFolders() {
-        if (this.loading) {
+        if (this.loadStarted) {
             return;
         }
+        this.loadStarted = true;
         this.loading = true;
+        this.loadError = null;
+        rebuild();
         this.host.loadFolders(new LoadCallback() {
         final FavoriteFolderDrawer f$0 = FavoriteFolderDrawer.this; // from class: com.o11a1.videotest.FavoriteFolderDrawer$$ExternalSyntheticLambda2
             @Override // com.o11a1.videotest.FavoriteFolderDrawer.LoadCallback
@@ -181,6 +190,7 @@ final class FavoriteFolderDrawer {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$loadFolders$2(List list, String error) {
         this.loading = false;
+        this.loadStarted = false;
         this.loadError = error;
         if (list != null) {
             this.folders.clear();
@@ -193,6 +203,10 @@ final class FavoriteFolderDrawer {
         if (isShowing()) {
             int offset = this.scroll.getScrollY();
             this.body.removeAllViews();
+            if (this.loading) {
+                this.body.addView(loadingView(), new LinearLayout.LayoutParams(-1, dp(120.0f)));
+                return;
+            }
             this.body.addView(headerRow(), new LinearLayout.LayoutParams(-1, -2));
             if (this.folders.isEmpty()) {
                 TextView status = new TextView(this.context);
@@ -211,6 +225,17 @@ final class FavoriteFolderDrawer {
             this.body.addView(newFolderRow(), rowParams(56));
             this.scroll.setScrollY(offset);
         }
+    }
+
+    private View loadingView() {
+        LinearLayout box = new LinearLayout(this.context);
+        box.setOrientation(1);
+        box.setGravity(17);
+        ProgressBar progress = new ProgressBar(this.context, null, android.R.attr.progressBarStyleSmall);
+        progress.setIndeterminate(true);
+        progress.getIndeterminateDrawable().setColorFilter(NativeTheme.ACCENT, android.graphics.PorterDuff.Mode.SRC_IN);
+        box.addView(progress, new LinearLayout.LayoutParams(dp(28.0f), dp(28.0f)));
+        return box;
     }
 
     private View headerRow() {
