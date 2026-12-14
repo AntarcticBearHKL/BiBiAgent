@@ -5,7 +5,6 @@ import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
-import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.widget.ImageView;
 
@@ -27,11 +26,6 @@ final class OutlinedIconView extends ImageView {
             super.onDraw(canvas);
             return;
         }
-        Rect bounds = new Rect(drawable.getBounds());
-        if (bounds.isEmpty()) {
-            super.onDraw(canvas);
-            return;
-        }
         ColorFilter original = drawable.getColorFilter();
         drawable.setColorFilter(this.outlineFilter);
         for (int dx = -1; dx <= 1; dx++) {
@@ -39,12 +33,13 @@ final class OutlinedIconView extends ImageView {
                 if (dx == 0 && dy == 0) {
                     continue;
                 }
-                drawable.setBounds(bounds.left + (dx * this.outlineOffset), bounds.top + (dy * this.outlineOffset), bounds.right + (dx * this.outlineOffset), bounds.bottom + (dy * this.outlineOffset));
-                drawable.draw(canvas);
+                int save = canvas.save();
+                canvas.translate(dx * this.outlineOffset, dy * this.outlineOffset);
+                super.onDraw(canvas);
+                canvas.restoreToCount(save);
             }
         }
-        drawable.setBounds(bounds);
         drawable.setColorFilter(original);
-        drawable.draw(canvas);
+        super.onDraw(canvas);
     }
 }
