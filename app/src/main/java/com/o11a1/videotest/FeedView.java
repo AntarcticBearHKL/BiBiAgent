@@ -48,6 +48,9 @@ final class FeedView extends FrameLayout {
     private int filterFillPasses;
     private boolean filterFilling;
     private long frameLastNs;
+    private boolean keepScrollOnReset;
+    private int restoredScrollIndex;
+    private int restoredScrollOffset;
     private int fresh;
     private boolean frictionlessActive;
     private long frictionlessLastAt;
@@ -372,9 +375,11 @@ final class FeedView extends FrameLayout {
                     FeedView.this.flushDeferredRows();
                     FeedView.this.maybeLoadMore();
                     FeedView.this.trimIfNeeded();
+                    FeedView.this.saveFeedState();
                 }
             }
         });
+        restoreFeedState();
         post(new Runnable() {
         final FeedView f$0 = FeedView.this; // from class: com.o11a1.videotest.FeedView$$ExternalSyntheticLambda5
             @Override // java.lang.Runnable
@@ -542,6 +547,104 @@ final class FeedView extends FrameLayout {
         prefs.edit().putInt("fresh_next", Math.min(Math.max(1, value), 10000)).putLong("fresh_at", System.currentTimeMillis() / 1000).apply();
     }
 
+    private void restoreFeedState() {
+        try {
+            SharedPreferences prefs = this.context.getSharedPreferences("o11a1_feed_cache", 0);
+            long savedAt = prefs.getLong("saved_at", 0L);
+            if (savedAt <= 0L || System.currentTimeMillis() - savedAt > 259200000L) {
+                return;
+            }
+            JSONArray array = new JSONArray(prefs.getString("items", "[]"));
+            List<VideoItem> rows = new ArrayList<>();
+            for (int i = 0; i < array.length(); i += 1) {
+                VideoItem item = VideoItem.from(array.optJSONObject(i));
+                if (item != null && item.bvid != null && !item.bvid.isEmpty()) {
+                    rows.add(item);
+                }
+            }
+            if (rows.isEmpty()) {
+                return;
+            }
+            this.items.clear();
+            this.items.addAll(rows);
+            this.adapter.setItems(rows);
+            this.restoredScrollIndex = Math.max(0, prefs.getInt("index", 0));
+            this.restoredScrollOffset = prefs.getInt("offset", 0);
+            this.keepScrollOnReset = true;
+            if (this.immersiveMode) {
+                syncImmersive();
+            } else {
+                this.list.post(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        if (FeedView.this.layoutManager != null && FeedView.this.adapter.getItemCount() > 0) {
+                            int index = Math.max(0, Math.min(FeedView.this.restoredScrollIndex, FeedView.this.adapter.getItemCount() - 1));
+                            FeedView.this.layoutManager.scrollToPositionWithOffset(index, FeedView.this.restoredScrollOffset);
+                        }
+                    }
+                });
+            }
+            reportInitialReady();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void saveFeedState() {
+        if (this.items.isEmpty()) {
+            return;
+        }
+        try {
+            JSONArray array = new JSONArray();
+            int count = Math.min(20, this.items.size());
+            for (int i = 0; i < count; i += 1) {
+                array.put(feedItemJson(this.items.get(i)));
+            }
+            int index = 0;
+            int offset = 0;
+            if (!this.immersiveMode && this.layoutManager != null) {
+                index = Math.max(0, this.layoutManager.findFirstVisibleItemPosition());
+                View first = this.layoutManager.findViewByPosition(index);
+                if (first != null) {
+                    offset = first.getTop() - this.list.getPaddingTop();
+                }
+            }
+            this.context.getSharedPreferences("o11a1_feed_cache", 0).edit()
+                .putString("items", array.toString())
+                .putInt("index", index)
+                .putInt("offset", offset)
+                .putLong("saved_at", System.currentTimeMillis())
+                .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private JSONObject feedItemJson(VideoItem item) {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("bvid", item.bvid);
+            out.put("aid", item.aid);
+            out.put("cid", item.cid);
+            out.put("mid", item.mid);
+            out.put("title", item.title);
+            out.put("pic", item.pic);
+            out.put("owner", item.owner);
+            out.put("ownerFace", item.ownerFace);
+            out.put("duration", item.duration);
+            out.put("durationSec", item.durationSec);
+            out.put("play", item.play);
+            out.put("like", item.like);
+            out.put("coin", item.coin);
+            out.put("favorite", item.favorite);
+            out.put("reply", item.reply);
+            out.put("playText", item.playText);
+            out.put("pubdate", item.pubdate);
+            out.put("desc", item.desc);
+            out.put("progress", item.progressSec);
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
     /* JADX INFO: Access modifiers changed from: private */
     public void loadInitial() {
         load(true);
@@ -676,11 +779,29 @@ final class FeedView extends FrameLayout {
         if (reset) {
             this.resetRetries = 0;
             this.deferredRows.clear();
+            final boolean keepScroll = this.keepScrollOnReset && !rows.isEmpty();
+            final int keepIndex = this.restoredScrollIndex;
+            final int keepOffset = this.restoredScrollOffset;
             this.items.clear();
             this.items.addAll(rows);
             this.adapter.setItems(rows);
-            this.list.scrollToPosition(0);
+            if (keepScroll) {
+                this.keepScrollOnReset = false;
+                this.list.post(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        if (FeedView.this.layoutManager != null) {
+                            int index = Math.max(0, Math.min(keepIndex, FeedView.this.adapter.getItemCount() - 1));
+                            FeedView.this.layoutManager.scrollToPositionWithOffset(index, keepOffset);
+                        }
+                    }
+                });
+            } else {
+                this.keepScrollOnReset = false;
+                this.list.scrollToPosition(0);
+            }
             syncImmersive();
+            saveFeedState();
             this.main.postDelayed(new Runnable() {
         final FeedView f$0 = FeedView.this; // from class: com.o11a1.videotest.FeedView$$ExternalSyntheticLambda14
                 @Override // java.lang.Runnable
@@ -1910,6 +2031,7 @@ final class FeedView extends FrameLayout {
     void onPauseFeed() {
         this.feedPaused = true;
         this.api.setBackgroundPrefetchPaused(true);
+        saveFeedState();
         this.previewToken++;
         this.main.removeCallbacks(this.previewRunnable);
         stopPreviewPreload();
