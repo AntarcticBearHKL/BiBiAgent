@@ -36,7 +36,9 @@ final class SearchView extends FrameLayout {
     private final FrostedBackdropView headerBlur;
     private final View headerTint;
     private final List<String> hot;
+    private int hotAttempts;
     private boolean hotLoaded;
+    private boolean hotLoading;
     private final RecyclerView list;
     private final Handler main;
     private int mode;
@@ -68,7 +70,9 @@ final class SearchView extends FrameLayout {
             }
         };
         this.hot = new ArrayList();
+        this.hotAttempts = 0;
         this.hotLoaded = false;
+        this.hotLoading = false;
         this.mode = 0;
         this.token = 0;
         this.context = context;
@@ -287,6 +291,10 @@ final class SearchView extends FrameLayout {
             }
             return;
         }
+        if (this.hotLoading) {
+            return;
+        }
+        this.hotLoading = true;
         this.pool.execute(new Runnable() {
         final SearchView f$0 = SearchView.this; // from class: com.o11a1.videotest.SearchView$$ExternalSyntheticLambda7
             @Override // java.lang.Runnable
@@ -323,11 +331,27 @@ final class SearchView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$loadHot$4(ArrayList values) {
-        this.hotLoaded = true;
-        this.hot.clear();
-        this.hot.addAll(values);
-        if (this.field.getText().toString().trim().isEmpty() && this.mode == 0) {
-            showHot();
+        this.hotLoading = false;
+        if (!values.isEmpty()) {
+            this.hotLoaded = true;
+            this.hotAttempts = 0;
+            this.hot.clear();
+            this.hot.addAll(values);
+            if (this.field.getText().toString().trim().isEmpty() && this.mode == 0) {
+                showHot();
+            }
+            return;
+        }
+        this.hotLoaded = false;
+        if (this.hotAttempts < 3) {
+            this.hotAttempts++;
+            this.main.postDelayed(new Runnable() {
+            final SearchView f$0 = SearchView.this;
+                @Override // java.lang.Runnable
+                public final void run() {
+                    SearchView.this.loadHot();
+                }
+            }, 1200L * this.hotAttempts);
         }
     }
 

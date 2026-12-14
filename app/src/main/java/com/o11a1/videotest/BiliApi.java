@@ -387,32 +387,49 @@ final class BiliApi {
     }
 
     JSONObject searchHot() {
-        JSONObject out = new JSONObject();
-        try {
-            String raw = this.cookies.request("https://api.bilibili.com/x/web-interface/search/square?limit=10", null, null);
-            JSONObject data = new JSONObject(raw).optJSONObject("data");
-            JSONObject trending = data == null ? null : data.optJSONObject("trending");
-            JSONArray list = trending != null ? trending.optJSONArray("list") : null;
-            JSONArray items = new JSONArray();
-            if (list != null) {
-                for (int i = 0; i < list.length(); i++) {
-                    JSONObject row = list.optJSONObject(i);
-                    if (row != null) {
-                        String keyword = row.optString("keyword", "");
-                        if (!keyword.isEmpty()) {
-                            String show = row.optString("show_name", "");
-                            items.put(new JSONObject().put("keyword", keyword).put("show", show.isEmpty() ? keyword : show));
-                        }
+        Throwable lastError = null;
+        String[] urls = {
+            "https://api.bilibili.com/x/web-interface/search/square?limit=10",
+            "https://app.bilibili.com/x/v2/search/trending/ranking?limit=10"
+        };
+        for (int u = 0; u < urls.length; u++) {
+            try {
+                JSONArray items = parseHotItems(this.cookies.request(urls[u], null, null));
+                if (items.length() > 0) {
+                    JSONObject out = new JSONObject();
+                    out.put("ok", true);
+                    out.put("items", items);
+                    return out;
+                }
+            } catch (Throwable error) {
+                lastError = error;
+                Log.w(TAG, "search hot failed " + u, error);
+            }
+        }
+        return error(lastError != null ? lastError : new IllegalStateException("empty hot search"));
+    }
+
+    private static JSONArray parseHotItems(String raw) throws Exception {
+        JSONObject data = new JSONObject(raw == null ? "{}" : raw).optJSONObject("data");
+        JSONObject trending = data == null ? null : data.optJSONObject("trending");
+        JSONArray list = trending != null ? trending.optJSONArray("list") : null;
+        if (list == null && data != null) {
+            list = data.optJSONArray("list");
+        }
+        JSONArray items = new JSONArray();
+        if (list != null) {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject row = list.optJSONObject(i);
+                if (row != null) {
+                    String keyword = row.optString("keyword", "");
+                    if (!keyword.isEmpty()) {
+                        String show = row.optString("show_name", "");
+                        items.put(new JSONObject().put("keyword", keyword).put("show", show.isEmpty() ? keyword : show));
                     }
                 }
             }
-            out.put("ok", true);
-            out.put("items", items);
-            return out;
-        } catch (Throwable error) {
-            Log.w(TAG, "search hot failed", error);
-            return error(error);
         }
+        return items;
     }
 
     JSONObject suggest(String term) {
