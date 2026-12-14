@@ -2342,12 +2342,12 @@ final class PlayerOverlay extends FrameLayout {
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = host.getWindow().getInsetsController();
             if (controller != null) {
-                controller.hide(WindowInsets.Type.systemBars());
+                controller.hide(WindowInsets.Type.statusBars());
                 controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_DEFAULT);
             }
             return;
         }
-        host.getWindow().getDecorView().setSystemUiVisibility(4102);
+        host.getWindow().getDecorView().setSystemUiVisibility(4);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -2359,13 +2359,13 @@ final class PlayerOverlay extends FrameLayout {
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = host.getWindow().getInsetsController();
             if (controller != null) {
-                controller.hide(WindowInsets.Type.systemBars());
+                controller.hide(WindowInsets.Type.statusBars());
                 controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_DEFAULT);
                 return;
             }
             return;
         }
-        host.getWindow().getDecorView().setSystemUiVisibility(4102);
+        host.getWindow().getDecorView().setSystemUiVisibility(4);
     }
 
     private void showSystemBars() {
