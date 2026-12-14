@@ -2862,7 +2862,7 @@ final class PlayerOverlay extends FrameLayout {
         boolean enabled = SideLyingMode.enabled(getContext());
         this.sideLyingToggle.setImageResource(enabled ? R.drawable.ic_side_lying_on : R.drawable.ic_side_lying_off);
         this.sideLyingToggle.setBackground(null);
-        this.sideLyingToggle.setColorFilter(enabled ? NativeTheme.ACCENT : -1);
+        this.sideLyingToggle.setColorFilter(null);
         this.sideLyingToggle.setContentDescription(enabled ? "侧躺模式：开" : "侧躺模式：关");
         boolean show = !this.pipMode && !this.closing && !this.destroyed
             && (this.landscapeStage ? this.controlsVisible : !this.controlsVisible);

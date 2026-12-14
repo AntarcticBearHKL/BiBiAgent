@@ -10,14 +10,27 @@
         <path
             android:fillColor="@android:color/transparent"
             android:pathData="M8,2.5h8a2,2 0 0 1 2,2v15a2,2 0 0 1 -2,2h-8a2,2 0 0 1 -2,-2v-15a2,2 0 0 1 2,-2z"
-            android:strokeColor="#FFFFFFFF"
+            android:strokeColor="#99000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M10.5,5h3"
+            android:strokeColor="#99000000"
+            android:strokeLineCap="round"
+            android:strokeWidth="3" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M8,2.5h8a2,2 0 0 1 2,2v15a2,2 0 0 1 -2,2h-8a2,2 0 0 1 -2,-2v-15a2,2 0 0 1 2,-2z"
+            android:strokeColor="#FFFF5C75"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:strokeWidth="1.6" />
         <path
             android:fillColor="@android:color/transparent"
             android:pathData="M10.5,5h3"
-            android:strokeColor="#FFFFFFFF"
+            android:strokeColor="#FFFF5C75"
             android:strokeLineCap="round"
             android:strokeWidth="1.6" />
     </group>
