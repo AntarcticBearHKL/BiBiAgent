@@ -235,7 +235,7 @@ final class NativeTheme {
     }
 
     static int surface(Context context) {
-        return isDark(context) ? -15592942 : -855310;
+        return isDark(context) ? ViewCompat.MEASURED_STATE_MASK : -1;
     }
 
     static int card(Context context) {
@@ -246,7 +246,7 @@ final class NativeTheme {
         if (isDark(context)) {
             return ViewCompat.MEASURED_STATE_MASK;
         }
-        return -1250068;
+        return -1;
     }
 
     static int mediaPlaceholder(Context context) {
