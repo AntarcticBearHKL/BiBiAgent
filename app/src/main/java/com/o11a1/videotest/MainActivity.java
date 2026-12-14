@@ -50,10 +50,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private DynamicView dynamic;
     private BiliExtras extras;
     private FeedView feed;
+    private FeedSkeletonView homeSkeleton;
     private FishView fish;
     private VideoListView following;
     private View fourthView;
-    private HomeLoadingView homeLoadingView;
     private ModuleView moduleView;
     private MessagesView messagesView;
     private TutorialView tutorialView;
@@ -108,36 +108,23 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         setTheme(R.style.Theme_O11A1);
         super.onCreate(savedInstanceState);
         NativeTheme.init(this);
-        PlaybackSession.clearNotification(this);
-        RobustDns.init(this);
         SideLyingMode.addListener(this);
         setRequestedOrientation(1);
         getWindow().addFlags(128);
         NativeTheme.applySystemBars(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
-        this.cookies = new CookieStore(this);
-        this.api = new BiliApi(this, this.cookies);
-        this.extras = new BiliExtras(this.cookies, this.api);
-        WatchStore.init(this);
-        ImageGlideModule.clearLegacyDiskCacheOnce(this);
-        CacheManager.oneTimeResetIfNeeded(this);
-        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.o11a1.videotest.MainActivity$$ExternalSyntheticLambda14
-            @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.lambda$onCreate$1();
-            }
-        }, 600L);
         buildShell();
-        this.currentEntryId = "recommend";
-        showTab(0);
-        showHomeLoading();
+        this.homeSkeleton = new FeedSkeletonView(this);
+        this.homeSkeleton.setMode(HomeFeedLayout.mode(this));
+        this.content.addView(this.homeSkeleton, new FrameLayout.LayoutParams(-1, -1));
+        this.content.bringChildToFront(this.homeSkeleton);
+        this.root.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                initHome();
+            }
+        }, 32L);
         installBackGuard();
-        installNetworkMonitor();
-        NetworkPrewarm.start();
-        this.cookies.prewarm();
-        ImageGlideModule.prewarm();
-        requestHighRefreshRate();
         this.screenReceiver = new BroadcastReceiver() {
             @Override // android.content.BroadcastReceiver
             public void onReceive(Context context, Intent intent) {
@@ -153,19 +140,45 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
         };
         registerReceiver(this.screenReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+    }
+
+    private void initHome() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        PlaybackSession.clearNotification(this);
+        RobustDns.init(this);
+        this.cookies = new CookieStore(this);
+        this.api = new BiliApi(this, this.cookies);
+        this.extras = new BiliExtras(this.cookies, this.api);
+        WatchStore.init(this);
+        ImageGlideModule.clearLegacyDiskCacheOnce(this);
+        CacheManager.oneTimeResetIfNeeded(this);
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (MainActivity.this.extras != null) {
+                    MainActivity.this.extras.prefetchDynamic();
+                }
+            }
+        }, 600L);
+        this.currentEntryId = "recommend";
+        showTab(0);
+        if (this.homeSkeleton != null) {
+            this.content.removeView(this.homeSkeleton);
+            this.homeSkeleton = null;
+        }
+        installNetworkMonitor();
+        NetworkPrewarm.start();
+        this.cookies.prewarm();
+        ImageGlideModule.prewarm();
+        requestHighRefreshRate();
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
                 UpdateManager.autoCheck(MainActivity.this);
             }
         }, 2500L);
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$onCreate$1() {
-        if (this.extras != null) {
-            this.extras.prefetchDynamic();
-        }
     }
 
     private void requestHighRefreshRate() {
@@ -312,26 +325,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return super.dispatchTouchEvent(event);
     }
 
-    private void showHomeLoading() {
-        if (this.homeLoadingView != null || this.feedReady) {
-            return;
-        }
-        HomeLoadingView view = new HomeLoadingView(this);
-        this.homeLoadingView = view;
-        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
-        this.root.bringChildToFront(view);
-        this.tabBar.setHidden(true, false);
-        view.start();
-        this.root.postDelayed(new Runnable() {
-            @Override // java.lang.Runnable
-            public final void run() {
-                if (!MainActivity.this.isFinishing() && !MainActivity.this.isDestroyed()) {
-                    MainActivity.this.onFeedReady();
-                }
-            }
-        }, 6000L);
-    }
-
     @Override // com.o11a1.videotest.FeedView.Host
     public void onFeedReady() {
         if (this.feedReady || isFinishing() || isDestroyed()) {
@@ -339,51 +332,33 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         this.feedReady = true;
         this.root.postDelayed(new Runnable() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.o11a1.videotest.MainActivity$$ExternalSyntheticLambda30
             @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.lambda$onFeedReady$5();
+            public void run() {
+                if (!isFinishing()) {
+                    VideoEngine.warmOne(MainActivity.this, MainActivity.this.cookies);
+                }
             }
         }, 350L);
-        if (this.homeLoadingView == null) {
-            return;
-        }
-        final HomeLoadingView view = this.homeLoadingView;
-        this.homeLoadingView = null;
-        view.finish(new Runnable() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.o11a1.videotest.MainActivity$$ExternalSyntheticLambda31
+        this.root.postDelayed(new Runnable() {
             @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.lambda$onFeedReady$6(view);
+            public void run() {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                MainActivity.this.tabBar.setHidden(MainActivity.this.toolbarHidden || MainActivity.this.hasModuleOverlay(), false);
+                if (!MainActivity.this.cookies.loggedIn()) {
+                    MainActivity.this.showLogin(true);
+                }
+                if (!TutorialSettings.completed(MainActivity.this)) {
+                    MainActivity.this.root.postDelayed(new Runnable() {
+                        @Override // java.lang.Runnable
+                        public void run() {
+                            MainActivity.this.maybeShowTutorial();
+                        }
+                    }, 450L);
+                }
             }
-        });
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$onFeedReady$5() {
-        if (!isFinishing()) {
-            VideoEngine.warmOne(this, this.cookies);
-        }
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$onFeedReady$6(HomeLoadingView view) {
-        this.root.removeView(view);
-        view.destroy();
-        if (!isFinishing()) {
-            this.tabBar.setHidden(this.toolbarHidden || hasModuleOverlay(), false);
-            if (!this.cookies.loggedIn()) {
-                showLogin(true);
-            }
-            if (!TutorialSettings.completed(this)) {
-                this.root.postDelayed(new Runnable() {
-                    @Override // java.lang.Runnable
-                    public void run() {
-                        MainActivity.this.maybeShowTutorial();
-                    }
-                }, 450L);
-            }
-        }
+        }, 300L);
     }
 
     private int statusBar() {
@@ -1570,13 +1545,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.profileDialog.dismiss();
             this.profileDialog = null;
         }
-        if (this.homeLoadingView != null) {
-            if (this.root != null) {
-                this.root.removeView(this.homeLoadingView);
-            }
-            this.homeLoadingView.destroy();
-            this.homeLoadingView = null;
-        }
         if (this.overlay != null) {
             this.overlay.destroy();
             this.overlay = null;
@@ -2077,11 +2045,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.backGuard != null && Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(this.backGuard);
             this.backGuard = null;
-        }
-        if (this.homeLoadingView != null) {
-            this.root.removeView(this.homeLoadingView);
-            this.homeLoadingView.destroy();
-            this.homeLoadingView = null;
         }
         if (this.profileDialog != null) {
             this.profileDialog.dismiss();

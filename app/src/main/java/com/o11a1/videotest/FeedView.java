@@ -71,6 +71,7 @@ final class FeedView extends FrameLayout {
     private final Host host;
     private ImmersiveFeedView immersive;
     private boolean immersiveMode;
+    private FeedSkeletonView feedSkeleton;
     private boolean initialReadyReported;
     private final List<VideoItem> items;
     private long lastScrollPreviewAt;
@@ -312,6 +313,9 @@ final class FeedView extends FrameLayout {
         this.topBlur.setTint(NativeTheme.glassChromeColor(context));
         addView(this.topBlur, new FrameLayout.LayoutParams(-1, topHeight));
         this.topBlur.setVisibility(this.immersiveMode ? 8 : 0);
+        this.feedSkeleton = new FeedSkeletonView(context);
+        this.feedSkeleton.setMode(initialLayout);
+        addView(this.feedSkeleton, new FrameLayout.LayoutParams(-1, -1));
         setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
         final FeedView f$0 = FeedView.this; // from class: com.o11a1.videotest.FeedView$$ExternalSyntheticLambda4
             @Override // android.view.View.OnApplyWindowInsetsListener
@@ -379,7 +383,7 @@ final class FeedView extends FrameLayout {
                 }
             }
         });
-        restoreFeedState();
+        this.context.getSharedPreferences("o11a1_feed_cache", 0).edit().clear().apply();
         post(new Runnable() {
         final FeedView f$0 = FeedView.this; // from class: com.o11a1.videotest.FeedView$$ExternalSyntheticLambda5
             @Override // java.lang.Runnable
@@ -872,7 +876,24 @@ final class FeedView extends FrameLayout {
             return;
         }
         this.initialReadyReported = true;
+        hideFeedSkeleton();
         this.host.onFeedReady();
+    }
+
+    private void showFeedSkeleton(int mode) {
+        if (this.feedSkeleton == null) {
+            this.feedSkeleton = new FeedSkeletonView(this.context);
+            addView(this.feedSkeleton, new FrameLayout.LayoutParams(-1, -1));
+        }
+        this.feedSkeleton.setMode(mode);
+        this.feedSkeleton.setVisibility(0);
+        this.feedSkeleton.bringToFront();
+    }
+
+    private void hideFeedSkeleton() {
+        if (this.feedSkeleton != null) {
+            this.feedSkeleton.setVisibility(8);
+        }
     }
 
     private void fillFilteredFeed(int appendStart) {
@@ -2098,6 +2119,16 @@ final class FeedView extends FrameLayout {
         if (this.grid == nextGrid && this.immersiveMode == nextImmersive) {
             return;
         }
+        showFeedSkeleton(safe);
+        this.initialReadyReported = false;
+        this.items.clear();
+        this.adapter.setItems(new ArrayList());
+        if (this.immersive != null) {
+            this.immersive.setItems(new ArrayList());
+        }
+        this.resetRetries = 0;
+        this.nextPage = 1;
+        this.hasMore = true;
         this.grid = nextGrid;
         this.immersiveMode = nextImmersive;
         applyFeedPaper();
