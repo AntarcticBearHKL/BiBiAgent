@@ -549,7 +549,7 @@ final class MessagesView extends FrameLayout {
     }
 
     private void startPolling() {
-        if (this.destroyed || this.polling || !this.cookies.loggedIn()) {
+        if (this.destroyed || this.polling || !this.cookies.loggedIn() || !hasWindowFocus()) {
             return;
         }
         this.polling = true;
