@@ -780,7 +780,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 this.feed.onPauseFeed();
             }
             this.tabBar.setHidden(true, true);
-            setRequestedOrientation(10);
+            if (SideLyingMode.enabled(this)) {
+                beginPlayerOrientationTracking();
+                applySideLyingOrientation(this.lastOrientationDegrees);
+            } else {
+                setRequestedOrientation(10);
+            }
             PlayerOverlay view = new PlayerOverlay(this, this.api, this.cookies, item, source, handoff, new Runnable() {
         final MainActivity f$0 = MainActivity.this; // from class: com.o11a1.videotest.MainActivity$$ExternalSyntheticLambda0
                 @Override // java.lang.Runnable
@@ -934,8 +939,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     @Override // com.o11a1.videotest.SideLyingMode.Listener
     public void onSideLyingChanged(boolean enabled) {
         if (this.overlay == null) {
+            if (enabled) {
+                beginPlayerOrientationTracking();
+            } else {
+                endPlayerOrientationTracking();
+            }
             return;
         }
+        cancelScheduledPlayerOrientation();
         this.playerOrientationReadyAt = SystemClock.uptimeMillis();
         if (enabled) {
             if (this.lastOrientationDegrees >= 0) {
@@ -977,7 +988,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private void refreshPageOrientation() {
         if (!isPlayerPageVisible()) {
-            endPlayerOrientationTracking();
+            if (SideLyingMode.enabled(this)) {
+                cancelScheduledPlayerOrientation();
+                beginPlayerOrientationTracking();
+            } else {
+                endPlayerOrientationTracking();
+            }
             if (getRequestedOrientation() != 1) {
                 setRequestedOrientation(1);
             }
@@ -985,6 +1001,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         beginPlayerOrientationTracking();
         if (this.playerLandscapeSuppressed) {
+            cancelScheduledPlayerOrientation();
             if (getRequestedOrientation() != 1) {
                 setRequestedOrientation(1);
             }
@@ -1041,6 +1058,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.playerOrientationListener != null) {
             this.playerOrientationListener.disable();
         }
+        cancelScheduledPlayerOrientation();
+    }
+
+    private void cancelScheduledPlayerOrientation() {
         if (this.root != null) {
             this.root.removeCallbacks(this.applyPlayerOrientationRunnable);
         }
@@ -1058,8 +1079,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     /* JADX INFO: Access modifiers changed from: private */
     public void applyPlayerOrientation(int degrees) {
-        int rotation;
         if (this.overlay == null || !SideLyingMode.enabled(this)) {
+            return;
+        }
+        applySideLyingOrientation(degrees);
+    }
+
+    private void applySideLyingOrientation(int degrees) {
+        int rotation;
+        if (degrees < 0) {
             return;
         }
         boolean landscape = (degrees >= 45 && degrees < 135) || (degrees >= 225 && degrees < 315);
