@@ -180,6 +180,7 @@ final class VideoEngine {
 
             @Override // androidx.media3.common.Player.Listener
             public void onPlayerError(PlaybackException error) {
+                Log.w("O11A1Start", (preview ? "preview" : "player") + " playback error", error);
                 if (VideoEngine.this.listener != null) {
                     VideoEngine.this.listener.onError(error == null ? "播放失败" : String.valueOf(error.getMessage()));
                 }

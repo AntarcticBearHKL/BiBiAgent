@@ -462,10 +462,33 @@ final class FrostedBackdropView extends View {
         return found;
     }
 
+    private void drawEdgeFade(Canvas canvas) {
+        if (this.edgeVerticalGradient == null || this.edgeWidth != getWidth() || this.edgeHeight != getHeight()) {
+            this.edgeWidth = getWidth();
+            this.edgeHeight = getHeight();
+            this.edgeVerticalGradient = new LinearGradient(0.0f, 0.0f, 0.0f, this.edgeHeight, new int[]{0, ViewCompat.MEASURED_STATE_MASK, ViewCompat.MEASURED_STATE_MASK, 0}, new float[]{0.0f, 0.15f, 0.85f, 1.0f}, Shader.TileMode.CLAMP);
+            this.edgeHorizontalGradient = new LinearGradient(0.0f, 0.0f, this.edgeWidth, 0.0f, new int[]{0, ViewCompat.MEASURED_STATE_MASK, ViewCompat.MEASURED_STATE_MASK}, new float[]{0.0f, 0.3f, 1.0f}, Shader.TileMode.CLAMP);
+        }
+        this.fadePaint.setShader(this.edgeVerticalGradient);
+        this.fadePaint.setXfermode(this.fadeMode);
+        canvas.drawRect(0.0f, 0.0f, getWidth(), getHeight(), this.fadePaint);
+        this.fadePaint.setShader(this.edgeHorizontalGradient);
+        canvas.drawRect(0.0f, 0.0f, getWidth(), getHeight(), this.fadePaint);
+        this.fadePaint.setShader(null);
+        this.fadePaint.setXfermode(null);
+    }
+
     @Override // android.view.View
     protected void onDraw(Canvas canvas) {
         if (this.solidColor != 0) {
-            canvas.drawColor(this.solidColor);
+            if (this.fadeEdges) {
+                int solidSave = canvas.saveLayer(0.0f, 0.0f, getWidth(), getHeight(), null);
+                canvas.drawColor(this.solidColor);
+                drawEdgeFade(canvas);
+                canvas.restoreToCount(solidSave);
+            } else {
+                canvas.drawColor(this.solidColor);
+            }
             return;
         }
         if (this.blurred != null && !this.blurred.isRecycled() && getWidth() > 0 && getHeight() > 0) {
@@ -492,19 +515,7 @@ final class FrostedBackdropView extends View {
                 canvas.drawColor(this.tint);
             }
             if (this.fadeEdges) {
-                if (this.edgeVerticalGradient == null || this.edgeWidth != getWidth() || this.edgeHeight != getHeight()) {
-                    this.edgeWidth = getWidth();
-                    this.edgeHeight = getHeight();
-                    this.edgeVerticalGradient = new LinearGradient(0.0f, 0.0f, 0.0f, this.edgeHeight, new int[]{0, ViewCompat.MEASURED_STATE_MASK, ViewCompat.MEASURED_STATE_MASK, 0}, new float[]{0.0f, 0.15f, 0.85f, 1.0f}, Shader.TileMode.CLAMP);
-                    this.edgeHorizontalGradient = new LinearGradient(0.0f, 0.0f, this.edgeWidth, 0.0f, new int[]{0, ViewCompat.MEASURED_STATE_MASK, ViewCompat.MEASURED_STATE_MASK}, new float[]{0.0f, 0.3f, 1.0f}, Shader.TileMode.CLAMP);
-                }
-                this.fadePaint.setShader(this.edgeVerticalGradient);
-                this.fadePaint.setXfermode(this.fadeMode);
-                canvas.drawRect(0.0f, 0.0f, getWidth(), getHeight(), this.fadePaint);
-                this.fadePaint.setShader(this.edgeHorizontalGradient);
-                canvas.drawRect(0.0f, 0.0f, getWidth(), getHeight(), this.fadePaint);
-                this.fadePaint.setShader(null);
-                this.fadePaint.setXfermode(null);
+                drawEdgeFade(canvas);
             }
             if (this.fadeBottom) {
                 if (this.fadeGradient == null || this.fadeWidth != getWidth() || this.fadeHeight != getHeight()) {

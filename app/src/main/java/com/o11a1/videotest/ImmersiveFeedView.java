@@ -11,7 +11,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -72,6 +74,11 @@ final class ImmersiveFeedView extends FrameLayout {
     private final List<VideoItem> items;
     private long lastHistoryReportAt;
     private long lastProgressSaveAt;
+    private long lastPlaybackPosition = -1L;
+    private long lastPlaybackProgressAt;
+    private long lastPlaybackRetryAt;
+    private int playbackRetryCount;
+    private int playbackSkipStreak;
     private final LinearLayoutManager layoutManager;
     private final RecyclerView list;
     private final Listener listener;
@@ -273,6 +280,8 @@ final class ImmersiveFeedView extends FrameLayout {
     void start() {
         this.active = true;
         this.suspended = false;
+        this.lastPlaybackPosition = -1L;
+        this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
         if (!this.items.isEmpty()) {
             final int index = this.currentIndex >= 0 ? this.currentIndex : 0;
             post(new Runnable() {
@@ -288,6 +297,8 @@ final class ImmersiveFeedView extends FrameLayout {
     void pause() {
         stopSpeedBoost(null);
         this.suspended = true;
+        this.lastPlaybackPosition = -1L;
+        this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
         saveCurrentProgress();
         if (this.engine != null) {
             this.engine.pause();
@@ -300,6 +311,8 @@ final class ImmersiveFeedView extends FrameLayout {
     void resume() {
         if (this.active) {
             this.suspended = false;
+            this.lastPlaybackPosition = -1L;
+            this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
             if (this.userPaused) {
                 if (this.engine != null && this.engine.isPlaying()) {
                     this.engine.pause();
@@ -340,6 +353,8 @@ final class ImmersiveFeedView extends FrameLayout {
         stopSpeedBoost(null);
         saveCurrentProgress();
         this.suspended = true;
+        this.lastPlaybackPosition = -1L;
+        this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
         this.currentIndex = -1;
         this.token++;
         if (this.engine != null) {
@@ -469,6 +484,11 @@ final class ImmersiveFeedView extends FrameLayout {
         if (index == this.currentIndex && this.engine != null && this.engine.isPlaying()) {
             return;
         }
+        if (index != this.currentIndex) {
+            this.playbackRetryCount = 0;
+            this.lastPlaybackPosition = -1L;
+            this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
+        }
         saveCurrentProgress();
         this.currentIndex = index;
         this.userPaused = false;
@@ -522,6 +542,18 @@ final class ImmersiveFeedView extends FrameLayout {
         }
         if (value == null || !value.optBoolean("ok", false) || value.optString("url", "").isEmpty()) {
             page.hideLoading();
+            if (requestToken == this.token && this.currentIndex >= 0 && this.currentIndex < this.items.size()) {
+                this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
+                this.lastPlaybackRetryAt = 0L;
+                this.main.postDelayed(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        if (requestToken == ImmersiveFeedView.this.token) {
+                            ImmersiveFeedView.this.retryActivePlayback("resolve");
+                        }
+                    }
+                }, 2500L);
+            }
         } else {
             play(page, item, value);
         }
@@ -824,6 +856,7 @@ final class ImmersiveFeedView extends FrameLayout {
                     }
                 }
             }
+            ImmersiveFeedView.this.trackPlaybackProgress(positionMs);
         }
 
         @Override // com.o11a1.videotest.VideoEngine.Listener
@@ -868,6 +901,7 @@ final class ImmersiveFeedView extends FrameLayout {
             if (ImmersiveFeedView.this.engine != this.val$value) {
                 return;
             }
+            Log.w("O11A1Start", "feed player error: " + message);
             if (ImmersiveFeedView.this.danmaku != null) {
                 ImmersiveFeedView.this.danmaku.setPlaying(false, 0L);
             }
@@ -880,11 +914,88 @@ final class ImmersiveFeedView extends FrameLayout {
             if (child instanceof ImmersivePageView) {
                 ((ImmersivePageView) child).hideLoading();
             }
+            final VideoEngine target = this.val$value;
+            ImmersiveFeedView.this.main.postDelayed(new Runnable() {
+                @Override // java.lang.Runnable
+                public void run() {
+                    if (ImmersiveFeedView.this.engine == target) {
+                        ImmersiveFeedView.this.retryActivePlayback("error");
+                    }
+                }
+            }, 800L);
         }
     }
 
     private void bindEngine(VideoEngine value) {
         value.setListener(new AnonymousClass2(value));
+    }
+
+    private void trackPlaybackProgress(long positionMs) {
+        if (!this.active || this.suspended) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (this.engine == null || !this.engine.player().getPlayWhenReady() || this.userPaused) {
+            this.lastPlaybackPosition = positionMs;
+            this.lastPlaybackProgressAt = now;
+            return;
+        }
+        if (positionMs != this.lastPlaybackPosition) {
+            this.lastPlaybackPosition = positionMs;
+            this.lastPlaybackProgressAt = now;
+            if (now - this.lastPlaybackRetryAt > 4000L) {
+                this.playbackRetryCount = 0;
+                this.playbackSkipStreak = 0;
+            }
+            return;
+        }
+        if (this.lastPlaybackProgressAt <= 0L) {
+            this.lastPlaybackProgressAt = now;
+            return;
+        }
+        if (now - this.lastPlaybackProgressAt >= 10000L) {
+            retryActivePlayback("stalled");
+        }
+    }
+
+    private void retryActivePlayback(String reason) {
+        if (!this.active || this.suspended || this.userPaused || this.currentIndex < 0 || this.currentIndex >= this.items.size()) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now - this.lastPlaybackRetryAt < 10000L) {
+            return;
+        }
+        this.lastPlaybackRetryAt = now;
+        this.lastPlaybackProgressAt = now;
+        if (this.playbackRetryCount >= 2) {
+            this.playbackRetryCount = 0;
+            this.playbackSkipStreak++;
+            if (this.playbackSkipStreak > 3) {
+                this.playbackSkipStreak = 0;
+                Toast.makeText(getContext(), "视频加载失败，请稍后重试", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int next = this.currentIndex + 1;
+            if (next < this.items.size()) {
+                Log.w("O11A1Start", "skip unplayable feed item " + this.currentIndex + " -> " + next);
+                if (this.engine != null) {
+                    this.engine.pause();
+                }
+                lambda$start$1(next);
+                return;
+            }
+        }
+        this.playbackRetryCount++;
+        Log.w("O11A1Start", "retry feed playback reason=" + reason + " attempt=" + this.playbackRetryCount + " index=" + this.currentIndex);
+        View child = this.layoutManager.findViewByPosition(this.currentIndex);
+        if (child instanceof ImmersivePageView) {
+            ((ImmersivePageView) child).showLoading();
+        }
+        if (this.engine != null) {
+            this.engine.pause();
+        }
+        lambda$start$1(this.currentIndex);
     }
 
     private void removePlayer() {
@@ -1572,12 +1683,7 @@ final class ImmersiveFeedView extends FrameLayout {
             ownerPageParams.bottomMargin = NativeTheme.dp(context, 146.0f) + nav;
             addView(this.owner, ownerPageParams);
             this.railBlur = new FrostedBackdropView(context);
-            this.railBlur.setSource(this.liveBackdrop);
-            this.railBlur.setFrameIntervalMs(120L);
-            this.railBlur.setBlurRadiusDp(60.0f);
-            this.railBlur.setGpuBlurEnabled(false);
-            this.railBlur.setSolidColor(0);
-            this.railBlur.setTint(0x66000000);
+            this.railBlur.setSolidColor(0x73000000);
             this.railBlur.setFadeEdges(true);
             FrameLayout.LayoutParams railBlurParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 140.0f), 1);
             railBlurParams.gravity = Gravity.TOP | Gravity.RIGHT;
