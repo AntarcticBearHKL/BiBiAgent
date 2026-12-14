@@ -79,28 +79,28 @@ final class SearchView extends FrameLayout {
         setClickable(true);
         this.topInset = statusBarHeight(context);
         this.top = new FrameLayout(context);
-        this.top.setPadding(NativeTheme.dp(context, 18.0f), NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 18.0f), 0);
-        addView(this.top, new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 64.0f)));
+        this.top.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 10.0f), 0);
+        addView(this.top, new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 72.0f)));
         FrameLayout searchGlass = new FrameLayout(context);
         searchGlass.setBackground(NativeTheme.rounded(NativeTheme.surface(context), NativeTheme.dp(context, 10.0f)));
-        FrameLayout.LayoutParams glassParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 52.0f));
+        FrameLayout.LayoutParams glassParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 60.0f));
         this.top.addView(searchGlass, glassParams);
         ImageView magnifier = new ImageView(context);
         magnifier.setImageResource(R.drawable.ic_nav_search);
         magnifier.setColorFilter(NativeTheme.tertiary(context));
-        FrameLayout.LayoutParams magParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 20.0f), NativeTheme.dp(context, 20.0f));
+        FrameLayout.LayoutParams magParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 22.0f), NativeTheme.dp(context, 22.0f));
         magParams.gravity = 8388627;
-        magParams.leftMargin = NativeTheme.dp(context, 14.0f);
+        magParams.leftMargin = NativeTheme.dp(context, 16.0f);
         searchGlass.addView(magnifier, magParams);
         this.field = new EditText(context);
         this.field.setSingleLine(true);
         this.field.setHint("搜索视频 / UP / 番剧");
         this.field.setTextColor(NativeTheme.foreground(context));
         this.field.setHintTextColor(NativeTheme.tertiary(context));
-        this.field.setTextSize(2, 14.0f);
+        this.field.setTextSize(2, 16.0f);
         this.field.setTypeface(NativeTheme.bodyTypeface());
         this.field.setImeOptions(3);
-        this.field.setPadding(NativeTheme.dp(context, 40.0f), 0, NativeTheme.dp(context, 14.0f), 0);
+        this.field.setPadding(NativeTheme.dp(context, 46.0f), 0, NativeTheme.dp(context, 16.0f), 0);
         this.field.setBackgroundColor(0);
         searchGlass.addView(this.field, new FrameLayout.LayoutParams(-1, -1));
         this.status = new TextView(context);
@@ -136,7 +136,7 @@ final class SearchView extends FrameLayout {
         this.contentHost.addView(this.suggestionList, new FrameLayout.LayoutParams(-1, -1));
         addView(this.contentHost, new FrameLayout.LayoutParams(-1, -1));
         this.headerBlur = new FrostedBackdropView(context);
-        FrameLayout.LayoutParams headerBlurParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 64.0f));
+        FrameLayout.LayoutParams headerBlurParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 72.0f));
         headerBlurParams.gravity = 48;
         addView(this.headerBlur, headerBlurParams);
         this.headerBlur.setSource(this.contentHost);
@@ -147,7 +147,7 @@ final class SearchView extends FrameLayout {
         this.headerBlur.setSolidColor(NativeTheme.background(context));
         this.headerTint = new View(context);
         this.headerTint.setBackgroundColor(0);
-        FrameLayout.LayoutParams headerTintParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 64.0f));
+        FrameLayout.LayoutParams headerTintParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 72.0f));
         headerTintParams.gravity = 48;
         addView(this.headerTint, headerTintParams);
         this.top.bringToFront();
@@ -220,8 +220,8 @@ final class SearchView extends FrameLayout {
     }
 
     private void applySearchChrome() {
-        int headerHeight = this.topInset + NativeTheme.dp(this.context, 64.0f);
-        this.top.setPadding(NativeTheme.dp(this.context, 18.0f), this.topInset + NativeTheme.dp(this.context, 6.0f), NativeTheme.dp(this.context, 18.0f), 0);
+        int headerHeight = this.topInset + NativeTheme.dp(this.context, 72.0f);
+        this.top.setPadding(NativeTheme.dp(this.context, 10.0f), this.topInset + NativeTheme.dp(this.context, 6.0f), NativeTheme.dp(this.context, 10.0f), 0);
         FrameLayout.LayoutParams topParams = (FrameLayout.LayoutParams) this.top.getLayoutParams();
         topParams.height = headerHeight;
         this.top.setLayoutParams(topParams);
