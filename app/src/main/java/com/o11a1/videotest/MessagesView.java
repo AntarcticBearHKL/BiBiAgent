@@ -2,7 +2,7 @@ package com.o11a1.videotest;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -12,7 +12,6 @@ import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -90,13 +89,12 @@ final class MessagesView extends FrameLayout {
     private final long accountMid;
 
     private final LinearLayout root;
-    private final LinearLayout header;
-    private final TextView dmTab;
-    private final TextView noticeTab;
-    private final View dmLine;
-    private final View noticeLine;
-    private final ImageButton refreshButton;
+    private TextView dmTab;
+    private TextView noticeTab;
     private final FrameLayout bodyHost;
+    private FrostedBackdropView topBlur;
+    private FrostedBackdropView dockBlur;
+    private LinearLayout dock;
 
     private final List<DmSession> sessions = new ArrayList<>();
     private final List<NoticeItem> notices = new ArrayList<>();
@@ -116,6 +114,8 @@ final class MessagesView extends FrameLayout {
     private EditText composer;
     private TextView sendButton;
     private boolean sending;
+    private ScrollView sessionScroll;
+    private ScrollView noticeScroll;
 
     private int tab = TAB_DM;
     private boolean destroyed;
@@ -123,6 +123,12 @@ final class MessagesView extends FrameLayout {
     private boolean sessionsLoading;
     private boolean noticesLoading;
     private boolean noticesLoaded;
+    private boolean unreadLoading;
+    private boolean threadPolling;
+    private boolean noticePolling;
+    private boolean polling;
+    private int pollTick;
+    private int noticePollIndex;
     private long unreadReply;
     private long unreadAt;
     private long unreadLike;
@@ -145,16 +151,30 @@ final class MessagesView extends FrameLayout {
         }
     };
 
-    private final Runnable sessionSync = new Runnable() {
+    private final Runnable pollRunnable = new Runnable() {
         @Override // java.lang.Runnable
         public void run() {
-            if (destroyed || !cookies.loggedIn()) {
+            if (!polling || destroyed) {
                 return;
             }
-            if (!sessionsLoading) {
-                loadSessions(true);
+            if (!cookies.loggedIn()) {
+                main.postDelayed(this, 500L);
+                return;
             }
-            main.postDelayed(this, 45000L);
+            pollTick += 1;
+            if ((pollTick & 1) == 0) {
+                loadUnread();
+            }
+            if (tab == TAB_DM) {
+                if (thread != null) {
+                    pollThread();
+                } else {
+                    pollSessions();
+                }
+            } else {
+                pollNotices();
+            }
+            main.postDelayed(this, 500L);
         }
     };
 
@@ -178,84 +198,121 @@ final class MessagesView extends FrameLayout {
         this.root.setBackgroundColor(NativeTheme.background(context));
         addView(this.root, new FrameLayout.LayoutParams(-1, -1));
 
-        this.header = new LinearLayout(context);
-        this.header.setOrientation(1);
-        this.root.addView(this.header, new LinearLayout.LayoutParams(-1, -2));
-
-        LinearLayout titleRow = new LinearLayout(context);
-        titleRow.setOrientation(0);
-        titleRow.setGravity(16);
-        int side = NativeTheme.dp(context, 16.0f);
-        titleRow.setPadding(side, statusBar() + NativeTheme.dp(context, 4.0f), side, 0);
-        this.header.addView(titleRow, new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 52.0f) + statusBar()));
-
-        ImageButton back = iconButton(R.drawable.ic_back, NativeTheme.foreground(context));
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override // android.view.View.OnClickListener
-            public void onClick(View view) {
-                Haptics.tap(view);
-                if (MessagesView.this.thread != null) {
-                    MessagesView.this.closeThread(true);
-                } else if (MessagesView.this.listener != null) {
-                    MessagesView.this.listener.onClose();
-                }
-            }
-        });
-        titleRow.addView(back, new LinearLayout.LayoutParams(NativeTheme.dp(context, 40.0f), NativeTheme.dp(context, 40.0f)));
-
-        TextView title = new TextView(context);
-        title.setText("消息");
-        title.setTextColor(NativeTheme.foreground(context));
-        title.setTextSize(2, 20.0f);
-        title.setTypeface(NativeTheme.titleTypeface());
-        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1.0f);
-        titleParams.leftMargin = NativeTheme.dp(context, 6.0f);
-        titleRow.addView(title, titleParams);
-
-        this.refreshButton = iconButton(R.drawable.ic_refresh, NativeTheme.secondary(context));
-        this.refreshButton.setContentDescription("刷新消息");
-        this.refreshButton.setOnClickListener(new View.OnClickListener() {
-            @Override // android.view.View.OnClickListener
-            public void onClick(View view) {
-                Haptics.tap(view);
-                MessagesView.this.refreshButton.animate().rotationBy(360.0f).setDuration(520L).start();
-                MessagesView.this.refreshActive();
-            }
-        });
-        titleRow.addView(this.refreshButton, new LinearLayout.LayoutParams(NativeTheme.dp(context, 40.0f), NativeTheme.dp(context, 40.0f)));
-
-        LinearLayout tabRow = new LinearLayout(context);
-        tabRow.setOrientation(0);
-        tabRow.setPadding(side, 0, side, 0);
-        this.header.addView(tabRow, new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 44.0f)));
-
-        this.dmTab = new TextView(context);
-        this.noticeTab = new TextView(context);
-        this.dmLine = new View(context);
-        this.noticeLine = new View(context);
-        tabRow.addView(tabBox(this.dmTab, this.dmLine, true), new LinearLayout.LayoutParams(-2, -1));
-        LinearLayout.LayoutParams noticeBoxParams = new LinearLayout.LayoutParams(-2, -1);
-        noticeBoxParams.leftMargin = NativeTheme.dp(context, 26.0f);
-        tabRow.addView(tabBox(this.noticeTab, this.noticeLine, false), noticeBoxParams);
-
-        View headerLine = new View(context);
-        headerLine.setBackgroundColor(NativeTheme.hairline(context));
-        this.header.addView(headerLine, new LinearLayout.LayoutParams(-1, Math.max(1, NativeTheme.dp(context, 0.5f))));
-
         this.bodyHost = new FrameLayout(context);
+        this.bodyHost.setBackgroundColor(NativeTheme.background(context));
         this.root.addView(this.bodyHost, new LinearLayout.LayoutParams(-1, 0, 1.0f));
 
+        this.topBlur = new FrostedBackdropView(context);
+        this.topBlur.setClickable(false);
+        this.topBlur.setSource(this.bodyHost);
+        this.topBlur.setFadeBottom(true);
+        this.topBlur.setGpuBlurEnabled(false);
+        this.topBlur.setTint(NativeTheme.glassChromeColor(context));
+        FrameLayout.LayoutParams topBlurParams = new FrameLayout.LayoutParams(-1, statusBar() + NativeTheme.dp(context, 14.0f));
+        topBlurParams.gravity = 48;
+        addView(this.topBlur, topBlurParams);
+
+        buildDock();
         updateTabs();
+        updateDockVisibility();
         if (!cookies.loggedIn()) {
             renderLogin();
             return;
         }
         loadUnread();
         loadSessions(false);
-        main.postDelayed(this.sessionSync, 45000L);
+    }
+
+    private void buildDock() {
+        Context c = this.context;
+        int[] soft = {-603691, -3151625};
+        int[] deep = {-4825736, -11829348};
+        this.dock = new LinearLayout(c);
+        this.dock.setOrientation(0);
+        this.dock.setGravity(17);
+        this.dock.setPadding(NativeTheme.dp(c, 5.0f), 0, NativeTheme.dp(c, 5.0f), 0);
+        GradientDrawable dockOutline = NativeTheme.rounded(0, NativeTheme.dp(c, 18.0f));
+        dockOutline.setStroke(Math.max(1, NativeTheme.dp(c, 0.5f)), NativeTheme.hairline(c));
+        this.dock.setBackground(dockOutline);
+        this.dock.setElevation(NativeTheme.dp(c, 12.0f));
+        this.dock.setClipToOutline(true);
+        this.dock.setClickable(true);
+
+        this.dockBlur = new FrostedBackdropView(c);
+        this.dockBlur.setClickable(false);
+        this.dockBlur.setFadeBottom(false);
+        this.dockBlur.setSolidColor(NativeTheme.solidGlassColor(c));
+        this.dockBlur.setFrameIntervalMs(30L);
+        this.dockBlur.setBlurRadiusDp(38.0f);
+        this.dockBlur.setTint(NativeTheme.glassChromeColor(c));
+        GradientDrawable blurOutline = NativeTheme.rounded(0, NativeTheme.dp(c, 18.0f));
+        blurOutline.setStroke(Math.max(1, NativeTheme.dp(c, 0.5f)), NativeTheme.hairline(c));
+        this.dockBlur.setBackground(blurOutline);
+        this.dockBlur.setClipToOutline(true);
+        this.dockBlur.setSource(this.bodyHost);
+
+        FrameLayout.LayoutParams blurParams = new FrameLayout.LayoutParams(NativeTheme.dp(c, 304.0f), NativeTheme.dp(c, 66.0f));
+        blurParams.gravity = 81;
+        blurParams.bottomMargin = NativeTheme.dp(c, 28.0f) + navBar();
+        addView(this.dockBlur, blurParams);
+
+        FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(NativeTheme.dp(c, 304.0f), NativeTheme.dp(c, 66.0f));
+        dockParams.gravity = 81;
+        dockParams.bottomMargin = NativeTheme.dp(c, 28.0f) + navBar();
+        addView(this.dock, dockParams);
+
+        this.dmTab = dockButton("私信", soft[0], deep[0]);
+        this.noticeTab = dockButton("通知", soft[1], deep[1]);
+        this.dmTab.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                MessagesView.this.selectTab(TAB_DM);
+            }
+        });
+        this.noticeTab.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                MessagesView.this.selectTab(TAB_NOTICE);
+            }
+        });
+        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 52.0f), 1.0f);
+        first.leftMargin = NativeTheme.dp(c, 5.0f);
+        first.rightMargin = NativeTheme.dp(c, 2.0f);
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 52.0f), 1.0f);
+        second.leftMargin = NativeTheme.dp(c, 2.0f);
+        second.rightMargin = NativeTheme.dp(c, 5.0f);
+        this.dock.addView(this.dmTab, first);
+        this.dock.addView(this.noticeTab, second);
+    }
+
+    private TextView dockButton(String label, int soft, int deep) {
+        TextView button = new TextView(this.context);
+        button.setText(label);
+        button.setTextSize(2, 14.0f);
+        button.setTypeface(NativeTheme.boldTypeface());
+        button.setGravity(17);
+        button.setClickable(true);
+        button.setFocusable(true);
+        button.setTag(new int[]{soft, deep});
+        return button;
+    }
+
+    private void updateDockVisibility() {
+        if (this.dock == null || this.dockBlur == null) {
+            return;
+        }
+        int visibility = this.thread == null && this.cookies.loggedIn() ? 0 : 8;
+        this.dock.setVisibility(visibility);
+        this.dockBlur.setVisibility(visibility);
     }
 
     private void loadUnread() {
+        if (this.unreadLoading || this.destroyed) {
+            return;
+        }
+        this.unreadLoading = true;
         this.pool.execute(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
@@ -263,6 +320,7 @@ final class MessagesView extends FrameLayout {
                 MessagesView.this.main.post(new Runnable() {
                     @Override // java.lang.Runnable
                     public void run() {
+                        MessagesView.this.unreadLoading = false;
                         if (MessagesView.this.destroyed || value == null || !value.optBoolean("ok", false)) {
                             return;
                         }
@@ -275,6 +333,257 @@ final class MessagesView extends FrameLayout {
                 });
             }
         });
+    }
+
+    private void pollSessions() {
+        if (this.sessionsLoading || this.thread != null || this.tab != TAB_DM || this.destroyed) {
+            return;
+        }
+        this.sessionsLoading = true;
+        this.pool.execute(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                final JSONObject value = MessagesView.this.extras.dmSessions();
+                MessagesView.this.main.post(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        MessagesView.this.sessionsLoading = false;
+                        if (MessagesView.this.destroyed || MessagesView.this.tab != TAB_DM || MessagesView.this.thread != null) {
+                            return;
+                        }
+                        if (value == null || !value.optBoolean("ok", false)) {
+                            return;
+                        }
+                        List<DmSession> rows = MessagesView.this.parseSessions(value);
+                        if (MessagesView.this.sameSessions(rows)) {
+                            return;
+                        }
+                        MessagesView.this.applySessions(rows);
+                        MessagesView.this.updateTabs();
+                        MessagesView.this.renderSessionList();
+                    }
+                });
+            }
+        });
+    }
+
+    private boolean sameSessions(List<DmSession> rows) {
+        if (rows.size() != this.sessions.size()) {
+            return false;
+        }
+        for (int i = 0; i < rows.size(); i += 1) {
+            DmSession row = rows.get(i);
+            DmSession old = this.sessions.get(i);
+            if (row.talkerId != old.talkerId || row.atTime != old.atTime
+                || effectiveUnread(row) != old.unread
+                || !equalText(row.name, old.name) || !equalText(row.preview, old.preview)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean equalText(String a, String b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    private long effectiveUnread(DmSession session) {
+        long unread = Math.max(0L, session.unread);
+        long readAt = readStamp(session.talkerId);
+        if (unread > 0 && readAt > 0 && session.atTime > 0 && session.atTime <= readAt) {
+            unread = 0;
+        }
+        return unread;
+    }
+
+    private void pollThread() {
+        final DmSession session = this.thread;
+        if (session == null || this.threadPolling || this.threadLoading || this.destroyed) {
+            return;
+        }
+        this.threadPolling = true;
+        this.pool.execute(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                final JSONObject value = MessagesView.this.extras.dmMessages(session.talkerId, 0L);
+                MessagesView.this.main.post(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        MessagesView.this.threadPolling = false;
+                        if (MessagesView.this.destroyed || MessagesView.this.thread != session) {
+                            return;
+                        }
+                        if (value == null || !value.optBoolean("ok", false)) {
+                            return;
+                        }
+                        List<DmMessage> rows = MessagesView.this.parseMessages(value);
+                        boolean changed = false;
+                        for (DmMessage row : rows) {
+                            if (row.seqno <= 0) {
+                                continue;
+                            }
+                            boolean exists = false;
+                            for (DmMessage message : MessagesView.this.threadMessages) {
+                                if (message.seqno == row.seqno) {
+                                    exists = true;
+                                    break;
+                                }
+                            }
+                            if (exists) {
+                                continue;
+                            }
+                            for (int i = MessagesView.this.threadMessages.size() - 1; i >= 0; i -= 1) {
+                                DmMessage pending = MessagesView.this.threadMessages.get(i);
+                                if (pending.seqno < 0 && pending.senderUid == row.senderUid
+                                    && equalText(pending.text, row.text)
+                                    && Math.abs(pending.timestamp - row.timestamp) <= 120L) {
+                                    MessagesView.this.threadMessages.remove(i);
+                                    break;
+                                }
+                            }
+                            MessagesView.this.threadMessages.add(row);
+                            changed = true;
+                        }
+                        if (!changed) {
+                            return;
+                        }
+                        MessagesView.this.sortThreadMessages();
+                        DmMessage latest = null;
+                        for (DmMessage message : MessagesView.this.threadMessages) {
+                            if (message.seqno > 0 && (latest == null || message.timestamp >= latest.timestamp)) {
+                                latest = message;
+                            }
+                        }
+                        if (latest != null) {
+                            session.preview = latest.text;
+                            session.atTime = latest.timestamp;
+                            MessagesView.this.markRead(session, latest.timestamp);
+                        }
+                        session.unread = 0;
+                        MessagesView.this.updateTabs();
+                        MessagesView.this.renderThread(MessagesView.this.threadAtBottom());
+                    }
+                });
+            }
+        });
+    }
+
+    private void sortThreadMessages() {
+        Collections.sort(this.threadMessages, new Comparator<DmMessage>() {
+            @Override // java.util.Comparator
+            public int compare(DmMessage a, DmMessage b) {
+                if (a.seqno <= 0 || b.seqno <= 0) {
+                    if (a.seqno <= 0 && b.seqno <= 0) {
+                        return Long.compare(a.timestamp, b.timestamp);
+                    }
+                    return a.seqno <= 0 ? 1 : -1;
+                }
+                int seq = Long.compare(a.seqno, b.seqno);
+                return seq != 0 ? seq : Long.compare(a.timestamp, b.timestamp);
+            }
+        });
+    }
+
+    private boolean threadAtBottom() {
+        if (this.threadScroll == null || this.threadStack == null) {
+            return true;
+        }
+        return this.threadScroll.getScrollY() + this.threadScroll.getHeight()
+            >= this.threadStack.getHeight() - NativeTheme.dp(this.context, 48.0f);
+    }
+
+    private void pollNotices() {
+        if (this.noticePolling || this.noticesLoading || this.tab != TAB_NOTICE || this.destroyed) {
+            return;
+        }
+        final int index = this.noticePollIndex;
+        this.noticePollIndex = (this.noticePollIndex + 1) % 3;
+        final String kind = NOTICE_KINDS[index];
+        this.noticePolling = true;
+        this.noticePool.execute(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                final JSONObject value = MessagesView.this.extras.msgFeed(kind, 0L, 0L);
+                MessagesView.this.main.post(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        MessagesView.this.noticePolling = false;
+                        if (MessagesView.this.destroyed || MessagesView.this.tab != TAB_NOTICE) {
+                            return;
+                        }
+                        if (value == null || !value.optBoolean("ok", false)) {
+                            return;
+                        }
+                        List<NoticeItem> rows = MessagesView.this.parseNotices(value, kind);
+                        boolean changed = false;
+                        for (NoticeItem row : rows) {
+                            boolean exists = false;
+                            for (NoticeItem item : MessagesView.this.notices) {
+                                if (item.id == row.id && item.kind.equals(row.kind)) {
+                                    exists = true;
+                                    break;
+                                }
+                            }
+                            if (exists) {
+                                continue;
+                            }
+                            MessagesView.this.notices.add(row);
+                            MessagesView.this.noticeCounts["reply".equals(row.kind) ? 0 : ("at".equals(row.kind) ? 1 : 2)] += 1;
+                            changed = true;
+                        }
+                        if (!changed) {
+                            return;
+                        }
+                        MessagesView.this.noticesLoaded = true;
+                        Collections.sort(MessagesView.this.notices, new Comparator<NoticeItem>() {
+                            @Override // java.util.Comparator
+                            public int compare(NoticeItem a, NoticeItem b) {
+                                return Long.compare(b.time, a.time);
+                            }
+                        });
+                        MessagesView.this.renderNotices();
+                    }
+                });
+            }
+        });
+    }
+
+    private void startPolling() {
+        if (this.destroyed || this.polling || !this.cookies.loggedIn()) {
+            return;
+        }
+        this.polling = true;
+        this.main.removeCallbacks(this.pollRunnable);
+        this.main.postDelayed(this.pollRunnable, 500L);
+    }
+
+    private void stopPolling() {
+        this.polling = false;
+        this.main.removeCallbacks(this.pollRunnable);
+    }
+
+    @Override // android.view.View
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (hasWindowFocus()) {
+            startPolling();
+        }
+    }
+
+    @Override // android.view.View
+    protected void onDetachedFromWindow() {
+        stopPolling();
+        super.onDetachedFromWindow();
+    }
+
+    @Override // android.view.View
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (hasWindowFocus) {
+            startPolling();
+        } else {
+            stopPolling();
+        }
     }
 
     private void loadSessions(final boolean silent) {
@@ -322,10 +631,7 @@ final class MessagesView extends FrameLayout {
         this.sessions.clear();
         this.sessions.addAll(rows);
         for (DmSession session : this.sessions) {
-            long readAt = readStamp(session.talkerId);
-            if (session.unread > 0 && readAt > 0 && session.atTime > 0 && session.atTime <= readAt) {
-                session.unread = 0;
-            }
+            session.unread = effectiveUnread(session);
         }
     }
 
@@ -351,15 +657,27 @@ final class MessagesView extends FrameLayout {
 
     private void renderSessionList() {
         stopLoading();
+        int oldScroll = this.sessionScroll == null ? 0 : this.sessionScroll.getScrollY();
         this.bodyHost.removeAllViews();
         this.thread = null;
+        updateDockVisibility();
         ScrollView scroll = new ScrollView(this.context);
         scroll.setClipToPadding(false);
+        this.sessionScroll = scroll;
         LinearLayout stack = new LinearLayout(this.context);
         stack.setOrientation(1);
-        stack.setPadding(0, 0, 0, NativeTheme.dp(this.context, 32.0f) + navBar());
+        stack.setPadding(0, statusBar() + NativeTheme.dp(this.context, 20.0f), 0,
+            NativeTheme.dp(this.context, 112.0f) + navBar());
         scroll.addView(stack, new FrameLayout.LayoutParams(-1, -2));
         this.bodyHost.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        scroll.post(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (MessagesView.this.sessionScroll != null) {
+                    MessagesView.this.sessionScroll.scrollTo(0, oldScroll);
+                }
+            }
+        });
         if (this.sessions.isEmpty()) {
             stack.addView(emptyView("还没有私信会话"), new LinearLayout.LayoutParams(-1, NativeTheme.dp(this.context, 260.0f)));
             return;
@@ -483,6 +801,7 @@ final class MessagesView extends FrameLayout {
         this.thread = session;
         this.tab = TAB_DM;
         updateTabs();
+        updateDockVisibility();
         this.sending = false;
         this.threadMessages.clear();
         this.threadHasMore = false;
@@ -538,42 +857,12 @@ final class MessagesView extends FrameLayout {
         chat.setOrientation(1);
         this.bodyHost.addView(chat, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout top = new LinearLayout(this.context);
-        top.setOrientation(0);
-        top.setGravity(16);
-        top.setPadding(NativeTheme.dp(this.context, 8.0f), NativeTheme.dp(this.context, 4.0f), NativeTheme.dp(this.context, 16.0f), NativeTheme.dp(this.context, 4.0f));
-        chat.addView(top, new LinearLayout.LayoutParams(-1, NativeTheme.dp(this.context, 46.0f)));
-        ImageButton back = iconButton(R.drawable.ic_back, NativeTheme.foreground(this.context));
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override // android.view.View.OnClickListener
-            public void onClick(View view) {
-                Haptics.tap(view);
-                MessagesView.this.closeThread(true);
-            }
-        });
-        top.addView(back, new LinearLayout.LayoutParams(NativeTheme.dp(this.context, 40.0f), NativeTheme.dp(this.context, 40.0f)));
-        if (this.thread != null) {
-            top.addView(avatar(this.thread.face, this.thread.name, 30), new LinearLayout.LayoutParams(NativeTheme.dp(this.context, 30.0f), NativeTheme.dp(this.context, 30.0f)));
-            TextView name = new TextView(this.context);
-            name.setText(displayName(this.thread));
-            name.setTextColor(NativeTheme.foreground(this.context));
-            name.setTextSize(2, 14.0f);
-            name.setTypeface(NativeTheme.titleTypeface());
-            name.setSingleLine(true);
-            name.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0, -2, 1.0f);
-            nameParams.leftMargin = NativeTheme.dp(this.context, 10.0f);
-            top.addView(name, nameParams);
-        }
-        View line = separator(0);
-        chat.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, NativeTheme.dp(this.context, 0.5f))));
-
         this.threadScroll = new ScrollView(this.context);
         this.threadScroll.setClipToPadding(false);
         this.threadScroll.setFillViewport(true);
         this.threadStack = new LinearLayout(this.context);
         this.threadStack.setOrientation(1);
-        this.threadStack.setPadding(NativeTheme.dp(this.context, 14.0f), NativeTheme.dp(this.context, 8.0f), NativeTheme.dp(this.context, 14.0f), NativeTheme.dp(this.context, 14.0f));
+        this.threadStack.setPadding(NativeTheme.dp(this.context, 14.0f), statusBar() + NativeTheme.dp(this.context, 16.0f), NativeTheme.dp(this.context, 14.0f), NativeTheme.dp(this.context, 14.0f));
         this.threadScroll.addView(this.threadStack, new FrameLayout.LayoutParams(-1, -2));
         chat.addView(this.threadScroll, new LinearLayout.LayoutParams(-1, 0, 1.0f));
 
@@ -957,6 +1246,7 @@ final class MessagesView extends FrameLayout {
         this.threadStack = null;
         this.composer = null;
         this.sendButton = null;
+        updateDockVisibility();
         if (rerender) {
             renderSessionList();
         }
@@ -964,14 +1254,26 @@ final class MessagesView extends FrameLayout {
 
     private void renderNotices() {
         stopLoading();
+        int oldScroll = this.noticeScroll == null ? 0 : this.noticeScroll.getScrollY();
         this.bodyHost.removeAllViews();
+        updateDockVisibility();
         ScrollView scroll = new ScrollView(this.context);
         scroll.setClipToPadding(false);
+        this.noticeScroll = scroll;
         LinearLayout stack = new LinearLayout(this.context);
         stack.setOrientation(1);
-        stack.setPadding(0, 0, 0, NativeTheme.dp(this.context, 28.0f) + navBar());
+        stack.setPadding(0, statusBar() + NativeTheme.dp(this.context, 20.0f), 0,
+            NativeTheme.dp(this.context, 112.0f) + navBar());
         scroll.addView(stack, new FrameLayout.LayoutParams(-1, -2));
         this.bodyHost.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        scroll.post(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (MessagesView.this.noticeScroll != null) {
+                    MessagesView.this.noticeScroll.scrollTo(0, oldScroll);
+                }
+            }
+        });
 
         LinearLayout summary = new LinearLayout(this.context);
         summary.setOrientation(0);
@@ -1285,14 +1587,27 @@ final class MessagesView extends FrameLayout {
         for (DmSession session : this.sessions) dmUnread += Math.max(0L, session.unread);
         if (this.sessions.isEmpty()) dmUnread = Math.max(dmUnread, this.serverChatUnread);
         long noticeUnread = this.unreadReply + this.unreadAt + this.unreadLike;
+        if (this.dmTab == null || this.noticeTab == null) {
+            return;
+        }
         this.dmTab.setText("私信" + countSuffix(dmUnread));
         this.noticeTab.setText("通知" + countSuffix(noticeUnread));
-        this.dmTab.setTextColor(this.tab == TAB_DM ? NativeTheme.foreground(this.context) : NativeTheme.secondary(this.context));
-        this.noticeTab.setTextColor(this.tab == TAB_NOTICE ? NativeTheme.foreground(this.context) : NativeTheme.secondary(this.context));
-        this.dmTab.setTypeface(this.tab == TAB_DM ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
-        this.noticeTab.setTypeface(this.tab == TAB_NOTICE ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
-        this.dmLine.setVisibility(this.tab == TAB_DM ? 0 : 4);
-        this.noticeLine.setVisibility(this.tab == TAB_NOTICE ? 0 : 4);
+        styleDockButton(this.dmTab, this.tab == TAB_DM);
+        styleDockButton(this.noticeTab, this.tab == TAB_NOTICE);
+    }
+
+    private void styleDockButton(TextView button, boolean on) {
+        int[] colors = (int[]) button.getTag();
+        if (colors == null || colors.length < 2) {
+            return;
+        }
+        boolean dark = NativeTheme.isDark(this.context);
+        button.setTextColor((!on && dark) ? colors[0] : colors[1]);
+        if (on) {
+            button.setBackground(NativeTheme.rounded(colors[0], NativeTheme.dp(this.context, 18.0f)));
+        } else {
+            button.setBackground(null);
+        }
     }
 
     private String countSuffix(long value) {
@@ -1325,6 +1640,7 @@ final class MessagesView extends FrameLayout {
 
     private void renderLogin() {
         stopLoading();
+        updateDockVisibility();
         this.bodyHost.removeAllViews();
         LinearLayout box = new LinearLayout(this.context);
         box.setOrientation(1);
@@ -1400,40 +1716,6 @@ final class MessagesView extends FrameLayout {
             }
         });
         this.bodyHost.addView(text, new FrameLayout.LayoutParams(-1, -1));
-    }
-
-    private View tabBox(TextView text, View line, boolean dm) {
-        LinearLayout box = new LinearLayout(this.context);
-        box.setOrientation(1);
-        box.setGravity(17);
-        box.setPadding(0, NativeTheme.dp(this.context, 8.0f), 0, 0);
-        text.setText(dm ? "私信" : "通知");
-        text.setTextSize(2, 13.0f);
-        text.setTypeface(NativeTheme.bodyTypeface());
-        text.setGravity(17);
-        box.addView(text, new LinearLayout.LayoutParams(-2, -2));
-        line.setBackgroundColor(NativeTheme.navBlue(this.context));
-        LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(NativeTheme.dp(this.context, 22.0f), Math.max(1, NativeTheme.dp(this.context, 2.0f)));
-        lineParams.topMargin = NativeTheme.dp(this.context, 6.0f);
-        box.addView(line, lineParams);
-        box.setOnClickListener(new View.OnClickListener() {
-            @Override // android.view.View.OnClickListener
-            public void onClick(View view) {
-                MessagesView.this.selectTab(dm ? TAB_DM : TAB_NOTICE);
-            }
-        });
-        return box;
-    }
-
-    private ImageButton iconButton(int resource, int color) {
-        ImageButton button = new ImageButton(this.context);
-        button.setImageResource(resource);
-        button.setBackgroundColor(0);
-        button.setColorFilter(color);
-        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        int padding = NativeTheme.dp(this.context, 9.0f);
-        button.setPadding(padding, padding, padding, padding);
-        return button;
     }
 
     private View avatar(String url, String name, int sizeDp) {
@@ -1660,8 +1942,8 @@ final class MessagesView extends FrameLayout {
             renderLogin();
             return;
         }
-        main.removeCallbacks(this.sessionSync);
-        main.postDelayed(this.sessionSync, 45000L);
+        updateDockVisibility();
+        startPolling();
         loadUnread();
         if (this.tab == TAB_DM) {
             if (this.thread != null) openThread(this.thread);
@@ -1674,7 +1956,7 @@ final class MessagesView extends FrameLayout {
     void destroy() {
         this.destroyed = true;
         stopLoading();
-        main.removeCallbacks(this.sessionSync);
+        stopPolling();
         main.removeCallbacksAndMessages(null);
         this.pool.shutdownNow();
         this.noticePool.shutdownNow();
