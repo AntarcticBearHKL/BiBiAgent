@@ -1428,6 +1428,10 @@ final class PlayerOverlay extends FrameLayout {
         }
     }
 
+    private int progressPanelWidth(int width, boolean landscape) {
+        return Math.round(width * (landscape ? 0.72f : 0.90f));
+    }
+
     /* JADX INFO: Access modifiers changed from: private */
     public void layoutStage() {
         if (this.pipMode) {
@@ -1495,7 +1499,7 @@ final class PlayerOverlay extends FrameLayout {
                     this.portraitStageFraction = 1.0f;
                     int panelHeight = NativeTheme.dp(getContext(), 100.0f);
                     int panelBottom = NativeTheme.dp(getContext(), 18.0f);
-                    int panelWidth3 = Math.round(width * 0.9f);
+                    int panelWidth3 = progressPanelWidth(width, false);
                     panelParams.width = panelWidth3;
                     panelParams.height = panelHeight;
                     panelParams.gravity = 81;
@@ -1543,7 +1547,7 @@ final class PlayerOverlay extends FrameLayout {
                 int panelTop = ((this.statusInset + videoHeight) - panelHeight2) - NativeTheme.dp(getContext(), 8.0f);
                 this.videoBottomPx = this.statusInset + videoHeight;
                 this.panelTopPx = panelTop;
-                int panelWidth = Math.round(width * 0.9f);
+                int panelWidth = progressPanelWidth(width, false);
                 panelParams.width = panelWidth;
                 panelParams.height = panelHeight2;
                 panelParams.gravity = 49;
@@ -1580,7 +1584,7 @@ final class PlayerOverlay extends FrameLayout {
             this.contentHost.setAlpha(1.0f);
             this.seekBubble.setVisibility(8);
             int panelHeight3 = NativeTheme.dp(getContext(), 100.0f);
-            int panelWidth2 = Math.round(width * 0.9f);
+            int panelWidth2 = progressPanelWidth(width, true);
             int panelBottom2 = NativeTheme.dp(getContext(), 18.0f);
             panelParams.width = panelWidth2;
             panelParams.height = panelHeight3;
@@ -2164,7 +2168,7 @@ final class PlayerOverlay extends FrameLayout {
             this.contentHost.setTranslationY((height - contentTop) * f);
             this.contentHost.setAlpha(Math.max(0.0f, 1.0f - f));
             int panelHeight = NativeTheme.dp(getContext(), 100.0f);
-            int panelWidth = Math.round(width * 0.9f);
+            int panelWidth = progressPanelWidth(width, false);
             int halfPanelTop = ((this.statusInset + videoHeight) - panelHeight) - NativeTheme.dp(getContext(), 8.0f);
             int fullPanelTop = ((height - NativeTheme.dp(getContext(), 18.0f)) - this.navInset) - panelHeight;
             int panelTop = Math.round(halfPanelTop + ((fullPanelTop - halfPanelTop) * f));
