@@ -6,7 +6,6 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -15,7 +14,6 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -44,7 +42,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.MimeTypes;
@@ -154,7 +151,6 @@ final class PlayerOverlay extends FrameLayout {
     private float landscapeVolumeStartFraction;
     private float landscapeVolumeTarget;
     private boolean landscapeVolumeChanged;
-    private boolean brightnessPermissionAsked;
     private long lastEpisodesRefreshAt;
     private long lastHistoryReportAt;
     private long lastLiveSeekAt;
@@ -2385,22 +2381,16 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private float currentBrightness() {
-        Context context = getContext();
-        if (Settings.System.canWrite(context)) {
-            try {
-                return Math.max(0.04f, Math.min(1.0f, Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255.0f));
-            } catch (Throwable th) {
-            }
-        }
         Activity host = activity();
         if (host != null) {
             float value = host.getWindow().getAttributes().screenBrightness;
             if (value > 0.01f) {
-                return value;
+                return Math.max(0.04f, Math.min(1.0f, value));
             }
         }
         try {
-            return Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255.0f;
+            return Math.max(0.04f, Math.min(1.0f,
+                Settings.System.getInt(getContext().getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255.0f));
         } catch (Throwable th) {
             return 0.5f;
         }
@@ -2434,21 +2424,6 @@ final class PlayerOverlay extends FrameLayout {
 
     private void applyBrightness(float value) {
         float clamped = Math.max(0.04f, Math.min(1.0f, value));
-        Context context = getContext();
-        if (Settings.System.canWrite(context)) {
-            try {
-                Settings.System.putInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
-                Settings.System.putInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, Math.max(1, Math.min(255, Math.round(clamped * 255.0f))));
-                Activity host = activity();
-                if (host != null && host.getWindow().getAttributes().screenBrightness >= 0.0f) {
-                    WindowManager.LayoutParams params = host.getWindow().getAttributes();
-                    params.screenBrightness = -1.0f;
-                    host.getWindow().setAttributes(params);
-                }
-                return;
-            } catch (Throwable th) {
-            }
-        }
         Activity host = activity();
         if (host == null) {
             return;
@@ -2458,21 +2433,16 @@ final class PlayerOverlay extends FrameLayout {
         host.getWindow().setAttributes(params);
     }
 
-    private void requestBrightnessPermission() {
-        Context context = getContext();
-        if (Settings.System.canWrite(context) || this.brightnessPermissionAsked) {
-            return;
-        }
+    private void clearVideoBrightness() {
         Activity host = activity();
         if (host == null) {
             return;
         }
-        this.brightnessPermissionAsked = true;
         try {
-            Intent intent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + host.getPackageName()));
-            host.startActivity(intent);
-            Toast.makeText(context, "允许修改系统设置后，亮度调节才会保存到系统", Toast.LENGTH_LONG).show();
-        } catch (Throwable th) {
+            WindowManager.LayoutParams params = host.getWindow().getAttributes();
+            params.screenBrightness = -1.0f;
+            host.getWindow().setAttributes(params);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -4379,7 +4349,6 @@ final class PlayerOverlay extends FrameLayout {
         if (startX < width / 3.0f) {
             this.landscapeControlType = 1;
             this.landscapeControlStart = currentBrightness();
-            requestBrightnessPermission();
         } else if (startX > (width * 2.0f) / 3.0f) {
             this.landscapeControlType = 2;
             AudioManager audio = audioManager();
@@ -4660,6 +4629,7 @@ final class PlayerOverlay extends FrameLayout {
         Log.i("O11A1Back", "destroy start");
         cancelLongPressSpeed();
         this.destroyed = true;
+        clearVideoBrightness();
         this.progressTicking = false;
         Choreographer.getInstance().removeFrameCallback(this.progressTicker);
         this.danmakuError.removeCallbacks(this.danmakuErrorHide);
