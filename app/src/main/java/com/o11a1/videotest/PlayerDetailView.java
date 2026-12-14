@@ -336,7 +336,8 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         this.stack.addView(linearLayout, actionParams);
         this.likeIcon = new ImageView(context);
         this.coinIcon = new CoinStateView(context);
-        this.coinIcon.setNeutralColor(NativeTheme.secondary(context));
+        this.coinIcon.setIconSizeDp(22.0f);
+        this.coinIcon.setNeutralColor(-1);
         this.favIcon = new ImageView(context);
         this.likeValue = new TextView(context);
         this.coinValue = new TextView(context);
@@ -388,7 +389,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
                 clicks = clicks2;
                 headerBlur = headerBlur2;
                 headerLine = headerLine2;
-                group.addView(this.coinIcon, new LinearLayout.LayoutParams(NativeTheme.dp(context, 24.0f), NativeTheme.dp(context, 24.0f)));
+                group.addView(this.coinIcon, new LinearLayout.LayoutParams(NativeTheme.dp(context, 30.0f), NativeTheme.dp(context, 30.0f)));
             } else {
                 clicks = clicks2;
                 headerBlur = headerBlur2;

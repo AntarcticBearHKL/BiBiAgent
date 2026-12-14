@@ -1737,7 +1737,7 @@ final class ImmersiveFeedView extends FrameLayout {
             this.coinValue = actionValue();
             this.favoriteValue = actionValue();
             LinearLayout likeGroup = actionGroup(this.likeIcon, this.likeValue, 30);
-            LinearLayout coinGroup = actionGroup(this.coinIcon, this.coinValue, 28);
+            LinearLayout coinGroup = actionGroup(this.coinIcon, this.coinValue, 30);
             LinearLayout favGroup = actionGroup(this.favoriteIcon, this.favoriteValue, 30);
             this.likeGroup = likeGroup;
             this.coinGroup = coinGroup;
@@ -1769,7 +1769,7 @@ final class ImmersiveFeedView extends FrameLayout {
             this.shareIcon = actionIcon(R.drawable.ic_share, RAIL_ICON);
             this.shareLabel = actionValue();
             this.shareLabel.setText("分享");
-            this.shareGroup = actionGroup(this.shareIcon, this.shareLabel, 26);
+            this.shareGroup = actionGroup(this.shareIcon, this.shareLabel, 30);
             this.shareGroup.setOnClickListener(new View.OnClickListener() {
                 @Override // android.view.View.OnClickListener
                 public final void onClick(View view) {
@@ -1780,7 +1780,7 @@ final class ImmersiveFeedView extends FrameLayout {
             ImageView commentIcon = actionIcon(R.drawable.ic_player_comment, RAIL_ICON);
             this.commentValue = actionValue();
             this.commentValue.setText("评论");
-            this.commentGroup = actionGroup(commentIcon, this.commentValue, 28);
+            this.commentGroup = actionGroup(commentIcon, this.commentValue, 30);
             this.commentGroup.setContentDescription("评论");
             this.commentGroup.setOnClickListener(new View.OnClickListener() {
                 @Override // android.view.View.OnClickListener
@@ -1859,7 +1859,11 @@ final class ImmersiveFeedView extends FrameLayout {
             value.setTextSize(2, 11.0f);
             value.setTypeface(NativeTheme.numberTypeface());
             value.setGravity(17);
-            value.setShadowLayer(NativeTheme.dp(getContext(), 4.0f), 0.0f, 1.0f, -1291845632);
+            value.setSingleLine(true);
+            value.setEllipsize(TextUtils.TruncateAt.END);
+            value.setMaxWidth(NativeTheme.dp(getContext(), 60.0f));
+            value.setIncludeFontPadding(false);
+            value.setShadowLayer(NativeTheme.dp(getContext(), 5.0f), 0.0f, 0.0f, -872415232);
             return value;
         }
 
@@ -2535,7 +2539,7 @@ final class ImmersiveFeedView extends FrameLayout {
         }
 
         private LinearLayout.LayoutParams statParams() {
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(NativeTheme.dp(getContext(), 46.0f), -2);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(NativeTheme.dp(getContext(), RAIL_WIDTH_DP), -2);
             params.topMargin = NativeTheme.dp(getContext(), 20.0f);
             return params;
         }
