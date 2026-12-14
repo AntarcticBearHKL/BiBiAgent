@@ -19,6 +19,10 @@
 
     <style name="Theme.O11A1.Home" parent="@style/Theme.O11A1">
         <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
     </style>
 
     <style name="Widget.O11A1.TextView" parent="@android:style/Widget.Material.TextView">

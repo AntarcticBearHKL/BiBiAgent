@@ -107,23 +107,23 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     protected void onCreate(Bundle savedInstanceState) {
         setTheme(R.style.Theme_O11A1);
         super.onCreate(savedInstanceState);
-        NativeTheme.init(this);
         SideLyingMode.addListener(this);
         setRequestedOrientation(1);
         getWindow().addFlags(128);
         NativeTheme.applySystemBars(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
-        buildShell();
-        this.homeSkeleton = new FeedSkeletonView(this);
-        this.homeSkeleton.setMode(HomeFeedLayout.mode(this));
-        this.content.addView(this.homeSkeleton, new FrameLayout.LayoutParams(-1, -1));
-        this.content.bringChildToFront(this.homeSkeleton);
-        this.root.postDelayed(new Runnable() {
+        FrameLayout launchRoot = new FrameLayout(this);
+        launchRoot.setBackgroundColor(NativeTheme.background(this));
+        FeedSkeletonView launchSkeleton = new FeedSkeletonView(this);
+        launchSkeleton.setMode(HomeFeedLayout.mode(this));
+        launchRoot.addView(launchSkeleton, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(launchRoot);
+        launchRoot.postDelayed(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
-                initHome();
+                initApp();
             }
-        }, 32L);
+        }, 30L);
         installBackGuard();
         this.screenReceiver = new BroadcastReceiver() {
             @Override // android.content.BroadcastReceiver
@@ -140,6 +140,24 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
         };
         registerReceiver(this.screenReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+    }
+
+    private void initApp() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        NativeTheme.init(this);
+        buildShell();
+        this.homeSkeleton = new FeedSkeletonView(this);
+        this.homeSkeleton.setMode(HomeFeedLayout.mode(this));
+        this.content.addView(this.homeSkeleton, new FrameLayout.LayoutParams(-1, -1));
+        this.content.bringChildToFront(this.homeSkeleton);
+        this.root.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                initHome();
+            }
+        }, 30L);
     }
 
     private void initHome() {
