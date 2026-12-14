@@ -62,6 +62,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         void settingsPreviewChanged(boolean z);
 
         void settingsThemeChanged();
+        void settingsOpenTutorial();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -128,6 +129,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             @Override // java.lang.Runnable
             public final void run() {
                 this.f$0.showThemeDrawer();
+            }
+        });
+        addNavigation("使用教程", "重新查看", new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                SettingsHomeView.this.host.settingsOpenTutorial();
             }
         });
         this.sideLyingToggle = addToggle("侧躺模式", SideLyingMode.enabled(this.context), new SettingsToggle.OnCheckedChangeListener() {

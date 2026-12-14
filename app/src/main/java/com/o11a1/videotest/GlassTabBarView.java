@@ -30,6 +30,7 @@ final class GlassTabBarView extends FrameLayout {
     private float downY;
     private float dragStartExpansion;
     private boolean dragging;
+    private boolean horizontalDragging;
     private final int[] entryIcons;
     private final String[] entryIds;
     private final String[] entryTitles;
@@ -44,6 +45,7 @@ final class GlassTabBarView extends FrameLayout {
     private Runnable onExpand;
     private OnReselect onReselect;
     private OnSelect onSelect;
+    private OnCycle onCycle;
     private final View pill;
     private boolean pillAnimating;
     private ValueAnimator pillAnimator;
@@ -59,6 +61,10 @@ final class GlassTabBarView extends FrameLayout {
 
     interface OnSelect {
         void select(String str);
+    }
+
+    interface OnCycle {
+        void cycle(int direction);
     }
 
     GlassTabBarView(Context context) {
@@ -174,6 +180,10 @@ final class GlassTabBarView extends FrameLayout {
 
     void setOnReselect(OnReselect value) {
         this.onReselect = value;
+    }
+
+    void setOnCycle(OnCycle value) {
+        this.onCycle = value;
     }
 
     void setOnExpand(Runnable value) {
@@ -535,6 +545,7 @@ final class GlassTabBarView extends FrameLayout {
                 this.downX = dx;
                 this.downY = event.getY();
                 this.dragging = false;
+                this.horizontalDragging = false;
                 if (this.velocity != null) {
                     this.velocity.recycle();
                 }
@@ -550,6 +561,16 @@ final class GlassTabBarView extends FrameLayout {
                 }
                 float dx2 = event.getX() - this.downX;
                 float dy = event.getY() - this.downY;
+                if (!this.horizontalDragging && !this.dragging
+                    && Math.abs(dx2) > NativeTheme.dp(getContext(), 18.0f)
+                    && Math.abs(dx2) > Math.abs(dy) * 1.3f) {
+                    this.horizontalDragging = true;
+                    Haptics.tap(this);
+                    if (this.onCycle != null) {
+                        this.onCycle.cycle(dx2 < 0.0f ? 1 : -1);
+                    }
+                    return true;
+                }
                 if (!this.dragging && Math.abs(dy) > this.touchSlop && Math.abs(dy) > Math.abs(dx2) * 1.1f) {
                     this.dragging = true;
                     Haptics.tap(this);
@@ -573,6 +594,14 @@ final class GlassTabBarView extends FrameLayout {
                 return true;
             case 1:
             case 3:
+                if (this.horizontalDragging) {
+                    this.horizontalDragging = false;
+                    if (this.velocity != null) {
+                        this.velocity.recycle();
+                        this.velocity = null;
+                    }
+                    return true;
+                }
                 float velocityY2 = 0.0f;
                 if (this.velocity != null) {
                     this.velocity.addMovement(event);
@@ -589,6 +618,9 @@ final class GlassTabBarView extends FrameLayout {
                 this.dragging = false;
                 return true;
             case 2:
+                if (this.horizontalDragging) {
+                    return true;
+                }
                 if (this.velocity != null) {
                     this.velocity.addMovement(event);
                 }

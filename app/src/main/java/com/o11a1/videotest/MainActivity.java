@@ -56,6 +56,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private HomeLoadingView homeLoadingView;
     private ModuleView moduleView;
     private MessagesView messagesView;
+    private TutorialView tutorialView;
     private ImageButton myButton;
     private MyView myView;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -209,6 +210,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 this.f$0.reselectEntry(str);
             }
         });
+        this.tabBar.setOnCycle(new GlassTabBarView.OnCycle() {
+            @Override // com.o11a1.videotest.GlassTabBarView.OnCycle
+            public void cycle(int direction) {
+                MainActivity.this.cycleFeedLayout(direction);
+            }
+        });
         FrameLayout.LayoutParams tabParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(this, 76.0f));
         tabParams.gravity = 80;
         tabParams.leftMargin = NativeTheme.dp(this, 12.0f);
@@ -346,6 +353,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.tabBar.setHidden(this.toolbarHidden || hasModuleOverlay(), false);
             if (!this.cookies.loggedIn()) {
                 showLogin(true);
+            }
+            if (!TutorialSettings.completed(this)) {
+                this.root.postDelayed(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        MainActivity.this.maybeShowTutorial();
+                    }
+                }, 450L);
             }
         }
     }
@@ -1293,6 +1308,62 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
     }
 
+    private void cycleFeedLayout(int direction) {
+        if (this.currentView != this.feed || this.feed == null) {
+            return;
+        }
+        int count = HomeFeedLayout.displayModes.length;
+        int index = HomeFeedLayout.displayIndex(this);
+        int next = index + (direction < 0 ? -1 : 1);
+        next = ((next % count) + count) % count;
+        int mode = HomeFeedLayout.modeAtDisplayIndex(next);
+        HomeFeedLayout.setMode(this, mode);
+        this.feed.applyFeedLayoutMode(mode);
+        updateTabBarStyle();
+    }
+
+    private void showTutorial() {
+        if (this.tutorialView != null) {
+            return;
+        }
+        TutorialView view = new TutorialView(this, new TutorialView.Listener() {
+            @Override // com.o11a1.videotest.TutorialView.Listener
+            public void onClose() {
+                MainActivity.this.closeTutorial();
+            }
+
+            @Override // com.o11a1.videotest.TutorialView.Listener
+            public void onLayoutChanged(int mode) {
+                MainActivity.this.settingsLayoutChanged(mode);
+            }
+        });
+        this.tutorialView = view;
+        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        view.setElevation(NativeTheme.dp(this, 30.0f));
+        this.root.bringChildToFront(view);
+        if (this.feed != null && this.currentView == this.feed) {
+            this.feed.onPauseFeed();
+        }
+    }
+
+    private void closeTutorial() {
+        if (this.tutorialView == null) {
+            return;
+        }
+        this.root.removeView(this.tutorialView);
+        this.tutorialView = null;
+        if (this.feed != null && this.currentView == this.feed) {
+            this.feed.onResumeFeed();
+        }
+    }
+
+    private void maybeShowTutorial() {
+        if (TutorialSettings.completed(this) || this.tutorialView != null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        showTutorial();
+    }
+
     private void showSettings() {
         closeMyView();
         if (!"settings".equals(this.fourthId) || !(this.fourthView instanceof SettingsHomeView)) {
@@ -1329,6 +1400,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.feed.applyFeedLayoutMode(mode);
         }
         updateTabBarStyle();
+    }
+
+    @Override // com.o11a1.videotest.SettingsHomeView.Host
+    public void settingsOpenTutorial() {
+        showTutorial();
     }
 
     @Override // com.o11a1.videotest.SettingsHomeView.Host
@@ -1727,6 +1803,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.profileDialog.dismiss();
             return;
         }
+        if (this.tutorialView != null) {
+            this.tutorialView.handleBack();
+            return;
+        }
         if (this.myView != null) {
             closeMyView();
             return;
@@ -1773,6 +1853,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.profileDialog.dismiss();
             return;
         }
+        if (this.tutorialView != null) {
+            this.tutorialView.handleBack();
+            return;
+        }
         if (this.myView != null) {
             closeMyView();
             return;
@@ -1813,6 +1897,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private boolean isToolbarRootPage() {
+        if (this.tutorialView != null) {
+            return false;
+        }
         if (this.overlay != null || this.myView != null || hasModuleOverlay()) {
             return false;
         }
@@ -1877,6 +1964,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.messagesView != null) {
             this.messagesView.destroy();
             this.messagesView = null;
+        }
+        if (this.tutorialView != null) {
+            this.root.removeView(this.tutorialView);
+            this.tutorialView = null;
         }
         if (this.overlay != null) {
             this.overlay.destroy();
