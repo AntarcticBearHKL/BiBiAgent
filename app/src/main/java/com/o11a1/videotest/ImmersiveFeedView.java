@@ -58,7 +58,6 @@ final class ImmersiveFeedView extends FrameLayout {
     private static final int MEDIA_PRELOAD_AHEAD = 2;
     private boolean active;
     private boolean activeReady;
-    private boolean toolbarHidden;
     private Runnable activateAfterScroll;
     private boolean userPaused;
     private final Adapter adapter;
@@ -108,8 +107,6 @@ final class ImmersiveFeedView extends FrameLayout {
         void onOpenComments(VideoItem videoItem, View view, Handoff handoff);
 
         void onProfile(long j);
-
-        void onToolbarHidden(boolean z);
     }
 
     static final class Handoff {
@@ -195,19 +192,6 @@ final class ImmersiveFeedView extends FrameLayout {
             @Override // androidx.recyclerview.widget.RecyclerView.OnScrollListener
             public void onScrolled(RecyclerView recyclerView2, int dx, int dy) {
                 ImmersiveFeedView.this.maybeNeedMore();
-                if (dy > 4) {
-                    if (!ImmersiveFeedView.this.toolbarHidden) {
-                        ImmersiveFeedView.this.toolbarHidden = true;
-                        if (ImmersiveFeedView.this.listener != null) {
-                            ImmersiveFeedView.this.listener.onToolbarHidden(true);
-                        }
-                    }
-                } else if (dy < -4 && ImmersiveFeedView.this.toolbarHidden) {
-                    ImmersiveFeedView.this.toolbarHidden = false;
-                    if (ImmersiveFeedView.this.listener != null) {
-                        ImmersiveFeedView.this.listener.onToolbarHidden(false);
-                    }
-                }
             }
 
             @Override // androidx.recyclerview.widget.RecyclerView.OnScrollListener
@@ -294,7 +278,6 @@ final class ImmersiveFeedView extends FrameLayout {
     void start() {
         this.active = true;
         this.suspended = false;
-        this.toolbarHidden = false;
         this.lastPlaybackPosition = -1L;
         this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
         if (!this.items.isEmpty()) {
@@ -326,12 +309,6 @@ final class ImmersiveFeedView extends FrameLayout {
     void resume() {
         if (this.active) {
             this.suspended = false;
-            if (this.toolbarHidden) {
-                this.toolbarHidden = false;
-                if (this.listener != null) {
-                    this.listener.onToolbarHidden(false);
-                }
-            }
             this.lastPlaybackPosition = -1L;
             this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
             if (this.userPaused) {

@@ -290,14 +290,6 @@ final class FeedView extends FrameLayout {
             public void onNeedMore() {
                 FeedView.this.load(false);
             }
-
-            @Override // com.o11a1.videotest.ImmersiveFeedView.Listener
-            public void onToolbarHidden(boolean hidden) {
-                FeedView.this.toolbarHidden = hidden;
-                if (host != null) {
-                    host.onToolbarHidden(hidden);
-                }
-            }
         });
         this.immersive.setVisibility(this.immersiveMode ? 0 : 8);
         addView(this.immersive, new FrameLayout.LayoutParams(-1, -1));
