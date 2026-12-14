@@ -1275,24 +1275,6 @@ final class MessagesView extends FrameLayout {
             }
         });
 
-        LinearLayout summary = new LinearLayout(this.context);
-        summary.setOrientation(0);
-        summary.setGravity(16);
-        summary.setPadding(NativeTheme.dp(this.context, 16.0f), NativeTheme.dp(this.context, 14.0f), NativeTheme.dp(this.context, 16.0f), NativeTheme.dp(this.context, 12.0f));
-        stack.addView(summary, new LinearLayout.LayoutParams(-1, -2));
-        TextView title = new TextView(this.context);
-        title.setText("全部通知");
-        title.setTextColor(NativeTheme.foreground(this.context));
-        title.setTextSize(2, 17.0f);
-        title.setTypeface(NativeTheme.titleTypeface());
-        summary.addView(title, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        TextView counts = new TextView(this.context);
-        counts.setText("回复 " + this.noticeCounts[0] + "   @ " + this.noticeCounts[1] + "   赞 " + this.noticeCounts[2]);
-        counts.setTextColor(NativeTheme.secondary(this.context));
-        counts.setTextSize(2, 10.0f);
-        counts.setTypeface(NativeTheme.numberTypeface());
-        summary.addView(counts);
-        stack.addView(separator(0), new LinearLayout.LayoutParams(-1, Math.max(1, NativeTheme.dp(this.context, 0.5f))));
 
         if (this.notices.isEmpty()) {
             stack.addView(emptyView(this.noticesLoaded ? "还没有通知" : "正在加载通知"), new LinearLayout.LayoutParams(-1, NativeTheme.dp(this.context, 260.0f)));
