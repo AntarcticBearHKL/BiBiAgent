@@ -1,16 +1,23 @@
 package com.o11a1.videotest;
 
 import android.content.Context;
+import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.core.view.ViewCompat;
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
 import java.util.List;
 
 /* JADX INFO: loaded from: classes3.dex */
@@ -453,24 +460,45 @@ final class DynamicPostRow extends FrameLayout {
         int cardWidth = Math.max(dp(220.0f), Math.min(dp(380.0f), screen - dp(40.0f)));
         int cardHeight = dp(380.0f);
         for (int i = 0; i < count; i++) {
+            FrameLayout thumb = new FrameLayout(getContext());
+            thumb.setBackground(NativeTheme.rounded(NativeTheme.surface(getContext()), dp(12.0f)));
+            thumb.setClipToOutline(true);
             ImageView image = new ImageView(getContext());
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setBackground(NativeTheme.rounded(NativeTheme.surface(getContext()), dp(12.0f)));
-            image.setClipToOutline(true);
+            thumb.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            ProgressBar spinner = new ProgressBar(getContext(), null, android.R.attr.progressBarStyleSmall);
+            spinner.setIndeterminate(true);
+            spinner.setClickable(false);
+            spinner.getIndeterminateDrawable().setColorFilter(NativeTheme.ACCENT, android.graphics.PorterDuff.Mode.SRC_IN);
+            FrameLayout.LayoutParams spinnerParams = new FrameLayout.LayoutParams(dp(28.0f), dp(28.0f));
+            spinnerParams.gravity = Gravity.CENTER;
+            thumb.addView(spinner, spinnerParams);
             final int index = i;
-            image.setOnClickListener(new View.OnClickListener() {
+            thumb.setOnClickListener(new View.OnClickListener() {
                 @Override // android.view.View.OnClickListener
                 public void onClick(View view) {
                     Haptics.tap(view);
                     CommentsPanelView.CommentImageViewer.show(getContext(), images, index);
                 }
             });
-            Glide.with(this).load(images.get(i)).centerCrop().into(image);
+            Glide.with(this).load(images.get(i)).centerCrop().listener(new RequestListener<Drawable>() {
+                @Override // com.bumptech.glide.request.RequestListener
+                public boolean onLoadFailed(GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
+                    spinner.setVisibility(8);
+                    return false;
+                }
+
+                @Override // com.bumptech.glide.request.RequestListener
+                public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+                    spinner.setVisibility(8);
+                    return false;
+                }
+            }).into(image);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(count == 1 ? singleWidth : cardWidth, cardHeight);
             if (i > 0) {
                 params.leftMargin = dp(10.0f);
             }
-            this.mediaRow.addView(image, params);
+            this.mediaRow.addView(thumb, params);
         }
     }
 

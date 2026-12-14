@@ -1,16 +1,23 @@
 package com.o11a1.videotest;
 
 import android.content.Context;
+import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.core.view.ViewCompat;
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
 import java.util.List;
 
 /* JADX INFO: loaded from: classes3.dex */
@@ -319,12 +326,21 @@ final class DynamicSharedCard extends LinearLayout {
         this.media.setVisibility(0);
         int count = Math.min(9, images.size());
         for (int i = 0; i < count; i++) {
+            FrameLayout thumb = new FrameLayout(getContext());
+            thumb.setClipToOutline(true);
+            thumb.setBackground(NativeTheme.rounded(NativeTheme.tertiary(getContext()), dp(8.0f)));
             ImageView image = new ImageView(getContext());
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setClipToOutline(true);
-            image.setBackground(NativeTheme.rounded(NativeTheme.tertiary(getContext()), dp(8.0f)));
+            thumb.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            ProgressBar spinner = new ProgressBar(getContext(), null, android.R.attr.progressBarStyleSmall);
+            spinner.setIndeterminate(true);
+            spinner.setClickable(false);
+            spinner.getIndeterminateDrawable().setColorFilter(NativeTheme.ACCENT, android.graphics.PorterDuff.Mode.SRC_IN);
+            FrameLayout.LayoutParams spinnerParams = new FrameLayout.LayoutParams(dp(24.0f), dp(24.0f));
+            spinnerParams.gravity = Gravity.CENTER;
+            thumb.addView(spinner, spinnerParams);
             final int index = i;
-            image.setOnClickListener(new View.OnClickListener() {
+            thumb.setOnClickListener(new View.OnClickListener() {
                 @Override // android.view.View.OnClickListener
                 public void onClick(View view) {
                     Haptics.tap(view);
@@ -335,8 +351,20 @@ final class DynamicSharedCard extends LinearLayout {
             if (i < count - 1) {
                 params.rightMargin = dp(8.0f);
             }
-            this.mediaRow.addView(image, params);
-            Glide.with(this).load(images.get(i)).centerCrop().into(image);
+            this.mediaRow.addView(thumb, params);
+            Glide.with(this).load(images.get(i)).centerCrop().listener(new RequestListener<Drawable>() {
+                @Override // com.bumptech.glide.request.RequestListener
+                public boolean onLoadFailed(GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
+                    spinner.setVisibility(8);
+                    return false;
+                }
+
+                @Override // com.bumptech.glide.request.RequestListener
+                public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+                    spinner.setVisibility(8);
+                    return false;
+                }
+            }).into(image);
         }
     }
 
