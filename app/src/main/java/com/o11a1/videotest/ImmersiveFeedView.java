@@ -1575,7 +1575,7 @@ final class ImmersiveFeedView extends FrameLayout {
             this.railBlur.setSource(this.liveBackdrop);
             this.railBlur.setFrameIntervalMs(120L);
             this.railBlur.setBlurRadiusDp(60.0f);
-            this.railBlur.setGpuBlurEnabled(true);
+            this.railBlur.setGpuBlurEnabled(false);
             this.railBlur.setSolidColor(0);
             this.railBlur.setTint(0x66000000);
             this.railBlur.setFadeEdges(true);
