@@ -988,6 +988,13 @@ final class ImmersiveFeedView extends FrameLayout {
         }
         this.playbackRetryCount++;
         Log.w("O11A1Start", "retry feed playback reason=" + reason + " attempt=" + this.playbackRetryCount + " index=" + this.currentIndex);
+        VideoItem retryItem = this.items.get(this.currentIndex);
+        String retryKey = prefetchKey(retryItem);
+        this.prefetched.remove(retryKey);
+        Preload stale = this.preloads.remove(retryKey);
+        if (stale != null) {
+            stale.engine.release();
+        }
         View child = this.layoutManager.findViewByPosition(this.currentIndex);
         if (child instanceof ImmersivePageView) {
             ((ImmersivePageView) child).showLoading();
