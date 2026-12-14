@@ -1,6 +1,7 @@
 package com.o11a1.videotest;
 
 import android.content.Context;
+import android.view.View;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -11,7 +12,7 @@ final class CoinStateView extends FrameLayout {
     private int coins;
     private final ImageView frontCoin;
     private int neutralColor = -1;
-    private final int side;
+    private int side;
 
     CoinStateView(Context context) {
         super(context);
@@ -19,8 +20,8 @@ final class CoinStateView extends FrameLayout {
         setClipChildren(false);
         setClipToPadding(false);
         this.side = NativeTheme.dp(context, 18.0f);
-        this.backCoin = new ImageView(context);
-        this.frontCoin = new ImageView(context);
+        this.backCoin = new OutlinedIconView(context);
+        this.frontCoin = new OutlinedIconView(context);
         float density = context.getResources().getDisplayMetrics().density;
         ImageView[] imageViewArr = {this.backCoin, this.frontCoin};
         for (int i = 0; i < 2; i++) {
@@ -45,6 +46,21 @@ final class CoinStateView extends FrameLayout {
         }
         this.neutralColor = color;
         updateTint(this.coins > 0);
+    }
+
+    void setIconSizeDp(float value) {
+        int next = Math.max(1, NativeTheme.dp(getContext(), value));
+        if (next == this.side) {
+            return;
+        }
+        this.side = next;
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) child.getLayoutParams();
+            params.width = next;
+            params.height = next;
+            child.setLayoutParams(params);
+        }
     }
 
     void setCoins(int value, boolean animated) {        int next = Math.max(0, Math.min(2, value));
