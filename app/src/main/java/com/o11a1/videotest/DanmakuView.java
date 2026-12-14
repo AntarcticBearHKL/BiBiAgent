@@ -651,6 +651,7 @@ final class DanmakuView extends FrameLayout {
             return;
         }
         long now = System.currentTimeMillis();
+        int spawnedThisFrame = 0;
         while (this.spawnIndex < this.items.size()) {
             Item item = this.items.get(this.spawnIndex);
             if (item.time * 1000.0d > this.positionMs + 40) {
@@ -662,6 +663,10 @@ final class DanmakuView extends FrameLayout {
                 break;
             } else {
                 this.spawnIndex++;
+                spawnedThisFrame++;
+                if (spawnedThisFrame >= 3) {
+                    break;
+                }
             }
         }
         float width = getWidth();

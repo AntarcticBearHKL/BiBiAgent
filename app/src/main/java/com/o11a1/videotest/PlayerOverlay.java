@@ -1751,6 +1751,7 @@ final class PlayerOverlay extends FrameLayout {
     void start() {
         this.started = true;
         PlaybackSession.attach(getContext(), this.engine.player(), this.item);
+        requestDanmakuFrameRate();
         setAlpha(1.0f);
         this.contentHost.setAlpha(1.0f);
         this.bottomPanel.setVisibility(this.controlsVisible ? 0 : 8);
@@ -4261,8 +4262,24 @@ final class PlayerOverlay extends FrameLayout {
     protected void onAttachedToWindow() {
         View surface;
         super.onAttachedToWindow();
+        requestDanmakuFrameRate();
         if (this.panelBlur != null && (surface = this.engine.videoSurface()) != null) {
             this.panelBlur.setSource(surface);
+        }
+    }
+
+    private void requestDanmakuFrameRate() {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        try {
+            Activity host = activity();
+            if (host != null) {
+                java.lang.reflect.Method method = host.getWindow().getClass()
+                    .getMethod("setFrameRate", float.class, int.class);
+                method.invoke(host.getWindow(), Float.valueOf(120.0f), Integer.valueOf(1));
+            }
+        } catch (Throwable ignored) {
         }
     }
 

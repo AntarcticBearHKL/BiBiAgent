@@ -176,7 +176,20 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             attrs.preferredDisplayModeId = best.getModeId();
             attrs.preferredRefreshRate = best.getRefreshRate();
             getWindow().setAttributes(attrs);
+            requestWindowFrameRate(best.getRefreshRate());
         } catch (Throwable th) {
+        }
+    }
+
+    private void requestWindowFrameRate(float rate) {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        try {
+            java.lang.reflect.Method method = getWindow().getClass()
+                .getMethod("setFrameRate", float.class, int.class);
+            method.invoke(getWindow(), Float.valueOf(rate), Integer.valueOf(1));
+        } catch (Throwable ignored) {
         }
     }
 
