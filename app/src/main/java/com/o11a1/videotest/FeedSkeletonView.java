@@ -3,23 +3,17 @@ package com.o11a1.videotest;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
 
-/* JADX INFO: static loading skeleton for the three home feed layouts. */
+/* JADX INFO: static loading skeleton matching the three home feed layouts. */
 final class FeedSkeletonView extends View {
     private int mode = HomeFeedLayout.LIST;
     private final Paint paint = new Paint(1);
-    private final Paint textPaint = new Paint(1);
     private final RectF rect = new RectF();
-    private final Path path = new Path();
 
     FeedSkeletonView(Context context) {
         super(context);
-        this.textPaint.setTypeface(NativeTheme.bodyTypeface());
-        this.textPaint.setTextSize(NativeTheme.dp(context, 12.0f));
-        this.textPaint.setTextAlign(Paint.Align.CENTER);
     }
 
     void setMode(int value) {
@@ -41,78 +35,110 @@ final class FeedSkeletonView extends View {
         }
         boolean dark = NativeTheme.isDark(getContext());
         boolean immersive = this.mode == HomeFeedLayout.IMMERSIVE;
-        int background = immersive ? 0xFF050507 : (dark ? 0xFF000000 : 0xFFFFFFFF);
-        int block = immersive ? 0xFF1A1A20 : (dark ? 0xFF222228 : 0xFFE9E9EF);
-        int blockStrong = immersive ? 0xFF272730 : (dark ? 0xFF2E2E36 : 0xFFDCDCE4);
-        int accent = immersive ? 0xFF3B3B46 : (dark ? 0xFF38383F : 0xFFC6C6CF);
+        int background = immersive ? 0xFF050507 : (this.mode == HomeFeedLayout.GRID ? NativeTheme.feedBackground(getContext()) : NativeTheme.background(getContext()));
+        int surface = immersive ? 0xFF0C0C10 : (this.mode == HomeFeedLayout.GRID ? NativeTheme.card(getContext()) : NativeTheme.surface(getContext()));
+        int block = immersive ? 0xFF202027 : (dark ? 0xFF24242A : 0xFFE8E8EE);
+        int strong = immersive ? 0xFF2B2B34 : (dark ? 0xFF303038 : 0xFFD9D9E2);
+        int accent = immersive ? 0xFF3A3A45 : (dark ? 0xFF3B3B44 : 0xFFC6C6CF);
         canvas.drawColor(background);
         if (this.mode == HomeFeedLayout.IMMERSIVE) {
-            drawImmersive(canvas, width, height, block, blockStrong, accent);
+            drawImmersive(canvas, width, height, surface, block, strong, accent);
         } else if (this.mode == HomeFeedLayout.GRID) {
-            drawGrid(canvas, width, block, blockStrong, accent);
+            drawGrid(canvas, width, surface, block, strong, accent);
         } else {
-            drawList(canvas, width, block, blockStrong, accent);
+            drawList(canvas, width, surface, block, strong, accent);
         }
     }
 
-    private void drawList(Canvas canvas, int width, int block, int blockStrong, int accent) {
-        int margin = dp(16.0f);
-        int contentWidth = width - (margin * 2);
-        int thumbnailHeight = (contentWidth * 9) / 16;
-        int top = statusBar() + dp(22.0f);
-        this.textPaint.setColor(accent);
-        canvas.drawText("正在加载…", width / 2.0f, top, this.textPaint);
-        top += dp(18.0f);
-        for (int i = 0; i < 4 && top < getHeight(); i++) {
-            drawBlock(canvas, margin, top, margin + contentWidth, top + thumbnailHeight, dp(12.0f), block);
-            top += thumbnailHeight + dp(14.0f);
-            drawBlock(canvas, margin, top, margin + (contentWidth * 0.72f), top + dp(15.0f), dp(4.0f), blockStrong);
-            top += dp(23.0f);
-            drawBlock(canvas, margin, top, margin + (contentWidth * 0.46f), top + dp(15.0f), dp(4.0f), block);
-            top += dp(25.0f);
-            drawBlock(canvas, margin, top, margin + (contentWidth * 0.3f), top + dp(10.0f), dp(4.0f), accent);
-            top += dp(36.0f);
+    private void drawList(Canvas canvas, int width, int surface, int block, int strong, int accent) {
+        int top = statusBar();
+        int coverHeight = (width * 9) / 16;
+        int infoHeight = dp(98.0f);
+        int cardHeight = coverHeight + infoHeight;
+        int bottomGap = dp(14.0f);
+        float radius = dp(12.0f);
+        for (int i = 0; i < 3 && top < getHeight(); i++) {
+            drawCard(canvas, 0.0f, top, width, top + cardHeight, radius, surface);
+            drawBlock(canvas, 0.0f, top, width, top + coverHeight, radius, strong);
+            drawBlock(canvas, width - dp(54.0f), top + coverHeight - dp(25.0f), width - dp(8.0f), top + coverHeight - dp(8.0f), dp(4.0f), accent);
+            int infoTop = top + coverHeight;
+            float avatarX = dp(16.0f) + dp(25.0f);
+            float avatarY = infoTop + dp(16.0f) + dp(25.0f);
+            this.paint.setColor(block);
+            canvas.drawCircle(avatarX, avatarY, dp(25.0f), this.paint);
+            float textLeft = dp(78.0f);
+            float textRight = width - dp(16.0f);
+            drawBlock(canvas, textLeft, infoTop + dp(16.0f), textRight, infoTop + dp(30.0f), dp(3.0f), block);
+            drawBlock(canvas, textLeft, infoTop + dp(34.0f), textLeft + ((textRight - textLeft) * 0.68f), infoTop + dp(48.0f), dp(3.0f), block);
+            drawBlock(canvas, textLeft, infoTop + dp(58.0f), textLeft + dp(90.0f), infoTop + dp(69.0f), dp(3.0f), accent);
+            drawBlock(canvas, width - dp(72.0f), infoTop + dp(58.0f), width - dp(16.0f), infoTop + dp(69.0f), dp(3.0f), accent);
+            top += cardHeight + bottomGap;
         }
     }
 
-    private void drawGrid(Canvas canvas, int width, int block, int blockStrong, int accent) {
-        int margin = dp(4.0f);
-        int gap = dp(6.0f);
-        int cardWidth = (width - (margin * 2) - gap) / 2;
-        int thumbnailHeight = (cardWidth * 9) / 16;
-        int top = statusBar() + dp(14.0f);
-        this.textPaint.setColor(accent);
-        canvas.drawText("正在加载…", width / 2.0f, top, this.textPaint);
-        top += dp(18.0f);
+    private void drawGrid(Canvas canvas, int width, int surface, int block, int strong, int accent) {
+        int top = statusBar();
+        int half = width / 2;
+        int side = dp(2.0f);
+        int cardWidth = half - (side * 2);
+        int coverHeight = (cardWidth * 3) / 4;
+        int infoHeight = dp(72.0f);
+        int cardHeight = coverHeight + infoHeight;
+        int bottomGap = dp(8.0f);
+        float radius = dp(6.0f);
         for (int row = 0; row < 4 && top < getHeight(); row++) {
             for (int column = 0; column < 2; column++) {
-                float left = margin + (column * (cardWidth + gap));
+                float left = (column * half) + side;
                 float right = left + cardWidth;
-                drawBlock(canvas, left, top, right, top + thumbnailHeight, dp(8.0f), block);
-                drawBlock(canvas, left + dp(4.0f), top + thumbnailHeight + dp(8.0f), right - dp(4.0f), (top + thumbnailHeight) + dp(20.0f), dp(3.0f), blockStrong);
-                drawBlock(canvas, left + dp(4.0f), top + thumbnailHeight + dp(24.0f), left + (cardWidth * 0.62f), (top + thumbnailHeight) + dp(36.0f), dp(3.0f), block);
-                drawBlock(canvas, left + dp(4.0f), top + thumbnailHeight + dp(40.0f), left + (cardWidth * 0.36f), (top + thumbnailHeight) + dp(50.0f), dp(3.0f), accent);
+                drawCard(canvas, left, top, right, top + cardHeight, radius, surface);
+                drawBlock(canvas, left, top, right, top + coverHeight, radius, strong);
+                drawBlock(canvas, left + dp(8.0f), top + coverHeight - dp(22.0f), left + (cardWidth * 0.62f), top + coverHeight - dp(12.0f), dp(3.0f), accent);
+                drawBlock(canvas, right - dp(42.0f), top + coverHeight - dp(24.0f), right - dp(8.0f), top + coverHeight - dp(12.0f), dp(3.0f), accent);
+                float infoTop = top + coverHeight;
+                drawBlock(canvas, left + dp(8.0f), infoTop + dp(8.0f), right - dp(8.0f), infoTop + dp(22.0f), dp(3.0f), block);
+                drawBlock(canvas, left + dp(8.0f), infoTop + dp(26.0f), left + dp(8.0f) + ((cardWidth - dp(16.0f)) * 0.6f), infoTop + dp(40.0f), dp(3.0f), block);
+                drawBlock(canvas, left + dp(8.0f), infoTop + dp(52.0f), left + dp(8.0f) + dp(58.0f), infoTop + dp(62.0f), dp(3.0f), accent);
+                drawBlock(canvas, right - dp(48.0f), infoTop + dp(52.0f), right - dp(8.0f), infoTop + dp(62.0f), dp(3.0f), accent);
             }
-            top += thumbnailHeight + dp(58.0f);
+            top += cardHeight + bottomGap;
         }
     }
 
-    private void drawImmersive(Canvas canvas, int width, int height, int block, int blockStrong, int accent) {
-        int centerX = width / 2;
-        int railTop = Math.max(dp(80.0f), Math.round(height * 0.34f));
-        this.paint.setColor(blockStrong);
-        canvas.drawCircle(width - dp(35.0f), railTop, dp(25.0f), this.paint);
-        for (int i = 0; i < 4; i++) {
-            float iconTop = railTop + dp(42.0f) + (i * dp(60.0f));
-            drawBlock(canvas, width - dp(51.0f), iconTop, width - dp(19.0f), iconTop + dp(32.0f), dp(9.0f), blockStrong);
-            drawBlock(canvas, width - dp(43.0f), iconTop + dp(38.0f), width - dp(27.0f), iconTop + dp(48.0f), dp(3.0f), accent);
+    private void drawImmersive(Canvas canvas, int width, int height, int surface, int block, int strong, int accent) {
+        int nav = navigationBar();
+        int titleTop = Math.max(dp(120.0f), height - nav - dp(146.0f) - dp(40.0f));
+        int shareBottom = titleTop - dp(12.0f) + dp(60.0f);
+        int blockHeight = dp(66.0f);
+        int iconTotal = dp(230.0f);
+        int gaps = dp(70.0f);
+        int columnTop = Math.max(statusBar() + dp(20.0f), shareBottom - blockHeight - iconTotal - gaps);
+        float centerX = width - dp(32.0f);
+        this.paint.setColor(strong);
+        canvas.drawCircle(centerX, columnTop + dp(25.0f), dp(25.0f), this.paint);
+        drawBlock(canvas, centerX - dp(32.0f), columnTop + dp(53.0f), centerX + dp(32.0f), columnTop + dp(66.0f), dp(3.0f), accent);
+        int actionTop = columnTop + blockHeight + dp(14.0f);
+        int step = dp(60.0f);
+        for (int i = 0; i < 5; i++) {
+            int iconTop = actionTop + (i * step);
+            drawBlock(canvas, centerX - dp(15.0f), iconTop, centerX + dp(15.0f), iconTop + dp(30.0f), dp(10.0f), block);
+            drawBlock(canvas, centerX - dp(15.0f), iconTop + dp(36.0f), centerX + dp(15.0f), iconTop + dp(47.0f), dp(3.0f), accent);
         }
-        int titleTop = height - dp(188.0f);
-        drawBlock(canvas, dp(16.0f), titleTop, dp(16.0f) + (width * 0.56f), titleTop + dp(18.0f), dp(4.0f), blockStrong);
-        drawBlock(canvas, dp(16.0f), titleTop + dp(24.0f), dp(16.0f) + (width * 0.4f), titleTop + dp(42.0f), dp(4.0f), blockStrong);
-        drawBlock(canvas, dp(16.0f), titleTop + dp(52.0f), dp(16.0f) + dp(84.0f), titleTop + dp(62.0f), dp(4.0f), accent);
-        this.textPaint.setColor(accent);
-        canvas.drawText("正在加载视频…", centerX, height / 2.0f, this.textPaint);
+        drawBlock(canvas, dp(16.0f), titleTop - dp(17.0f), dp(16.0f) + dp(88.0f), titleTop - dp(5.0f), dp(3.0f), accent);
+        drawBlock(canvas, dp(16.0f), titleTop, dp(16.0f) + (width * 0.6f), titleTop + dp(18.0f), dp(4.0f), block);
+        drawBlock(canvas, dp(16.0f), titleTop + dp(24.0f), dp(16.0f) + (width * 0.42f), titleTop + dp(42.0f), dp(4.0f), block);
+        drawBlock(canvas, dp(16.0f), titleTop + dp(50.0f), dp(16.0f) + dp(70.0f), titleTop + dp(61.0f), dp(3.0f), accent);
+    }
+
+    private void drawCard(Canvas canvas, float left, float top, float right, float bottom, float radius, int surface) {
+        this.rect.set(left, top, right, bottom);
+        this.paint.setStyle(Paint.Style.FILL);
+        this.paint.setColor(surface);
+        canvas.drawRoundRect(this.rect, radius, radius, this.paint);
+        this.paint.setStyle(Paint.Style.STROKE);
+        this.paint.setStrokeWidth(Math.max(1.0f, dp(0.5f)));
+        this.paint.setColor(NativeTheme.hairline(getContext()));
+        canvas.drawRoundRect(this.rect, radius, radius, this.paint);
+        this.paint.setStyle(Paint.Style.FILL);
     }
 
     private void drawBlock(Canvas canvas, float left, float top, float right, float bottom, float radius, int color) {
@@ -127,6 +153,14 @@ final class FeedSkeletonView extends View {
             return getResources().getDimensionPixelSize(id);
         }
         return dp(24.0f);
+    }
+
+    private int navigationBar() {
+        int id = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        if (id > 0) {
+            return getResources().getDimensionPixelSize(id);
+        }
+        return 0;
     }
 
     private int dp(float value) {
