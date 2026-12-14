@@ -168,6 +168,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 }
             }
         });
+        addToggle("滑动切换半屏/全屏", PlaybackSettings.modeSwipe(this.context), new SettingsToggle.OnCheckedChangeListener() {
+            @Override // com.o11a1.videotest.SettingsToggle.OnCheckedChangeListener
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                PlaybackSettings.setModeSwipe(SettingsHomeView.this.context, checked);
+            }
+        });
         addSection("音效");
         this.audioFxValue = addNavigation("均衡器 · 音量统一", AudioFxController.get(this.context).summary(), new Runnable() {
         final SettingsHomeView f$0 = SettingsHomeView.this;

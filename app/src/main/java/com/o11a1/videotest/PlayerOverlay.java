@@ -3277,7 +3277,8 @@ final class PlayerOverlay extends FrameLayout {
                     alphaForPull(0.5f * p2);
                     return true;
                 }
-                if (this.portraitFullscreen && !isLandscapeGestureStage() && Math.abs(moveDy) > slop * 1.4f && Math.abs(moveDy) > Math.abs(moveDx) * 1.2f) {
+                if (this.portraitFullscreen && !isLandscapeGestureStage() && PlaybackSettings.modeSwipe(getContext())
+                    && Math.abs(moveDy) > slop * 1.4f && Math.abs(moveDy) > Math.abs(moveDx) * 1.2f) {
                     this.main.removeCallbacks(this.longPressRunnable);
                     this.longPressed = false;
                     cancelPortraitStageAnimation();
@@ -3326,7 +3327,9 @@ final class PlayerOverlay extends FrameLayout {
                         alphaForPull(0.5f * p4);
                         return true;
                     }
-                } else if (!this.dragging && !this.pulling && !isLandscapeGestureStage() && inEdgeGestureLane(this.touchStartX) && moveDy > slop && moveDy > Math.abs(moveDx) * 0.9f) {
+                } else if (!this.dragging && !this.pulling && !isLandscapeGestureStage()
+                    && PlaybackSettings.modeSwipe(getContext()) && inEdgeGestureLane(this.touchStartX)
+                    && moveDy > slop && moveDy > Math.abs(moveDx) * 0.9f) {
                     this.main.removeCallbacks(this.longPressRunnable);
                     this.longPressed = false;
                     cancelPortraitStageAnimation();
@@ -4135,7 +4138,8 @@ final class PlayerOverlay extends FrameLayout {
                 && x <= NativeTheme.dp(getContext(), 64.0f)) {
                 return false;
             }
-            if (!this.landscapeStage && !this.portraitFullscreen && y > this.videoBottomPx && inEdgeGestureLane(x)) {
+            if (!this.landscapeStage && !this.portraitFullscreen && y > this.videoBottomPx
+                && PlaybackSettings.modeSwipe(getContext()) && inEdgeGestureLane(x)) {
                 this.contentSwipePending = true;
                 this.contentSwipeStartX = x;
                 this.contentSwipeStartY = y;

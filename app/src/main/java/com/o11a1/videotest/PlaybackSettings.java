@@ -6,6 +6,7 @@ import android.content.Context;
 final class PlaybackSettings {
     static final String KEY_LOCK_SCREEN = "playback_lock_screen";
     static final String KEY_PIP = "playback_pip";
+    static final String KEY_MODE_SWIPE = "playback_mode_swipe";
 
     private PlaybackSettings() {
     }
@@ -24,5 +25,13 @@ final class PlaybackSettings {
 
     static void setLockScreen(Context context, boolean value) {
         NativeTheme.prefs(context).edit().putBoolean(KEY_LOCK_SCREEN, value).apply();
+    }
+
+    static boolean modeSwipe(Context context) {
+        return NativeTheme.prefs(context).getBoolean(KEY_MODE_SWIPE, true);
+    }
+
+    static void setModeSwipe(Context context, boolean value) {
+        NativeTheme.prefs(context).edit().putBoolean(KEY_MODE_SWIPE, value).apply();
     }
 }
