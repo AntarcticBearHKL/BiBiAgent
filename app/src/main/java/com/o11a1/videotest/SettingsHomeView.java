@@ -40,8 +40,8 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private final ScrollView scroll;
     private int section = -1;
     private int buildingSection = -1;
-    private final int[] sectionStarts = new int[7];
-    private final int[] sectionEnds = new int[7];
+    private final int[] sectionStarts = new int[8];
+    private final int[] sectionEnds = new int[8];
     private SettingsToggle sideLyingToggle;
     private final String[] themeLabels;
     private TextView themeValue;
@@ -288,6 +288,21 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         });
         addSection("账号");
         addLogout();
+        addSection("更新");
+        addInfo("当前版本", UpdateManager.currentVersion(this.context));
+        addNavigation("检查更新", "GitHub", new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                UpdateManager.manualCheck(SettingsHomeView.this.context);
+            }
+        });
+        addToggle("自动更新", UpdateManager.autoUpdate(this.context), new SettingsToggle.OnCheckedChangeListener() {
+            @Override // com.o11a1.videotest.SettingsToggle.OnCheckedChangeListener
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                UpdateManager.setAutoUpdate(SettingsHomeView.this.context, checked);
+            }
+        });
+        addNote("自动更新会从 GitHub Releases 下载新版本并打开系统安装器覆盖安装；首次使用需允许安装未知应用。");
         closeSection();
         for (int i = rootStart; i < rootEnd; i++) {
             this.list.getChildAt(i).setVisibility(this.section < 0 ? 0 : 8);
@@ -324,6 +339,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addCategory("播放列表", 4);
         addCategory("弹幕", 5);
         addCategory("账号", 6);
+        addCategory("更新", 7);
     }
 
     private void addCategory(String title, final int target) {
@@ -390,6 +406,9 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         }
         if ("账号".equals(title)) {
             return 6;
+        }
+        if ("更新".equals(title)) {
+            return 7;
         }
         return -1;
     }
@@ -529,6 +548,24 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         });
         this.list.addView(linearLayoutRow, rowParams());
         return valueView;
+    }
+
+    private void addInfo(String title, String value) {
+        LinearLayout linearLayoutRow = row();
+        linearLayoutRow.addView(titleView(title), new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView valueView = valueView(value);
+        linearLayoutRow.addView(valueView, new LinearLayout.LayoutParams(-2, -2));
+        this.list.addView(linearLayoutRow, rowParams());
+    }
+
+    private void addNote(String text) {
+        TextView note = new TextView(this.context);
+        note.setText(text);
+        note.setTextSize(2, 11.0f);
+        note.setTextColor(NativeTheme.secondary(this.context));
+        note.setLineSpacing(NativeTheme.dp(this.context, 2.0f), 1.0f);
+        note.setPadding(dp(8.0f), dp(2.0f), dp(8.0f), dp(10.0f));
+        this.list.addView(note, new LinearLayout.LayoutParams(-1, -2));
     }
 
     static /* synthetic */ void lambda$addNavigation$14(Runnable action, View v) {

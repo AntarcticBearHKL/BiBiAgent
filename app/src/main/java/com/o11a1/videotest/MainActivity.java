@@ -153,6 +153,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
         };
         registerReceiver(this.screenReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                UpdateManager.autoCheck(MainActivity.this);
+            }
+        }, 2500L);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
