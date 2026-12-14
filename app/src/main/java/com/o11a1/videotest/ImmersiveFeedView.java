@@ -962,6 +962,10 @@ final class ImmersiveFeedView extends FrameLayout {
         if (!this.active || this.suspended || this.userPaused || this.currentIndex < 0 || this.currentIndex >= this.items.size()) {
             return;
         }
+        View child = this.layoutManager.findViewByPosition(this.currentIndex);
+        if (!(child instanceof ImmersivePageView)) {
+            return;
+        }
         long now = SystemClock.elapsedRealtime();
         if (now - this.lastPlaybackRetryAt < 10000L) {
             return;
@@ -995,10 +999,7 @@ final class ImmersiveFeedView extends FrameLayout {
         if (stale != null) {
             stale.engine.release();
         }
-        View child = this.layoutManager.findViewByPosition(this.currentIndex);
-        if (child instanceof ImmersivePageView) {
-            ((ImmersivePageView) child).showLoading();
-        }
+        ((ImmersivePageView) child).showLoading();
         if (this.engine != null) {
             this.engine.pause();
         }
