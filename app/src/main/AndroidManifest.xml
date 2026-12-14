@@ -21,19 +21,27 @@
         android:theme="@style/Theme.O11A1">
 
         <activity
-            android:name=".MainActivity"
-            android:alwaysRetainTaskState="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:name=".LaunchActivity"
             android:exported="true"
-            android:theme="@style/Theme.O11A1.Launch"
-            android:resizeableActivity="true"
-            android:screenOrientation="unspecified"
-            android:supportsPictureInPicture="true"
-            android:windowSoftInputMode="adjustPan">
+            android:noHistory="true"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.O11A1.Launch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:alwaysRetainTaskState="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/Theme.O11A1.Home"
+            android:resizeableActivity="true"
+            android:screenOrientation="unspecified"
+            android:supportsPictureInPicture="true"
+            android:windowSoftInputMode="adjustPan">
         </activity>
 
         <provider

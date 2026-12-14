@@ -17,6 +17,10 @@
         <item name="android:windowIsTranslucent">true</item>
     </style>
 
+    <style name="Theme.O11A1.Home" parent="@style/Theme.O11A1">
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+
     <style name="Widget.O11A1.TextView" parent="@android:style/Widget.Material.TextView">
         <item name="android:fontFamily">@font/alibaba_puhuiti</item>
         <item name="android:textFontWeight">500</item>
