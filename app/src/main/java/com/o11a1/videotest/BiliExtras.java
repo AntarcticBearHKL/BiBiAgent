@@ -8,12 +8,19 @@ import org.json.JSONObject;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
@@ -47,6 +54,16 @@ final class BiliExtras {
             return thread;
         }
     });
+    private static final ExecutorService dmPool = Executors.newFixedThreadPool(6, new ThreadFactory() {
+        @Override // java.util.concurrent.ThreadFactory
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "o11a1-dm");
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
+    private static final String DM_DEVICE_ID = UUID.randomUUID().toString().toUpperCase(Locale.US);
+    private final Map<Long, JSONObject> dmCardCache = new ConcurrentHashMap<>();
     private final Map<String, Object> dynamicFlights = new HashMap<>();
     private final Map<String, Object> videoInfoFlights = new HashMap<>();
     private final Map<String, Object> relatedFlights = new HashMap<>();
@@ -477,6 +494,443 @@ final class BiliExtras {
             out = error(error);
         }
         return out;
+    }
+
+    JSONObject msgUnread() {
+        if (!cookies.loggedIn()) return needLogin("登录后查看消息");
+        JSONObject out = new JSONObject();
+        try {
+            JSONObject json = fetch("https://api.bilibili.com/x/msgfeed/unread");
+            int code = json.optInt("code", -1);
+            if (code == -101) return needLogin("登录后查看消息");
+            if (code != 0) return apiFailure(code, json.optString("message", "消息未读加载失败"));
+            JSONObject data = json.optJSONObject("data");
+            long reply = data == null ? 0 : Math.max(0, data.optLong("reply", 0));
+            long at = data == null ? 0 : Math.max(0, data.optLong("at", 0));
+            long like = data == null ? 0 : Math.max(0, data.optLong("like", 0));
+            long chat = data == null ? 0 : Math.max(0, data.optLong("chat", 0));
+            long total = reply + at + like + chat;
+            if (data != null) {
+                total += Math.max(0, data.optLong("recv_reply", 0))
+                    + Math.max(0, data.optLong("recv_at", 0))
+                    + Math.max(0, data.optLong("recv_like", 0))
+                    + Math.max(0, data.optLong("sys_msg", 0))
+                    + Math.max(0, data.optLong("up", 0));
+            }
+            out.put("ok", true);
+            out.put("total", total);
+            out.put("reply", reply);
+            out.put("at", at);
+            out.put("like", like);
+            out.put("chat", chat);
+        } catch (Throwable error) {
+            out = error(error);
+        }
+        return out;
+    }
+
+    JSONObject msgFeed(String kind, long cursorId, long cursorTime) {
+        if (!cookies.loggedIn()) return needLogin("登录后查看消息");
+        String feedKind = "at".equals(kind) ? "at" : ("like".equals(kind) ? "like" : "reply");
+        JSONObject out = new JSONObject();
+        try {
+            StringBuilder url = new StringBuilder("https://api.bilibili.com/x/msgfeed/")
+                .append(feedKind)
+                .append("?platform=web&build=0&mobi_app=web");
+            if (cursorId > 0) {
+                url.append("&id=").append(cursorId)
+                    .append("&").append(feedKind).append("_time=").append(cursorTime);
+            }
+            JSONObject json = fetch(url.toString());
+            int code = json.optInt("code", -1);
+            if (code == -101) return needLogin("登录后查看消息");
+            if (code != 0) return apiFailure(code, json.optString("message", "消息加载失败"));
+            JSONObject data = json.optJSONObject("data");
+            JSONArray rawItems = null;
+            JSONObject cursor = null;
+            if ("like".equals(feedKind)) {
+                JSONObject total = data == null ? null : data.optJSONObject("total");
+                rawItems = total == null ? null : total.optJSONArray("items");
+                cursor = total == null ? null : total.optJSONObject("cursor");
+                if (rawItems == null || rawItems.length() == 0) {
+                    JSONObject latest = data == null ? null : data.optJSONObject("latest");
+                    rawItems = latest == null ? null : latest.optJSONArray("items");
+                    cursor = data == null ? null : data.optJSONObject("cursor");
+                }
+                if (cursor == null && data != null) cursor = data.optJSONObject("cursor");
+            } else {
+                rawItems = data == null ? null : data.optJSONArray("items");
+                cursor = data == null ? null : data.optJSONObject("cursor");
+            }
+            JSONArray items = new JSONArray();
+            long lastId = 0L;
+            long lastTime = 0L;
+            boolean end = cursor == null || rawItems == null || rawItems.length() == 0;
+            if (rawItems != null) {
+                for (int i = 0; i < rawItems.length(); i += 1) {
+                    JSONObject raw = rawItems.optJSONObject(i);
+                    if (raw == null) continue;
+                    JSONObject user = raw.optJSONObject("user");
+                    JSONArray users = raw.optJSONArray("users");
+                    if (user == null && users != null && users.length() > 0) user = users.optJSONObject(0);
+                    JSONObject source = raw.optJSONObject("item");
+                    String nickname = user == null ? "Bilibili"
+                        : user.optString("nickname", user.optString("uname", "Bilibili"));
+                    String avatar = user == null ? "" : https(user.optString("avatar", ""));
+                    String title = "";
+                    String detail = "";
+                    if (source != null) {
+                        title = source.optString("title", "");
+                        if (title.isEmpty()) title = source.optString("source_content", "");
+                        if (title.isEmpty()) title = source.optString("name", "");
+                        detail = source.optString("desc", "");
+                        if (detail.isEmpty()) detail = source.optString("target_reply_content", "");
+                        if (detail.isEmpty()) detail = source.optString("source_content", "");
+                        if (detail.isEmpty()) detail = source.optString("title", "");
+                        if (detail.isEmpty()) detail = source.optString("message", "");
+                    }
+                    long time = "reply".equals(feedKind)
+                        ? raw.optLong("reply_time", 0L)
+                        : ("at".equals(feedKind) ? raw.optLong("at_time", 0L) : raw.optLong("like_time", 0L));
+                    if (time <= 0) {
+                        time = raw.optLong("reply_time",
+                            raw.optLong("at_time", raw.optLong("like_time", 0L)));
+                    }
+                    long id = raw.optLong("id", 0L);
+                    if (cursor != null && cursor.optLong("id", 0L) == id) {
+                        lastId = cursor.optLong("id", 0L);
+                        lastTime = cursor.optLong("time", time);
+                    }
+                    JSONObject row = new JSONObject();
+                    row.put("id", id);
+                    row.put("nickname", strip(nickname));
+                    row.put("avatar", avatar);
+                    row.put("title", strip(title));
+                    row.put("detail", strip(detail));
+                    row.put("time", time);
+                    row.put("count", raw.optLong("counts", raw.optLong("count", 0L)));
+                    row.put("unread", !jsonFlag(raw, "is_read", true));
+                    items.put(row);
+                    if (id > 0) lastId = id;
+                    if (time > 0) lastTime = time;
+                }
+            }
+            if (cursor != null) {
+                lastId = cursor.optLong("id", lastId);
+                lastTime = cursor.optLong("time", lastTime);
+                if (jsonFlag(cursor, "is_end", false)) end = true;
+            }
+            if (lastId <= 0) end = true;
+            out.put("ok", true);
+            out.put("items", items);
+            out.put("cursorId", lastId);
+            out.put("cursorTime", lastTime);
+            out.put("end", end);
+            out.put("hasMore", !end);
+        } catch (Throwable error) {
+            out = error(error);
+        }
+        return out;
+    }
+
+    JSONObject dmSessions() {
+        if (!cookies.loggedIn()) return needLogin("登录后查看私信");
+        JSONObject out = new JSONObject();
+        try {
+            String url = "https://api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions"
+                + "?session_type=1&group_fold=1&unfollow_fold=0&sort_rule=2&build=0&mobi_app=web";
+            JSONObject json = fetch(url);
+            int code = json.optInt("code", -1);
+            if (code == -101) return needLogin("登录后查看私信");
+            if (code != 0) return apiFailure(code, json.optString("message", "私信会话加载失败"));
+            JSONObject data = json.optJSONObject("data");
+            JSONArray list = data == null ? null : data.optJSONArray("session_list");
+            List<JSONObject> rows = new ArrayList<>();
+            List<Long> missing = new ArrayList<>();
+            if (list != null) {
+                for (int i = 0; i < list.length(); i += 1) {
+                    JSONObject raw = list.optJSONObject(i);
+                    if (raw == null) continue;
+                    long talker = raw.optLong("talker_id", 0L);
+                    if (talker <= 0) continue;
+                    JSONObject last = raw.optJSONObject("last_msg");
+                    String preview = "";
+                    if (last != null) {
+                        int lastType = last.optInt("msg_type", 0);
+                        if (lastType == 2 || lastType == 6 || lastType == 13) {
+                            preview = "[图片]";
+                        } else {
+                            preview = dmContentText(last.optString("content", ""));
+                        }
+                    }
+                    JSONObject account = raw.optJSONObject("account_info");
+                    String name = account == null ? "" : strip(account.optString("name", ""));
+                    String face = account == null ? "" : account.optString("pic_url", account.optString("face", ""));
+                    long stamp = raw.optLong("at_time", 0L);
+                    if (stamp <= 0) stamp = raw.optLong("session_ts", 0L);
+                    if (stamp <= 0) stamp = raw.optLong("ack_ts", 0L);
+                    JSONObject row = new JSONObject();
+                    row.put("talkerId", talker);
+                    row.put("atTime", dmTimestamp(stamp));
+                    row.put("unread", Math.max(0, raw.optLong("unread_count", 0L)));
+                    row.put("preview", preview);
+                    row.put("name", name);
+                    row.put("face", https(face));
+                    rows.add(row);
+                    if (name.isEmpty()) missing.add(talker);
+                }
+            }
+            if (!missing.isEmpty()) {
+                final JSONObject[] cards = new JSONObject[missing.size()];
+                CountDownLatch latch = new CountDownLatch(missing.size());
+                for (int i = 0; i < missing.size(); i += 1) {
+                    final int index = i;
+                    final long mid = missing.get(i);
+                    dmPool.execute(new Runnable() {
+                        @Override // java.lang.Runnable
+                        public void run() {
+                            try {
+                                cards[index] = dmCard(mid);
+                            } finally {
+                                latch.countDown();
+                            }
+                        }
+                    });
+                }
+                try {
+                    latch.await(4, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                for (int i = 0; i < rows.size(); i += 1) {
+                    long talker = rows.get(i).optLong("talkerId", 0L);
+                    int index = missing.indexOf(talker);
+                    JSONObject card = index < 0 ? null : cards[index];
+                    if (card != null) {
+                        rows.get(i).put("name", card.optString("name", ""));
+                        rows.get(i).put("face", card.optString("face", ""));
+                    }
+                }
+            }
+            JSONArray items = new JSONArray();
+            for (JSONObject row : rows) items.put(row);
+            out.put("ok", true);
+            out.put("items", items);
+        } catch (Throwable error) {
+            out = error(error);
+        }
+        return out;
+    }
+
+    JSONObject dmMessages(long talker, long endSeqno) {
+        if (!cookies.loggedIn()) return needLogin("登录后查看私信");
+        if (talker <= 0) return apiFailure(-1, "私信会话无效");
+        JSONObject out = new JSONObject();
+        try {
+            StringBuilder url = new StringBuilder("https://api.vc.bilibili.com/svr_sync/v1/svr_sync/fetch_session_msgs")
+                .append("?talker_id=").append(talker)
+                .append("&session_type=1&size=20&mobi_app=web&build=0");
+            if (endSeqno > 0) {
+                url.append("&end_seqno=").append(endSeqno);
+            } else {
+                url.append("&begin_seqno=");
+            }
+            JSONObject json = fetch(url.toString());
+            int code = json.optInt("code", -1);
+            if (code == -101) return needLogin("登录后查看私信");
+            if (code != 0) return apiFailure(code, json.optString("message", "私信内容加载失败"));
+            JSONObject data = json.optJSONObject("data");
+            JSONArray rawRows = data == null ? null : data.optJSONArray("messages");
+            List<JSONObject> rows = new ArrayList<>();
+            if (rawRows != null) {
+                for (int i = 0; i < rawRows.length(); i += 1) {
+                    JSONObject raw = rawRows.optJSONObject(i);
+                    if (raw == null) continue;
+                    String content = raw.optString("content", "");
+                    int type = raw.optInt("msg_type", 1);
+                    int status = raw.optInt("msg_status", 0);
+                    JSONObject row = new JSONObject();
+                    row.put("senderUid", raw.optLong("sender_uid", 0L));
+                    row.put("text", dmContentText(content));
+                    row.put("timestamp", raw.optLong("timestamp", 0L));
+                    row.put("seqno", raw.optLong("msg_seqno", 0L));
+                    row.put("msgType", type);
+                    row.put("msgStatus", status);
+                    row.put("image", dmImageUrl(content, type, status));
+                    rows.add(row);
+                }
+            }
+            Collections.sort(rows, new Comparator<JSONObject>() {
+                @Override // java.util.Comparator
+                public int compare(JSONObject a, JSONObject b) {
+                    int seq = Long.compare(a.optLong("seqno", 0L), b.optLong("seqno", 0L));
+                    return seq != 0 ? seq : Long.compare(a.optLong("timestamp", 0L), b.optLong("timestamp", 0L));
+                }
+            });
+            JSONArray items = new JSONArray();
+            for (JSONObject row : rows) items.put(row);
+            out.put("ok", true);
+            out.put("items", items);
+            out.put("hasMore", data != null && jsonFlag(data, "has_more", false));
+            out.put("minSeqno", data == null ? 0L : data.optLong("min_seqno", 0L));
+            out.put("maxSeqno", data == null ? 0L : data.optLong("max_seqno", 0L));
+        } catch (Throwable error) {
+            out = error(error);
+        }
+        return out;
+    }
+
+    JSONObject dmSend(long talker, String text) {
+        if (!cookies.loggedIn()) return needLogin("登录后查看私信");
+        String content = text == null ? "" : text.trim();
+        if (content.isEmpty()) return apiFailure(-1, "私信内容不能为空");
+        if (talker <= 0) return apiFailure(-1, "私信会话无效");
+        try {
+            long sender = accountMid();
+            if (sender <= 0) return needLogin("登录后查看私信");
+            String csrf = csrf();
+            if (csrf.isEmpty()) return needLogin("登录后查看私信");
+            long timestamp = System.currentTimeMillis() / 1000L;
+            String body = form(
+                "msg[sender_uid]", String.valueOf(sender),
+                "msg[receiver_id]", String.valueOf(talker),
+                "msg[receiver_type]", "1",
+                "msg[msg_type]", "1",
+                "msg[msg_status]", "0",
+                "msg[dev_id]", DM_DEVICE_ID,
+                "msg[timestamp]", String.valueOf(timestamp),
+                "msg[content]", new JSONObject().put("content", content).toString(),
+                "msg[new_face_version]", "1",
+                "from_firework", "0",
+                "build", "0",
+                "mobi_app", "web",
+                "csrf", csrf,
+                "csrf_token", csrf
+            );
+            Map<String, String> params = new HashMap<>();
+            params.put("w_sender_uid", String.valueOf(sender));
+            params.put("w_receiver_id", String.valueOf(talker));
+            params.put("w_dev_id", DM_DEVICE_ID);
+            String query = "";
+            String key = wbiKey();
+            if (!key.isEmpty()) query = wbiSign(params, key);
+            String url = "https://api.vc.bilibili.com/web_im/v1/web_im/send_msg";
+            if (!query.isEmpty()) url = url + "?" + query;
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Origin", "https://message.bilibili.com");
+            headers.put("Referer", "https://message.bilibili.com/");
+            JSONObject json = new JSONObject(cookies.request(url, headers, "POST", body));
+            int code = json.optInt("code", -1);
+            if (code != 0) return apiFailure(code, json.optString("message", "发送私信失败"));
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
+            out.put("code", code);
+            return out;
+        } catch (Throwable error) {
+            return error(error);
+        }
+    }
+
+    private JSONObject dmCard(long mid) {
+        JSONObject cached = this.dmCardCache.get(mid);
+        if (cached != null) return cached;
+        try {
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Referer", "https://space.bilibili.com/" + mid);
+            JSONObject json = fetch("https://api.bilibili.com/x/web-interface/card?mid=" + mid + "&photo=true", headers);
+            JSONObject data = json.optJSONObject("data");
+            JSONObject card = data == null ? null : data.optJSONObject("card");
+            if (card != null) {
+                JSONObject out = new JSONObject();
+                out.put("name", strip(card.optString("name", "")));
+                out.put("face", https(card.optString("face", "")));
+                this.dmCardCache.put(mid, out);
+                return out;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static long dmTimestamp(long value) {
+        if (value > 100000000000000L) return value / 1000000L;
+        if (value > 100000000000L) return value / 1000L;
+        return value;
+    }
+
+    private static String dmContentText(String raw) {
+        if (raw == null) return "";
+        String text = raw.trim();
+        if (text.isEmpty()) return "";
+        if (text.startsWith("\"")) {
+            try {
+                String unwrapped = new JSONArray("[" + text + "]").optString(0, "");
+                if (!unwrapped.isEmpty() && !unwrapped.equals(text)) {
+                    return dmContentText(unwrapped);
+                }
+            } catch (Throwable ignored) {
+            }
+            return raw;
+        }
+        if (text.startsWith("[")) {
+            try {
+                JSONArray array = new JSONArray(text);
+                StringBuilder builder = new StringBuilder();
+                for (int i = 0; i < array.length(); i += 1) {
+                    Object value = array.opt(i);
+                    String part;
+                    if (value instanceof JSONObject) {
+                        JSONObject object = (JSONObject) value;
+                        part = object.optString("text", object.optString("content", object.optString("title", "")));
+                    } else {
+                        part = String.valueOf(value);
+                    }
+                    if (!part.isEmpty()) {
+                        if (builder.length() > 0) builder.append('\n');
+                        builder.append(part);
+                    }
+                }
+                return builder.length() == 0 ? raw : builder.toString();
+            } catch (Throwable ignored) {
+                return raw;
+            }
+        }
+        if (text.startsWith("{")) {
+            try {
+                JSONObject object = new JSONObject(text);
+                String part = object.optString("text", "");
+                if (part.isEmpty()) part = object.optString("content", "");
+                if (part.isEmpty()) part = object.optString("title", "");
+                if (part.isEmpty()) part = object.optString("main_title", "");
+                if (part.isEmpty()) part = object.optString("reply_content", "");
+                if (part.isEmpty()) part = object.optString("summary", "");
+                if (part.isEmpty()) part = object.optString("desc", "");
+                return part.isEmpty() ? raw : part;
+            } catch (Throwable ignored) {
+                return raw;
+            }
+        }
+        return raw;
+    }
+
+    private static String dmImageUrl(String raw, int type, int status) {
+        if (status == 1 || status == 2 || status == 50) return "";
+        if (type != 2 && type != 6 && type != 13) return "";
+        try {
+            JSONObject object = new JSONObject(raw);
+            return https(object.optString("url", object.optString("pic_url", "")));
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static boolean jsonFlag(JSONObject object, String key, boolean fallback) {
+        if (object == null || !object.has(key)) return fallback;
+        Object value = object.opt(key);
+        if (value instanceof Boolean) return ((Boolean) value).booleanValue();
+        if (value instanceof Number) return ((Number) value).intValue() != 0;
+        String text = String.valueOf(value);
+        return "1".equals(text) || "true".equalsIgnoreCase(text);
     }
 
     JSONObject comments(long aid, int page, int sort) {

@@ -265,7 +265,7 @@ final class MyView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void showHomeModules() {
-        String[] modules = {"推荐", "热门", "排行", "番剧", "影视", "直播", "分区", "关注", "收藏", "历史", "动态", "养鱼"};
+        String[] modules = {"推荐", "热门", "排行", "番剧", "影视", "分区", "关注", "收藏", "历史", "动态", "Agent"};
         final boolean[] enabled = new boolean[modules.length];
         int i = 0;
         while (i < enabled.length) {
@@ -297,7 +297,7 @@ final class MyView extends FrameLayout {
     }
 
     private void showContentModules() {
-        String[] items = {"热门", "排行", "番剧", "影视", "直播", "分区", "收藏", "稍后再看", "历史", "关注", "动态", "消息", "会员中心", "养鱼", "我的主页"};
+        String[] items = {"热门", "排行", "番剧", "影视", "分区", "收藏", "稍后再看", "历史", "关注", "动态", "消息", "会员中心", "Agent", "我的主页"};
         new AlertDialog.Builder(this.context).setTitle("内容模块").setItems(items, new DialogInterface.OnClickListener() {
         final MyView f$0 = MyView.this; // from class: com.o11a1.videotest.MyView$$ExternalSyntheticLambda11
             @Override // android.content.DialogInterface.OnClickListener
@@ -323,30 +323,27 @@ final class MyView extends FrameLayout {
                 this.host.openModule(ModuleView.Type.MOVIE, 0L, "影视");
                 break;
             case 4:
-                this.host.openModule(ModuleView.Type.LIVE, 0L, "直播");
-                break;
-            case 5:
                 this.host.openModule(ModuleView.Type.ZONE, 0L, "分区");
                 break;
-            case 6:
+            case 5:
                 this.host.openModule(ModuleView.Type.FAVORITES, 0L, "收藏");
                 break;
-            case 7:
+            case 6:
                 this.host.openModule(ModuleView.Type.WATCH_LATER, 0L, "稍后");
                 break;
-            case 8:
+            case 7:
                 this.host.openModule(ModuleView.Type.HISTORY, 0L, "历史");
                 break;
-            case 9:
+            case 8:
                 this.host.openModule(ModuleView.Type.FOLLOWING, 0L, "关注");
                 break;
-            case 10:
+            case 9:
                 this.host.openModule(ModuleView.Type.DYNAMIC, 0L, "动态");
                 break;
-            case 11:
+            case 10:
                 this.host.openModule(ModuleView.Type.MESSAGES, 0L, "消息");
                 break;
-            case 12:
+            case 11:
                 MemberView.show(this.context, this.extras, new Runnable() {
         final MyView f$0 = MyView.this; // from class: com.o11a1.videotest.MyView$$ExternalSyntheticLambda6
                     @Override // java.lang.Runnable
@@ -355,7 +352,7 @@ final class MyView extends FrameLayout {
                     }
                 });
                 break;
-            case 13:
+            case 12:
                 this.host.openFish();
                 break;
             default:

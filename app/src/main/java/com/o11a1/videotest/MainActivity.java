@@ -55,6 +55,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private View fourthView;
     private HomeLoadingView homeLoadingView;
     private ModuleView moduleView;
+    private MessagesView messagesView;
     private ImageButton myButton;
     private MyView myView;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -342,7 +343,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.root.removeView(view);
         view.destroy();
         if (!isFinishing()) {
-            this.tabBar.setHidden(this.toolbarHidden, false);
+            this.tabBar.setHidden(this.toolbarHidden || hasModuleOverlay(), false);
             if (!this.cookies.loggedIn()) {
                 showLogin(true);
             }
@@ -378,7 +379,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.content.removeView(this.currentView);
         }
         this.toolbarHidden = false;
-        if (this.overlay == null && this.myView == null && this.moduleView == null) {
+        if (this.overlay == null && this.myView == null && !hasModuleOverlay()) {
             this.tabBar.setHidden(false, false);
         }
         switch (index) {
@@ -448,13 +449,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.myView != null) {
             this.root.bringChildToFront(this.myView);
         }
-        if (this.moduleView != null) {
-            this.root.bringChildToFront(this.moduleView);
+        if (this.moduleView != null || this.messagesView != null) {
+            bringModuleOverlayToFront();
         }
         if (this.overlay != null) {
             this.root.bringChildToFront(this.overlay);
         }
-        if (index == 0 && this.feed != null && this.overlay == null && this.myView == null && this.moduleView == null && !this.playerOpening) {
+        if (index == 0 && this.feed != null && this.overlay == null && this.myView == null && !hasModuleOverlay() && !this.playerOpening) {
             this.feed.onResumeFeed();
         }
         refreshHomeStatusBar();
@@ -468,7 +469,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (controller == null) {
             return;
         }
-        boolean home = this.currentView == this.feed && this.overlay == null && this.myView == null && this.moduleView == null;
+        boolean home = this.currentView == this.feed && this.overlay == null && this.myView == null && !hasModuleOverlay();
         if (home) {
             controller.hide(WindowInsets.Type.statusBars());
         } else {
@@ -480,7 +481,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.root == null) {
             return;
         }
-        boolean reserve = this.overlay == null && this.myView == null && this.moduleView == null && this.currentTabIndex != 3 && (this.feed == null || !this.feed.isSearchOpen());
+        boolean reserve = this.overlay == null && this.myView == null && !hasModuleOverlay() && this.currentTabIndex != 3 && (this.feed == null || !this.feed.isSearchOpen());
         if (!reserve) {
             NativeTheme.allowSystemEdgeGestures(this.root);
         } else {
@@ -546,14 +547,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             case "favorites":
                 openHomeModuleView(ModuleView.Type.FAVORITES, "收藏", R.drawable.ic_nav_favorite);
                 break;
-            case "live":
-                openHomeModuleView(ModuleView.Type.LIVE, "直播", R.drawable.ic_nav_live);
-                break;
             case "bangumi":
                 openHomeModuleView(ModuleView.Type.BANGUMI, "番剧", R.drawable.ic_nav_bangumi);
                 break;
             case "messages":
-                openHomeModuleView(ModuleView.Type.MESSAGES, "消息", R.drawable.ic_nav_messages);
+                openMessagesView();
                 break;
             case "history":
                 openHomeModuleView(ModuleView.Type.HISTORY, "历史", R.drawable.ic_nav_history);
@@ -593,6 +591,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void openHomeModuleView(ModuleView.Type type, String title, int iconRes) {
+        if (type == ModuleView.Type.MESSAGES) {
+            openMessagesView();
+            return;
+        }
         ModuleView view = new ModuleView(this, this.api, this.extras, type, 0L, title, new ModuleView.Listener() {
         final MainActivity f$0 = MainActivity.this; // from class: com.o11a1.videotest.MainActivity.1
             @Override // com.o11a1.videotest.ModuleView.Listener
@@ -858,7 +860,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         NativeTheme.applySystemBars(this);
         Log.i("O11A1Back", "closeOverlay bars");
-        if (this.moduleView != null) {
+        if (hasModuleOverlay()) {
             this.tabBar.setHidden(true, false);
         } else {
             this.tabBar.setHidden(this.toolbarHidden || (this.feed != null && this.feed.isSearchOpen()), false);
@@ -1085,7 +1087,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // com.o11a1.videotest.MyView.Host
     public void openModule(ModuleView.Type type, long targetId, String title) {
-        if (type == ModuleView.Type.DYNAMIC) {
+        if (type == ModuleView.Type.MESSAGES) {
+            closeMyView();
+            openMessagesView();
+        } else if (type == ModuleView.Type.DYNAMIC) {
             closeMyView();
             showTab(1);
         } else {
@@ -1146,7 +1151,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     public /* synthetic */ void lambda$closeMyView$20(MyView view) {
         this.root.removeView(view);
         view.destroy();
-        if (this.moduleView == null) {
+        if (!hasModuleOverlay()) {
             this.tabBar.setHidden(this.toolbarHidden, false);
         }
         if (this.feed != null && this.currentView == this.feed) {
@@ -1158,6 +1163,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     /* JADX INFO: Access modifiers changed from: private */
     public void openModuleView(ModuleView.Type type, long targetId, String title) {
+        if (type == ModuleView.Type.MESSAGES) {
+            openMessagesView();
+            return;
+        }
+        if (this.messagesView != null) {
+            this.root.removeView(this.messagesView);
+            this.messagesView.destroy();
+            this.messagesView = null;
+        }
         if (this.moduleView != null) {
             this.root.removeView(this.moduleView);
             this.moduleView.destroy();
@@ -1215,6 +1229,68 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             return;
         }
         this.feed.onResumeFeed();
+    }
+
+    private void openMessagesView() {
+        if (this.messagesView != null) {
+            this.root.removeView(this.messagesView);
+            this.messagesView.destroy();
+            this.messagesView = null;
+        }
+        if (this.moduleView != null) {
+            this.root.removeView(this.moduleView);
+            this.moduleView.destroy();
+            this.moduleView = null;
+        }
+        MessagesView view = new MessagesView(this, this.extras, this.cookies, new MessagesView.Listener() {
+            @Override // com.o11a1.videotest.MessagesView.Listener
+            public void onClose() {
+                MainActivity.this.closeMessagesView();
+            }
+
+            @Override // com.o11a1.videotest.MessagesView.Listener
+            public void onLogin() {
+                MainActivity.this.showLogin();
+            }
+        });
+        this.messagesView = view;
+        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        this.root.bringChildToFront(view);
+        this.tabBar.setHidden(true, true);
+        refreshSystemEdgeGestures();
+        if (this.feed != null) {
+            this.feed.onPauseFeed();
+        }
+        refreshHomeStatusBar();
+    }
+
+    private void closeMessagesView() {
+        if (this.messagesView == null) {
+            return;
+        }
+        MessagesView view = this.messagesView;
+        this.messagesView = null;
+        this.root.removeView(view);
+        view.destroy();
+        if (this.myView == null && this.moduleView == null) {
+            this.tabBar.setHidden(this.toolbarHidden, false);
+        }
+        refreshSystemEdgeGestures();
+        refreshHomeStatusBar();
+        if (this.feed != null && this.currentView == this.feed) {
+            this.feed.onResumeFeed();
+        }
+    }
+
+    private boolean hasModuleOverlay() {
+        return this.moduleView != null || this.messagesView != null;
+    }
+
+    private void bringModuleOverlayToFront() {
+        View view = this.messagesView != null ? this.messagesView : this.moduleView;
+        if (view != null) {
+            this.root.bringChildToFront(view);
+        }
     }
 
     private void showSettings() {
@@ -1300,6 +1376,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.moduleView != null) {
             this.moduleView.destroy();
             this.moduleView = null;
+        }
+        if (this.messagesView != null) {
+            this.messagesView.destroy();
+            this.messagesView = null;
         }
         if (this.fourthView instanceof ModuleView) {
             ((ModuleView) this.fourthView).destroy();
@@ -1399,6 +1479,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.moduleView != null) {
             this.moduleView.reload();
+        }
+        if (this.messagesView != null) {
+            this.messagesView.reload();
         }
         if (this.myView != null) {
             this.myView.reload();
@@ -1648,6 +1731,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             closeMyView();
             return;
         }
+        if (this.messagesView != null) {
+            if (this.messagesView.handleBack()) {
+                return;
+            }
+            closeMessagesView();
+            return;
+        }
         if (this.moduleView != null) {
             closeModuleView();
             return;
@@ -1687,6 +1777,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             closeMyView();
             return;
         }
+        if (this.messagesView != null) {
+            if (this.messagesView.handleBack()) {
+                return;
+            }
+            closeMessagesView();
+            return;
+        }
         if (this.moduleView != null) {
             closeModuleView();
             return;
@@ -1716,7 +1813,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private boolean isToolbarRootPage() {
-        if (this.overlay != null || this.myView != null || this.moduleView != null) {
+        if (this.overlay != null || this.myView != null || hasModuleOverlay()) {
             return false;
         }
         if (this.profileDialog != null && this.profileDialog.isShowing()) {
@@ -1776,6 +1873,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.moduleView != null) {
             this.moduleView.destroy();
             this.moduleView = null;
+        }
+        if (this.messagesView != null) {
+            this.messagesView.destroy();
+            this.messagesView = null;
         }
         if (this.overlay != null) {
             this.overlay.destroy();
