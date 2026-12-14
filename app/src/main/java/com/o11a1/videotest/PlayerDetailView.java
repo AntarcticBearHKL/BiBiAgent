@@ -338,6 +338,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         this.coinIcon = new CoinStateView(context);
         this.coinIcon.setIconSizeDp(22.0f);
         this.coinIcon.setNeutralColor(-1);
+        this.coinIcon.setBackingColor(0xB3000000);
         this.favIcon = new ImageView(context);
         this.likeValue = new TextView(context);
         this.coinValue = new TextView(context);

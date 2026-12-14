@@ -1,6 +1,7 @@
 package com.o11a1.videotest;
 
 import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
@@ -46,6 +47,19 @@ final class CoinStateView extends FrameLayout {
         }
         this.neutralColor = color;
         updateTint(this.coins > 0);
+    }
+
+    void setBackingColor(int color) {
+        for (ImageView coin : new ImageView[]{this.backCoin, this.frontCoin}) {
+            if (color == 0) {
+                coin.setBackground(null);
+            } else {
+                GradientDrawable oval = new GradientDrawable();
+                oval.setShape(GradientDrawable.OVAL);
+                oval.setColor(color);
+                coin.setBackground(oval);
+            }
+        }
     }
 
     void setIconSizeDp(float value) {
