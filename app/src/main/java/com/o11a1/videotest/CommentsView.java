@@ -464,7 +464,7 @@ final class CommentsView {
             LinearLayout linearLayout3 = new LinearLayout(context);
             linearLayout3.setOrientation(1);
             linearLayout2.addView(linearLayout3, new LinearLayout.LayoutParams(0, -2, 1.0f));
-            this.name.setTextColor(NativeTheme.foreground(context));
+            this.name.setTextColor(NativeTheme.tertiary(context));
             this.name.setTextSize(2, 14.0f);
             this.name.setTypeface(NativeTheme.titleTypeface());
             this.name.setLetterSpacing(0.03f);
@@ -478,7 +478,7 @@ final class CommentsView {
             locationParams.topMargin = NativeTheme.dp(context, 2.0f);
             linearLayout3.addView(locationRow, locationParams);
             this.locationIcon.setImageResource(R.drawable.ic_location);
-            this.locationIcon.setColorFilter(NativeTheme.secondary(context));
+            this.locationIcon.setColorFilter(NativeTheme.tertiary(context));
             locationRow.addView(this.locationIcon, new LinearLayout.LayoutParams(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 10.0f)));
             this.location.setTextColor(NativeTheme.tertiary(context));
             this.location.setTextSize(2, 12.0f);
@@ -515,6 +515,10 @@ final class CommentsView {
             this.time.setSingleLine(true);
             this.time.setGravity(8388629);
             stats.addView(this.time, new LinearLayout.LayoutParams(0, -2, 0.4f));
+            this.likes.setCompoundDrawablePadding(NativeTheme.dp(context, 4.0f));
+            this.likes.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_heart, NativeTheme.tertiary(context)), null, null, null);
+            this.replyCount.setCompoundDrawablePadding(NativeTheme.dp(context, 4.0f));
+            this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_comment_bubble, NativeTheme.tertiary(context)), null, null, null);
             this.message.setTextColor(NativeTheme.foreground(context));
             this.message.setTextSize(2, 15.0f);
             this.message.setTypeface(NativeTheme.bodyTypeface());
@@ -539,8 +543,8 @@ final class CommentsView {
             String when = NativeTheme.freshness(item.time);
             this.time.setText(when);
             this.time.setTextColor(NativeTheme.freshnessColor(item.time));
-            this.likes.setText("❤ " + item.like);
-            this.replyCount.setText("回复 " + item.rcount);
+            this.likes.setText(" " + item.like);
+            this.replyCount.setText(" " + item.rcount);
             if (item.avatar == null || item.avatar.isEmpty()) {
                 this.avatar.setImageResource(android.R.drawable.sym_def_app_icon);
             } else {
