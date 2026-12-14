@@ -65,6 +65,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private OrientationEventListener playerOrientationListener;
     private Dialog profileDialog;
     private Dialog profileHiddenForPlayer;
+    private Dialog pageDialog;
     private BroadcastReceiver screenReceiver;
     private FrameLayout root;
     private boolean searchVisible;
@@ -488,6 +489,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.feed.onResumeFeed();
         }
         refreshHomeStatusBar();
+        refreshPageOrientation();
     }
 
     private void refreshHomeStatusBar() {
@@ -823,6 +825,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
             beginPlayerOrientationTracking();
             schedulePlayerOrientation(550L);
+            refreshPageOrientation();
         }
     }
 
@@ -923,6 +926,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             } catch (Throwable th) {
             }
         }
+        refreshPageOrientation();
         Log.i("O11A1Back", "closeOverlay end");
     }
 
@@ -957,6 +961,43 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private boolean isLandscapeDegrees(int orientation) {
         return (orientation >= 45 && orientation < 135) || (orientation >= 225 && orientation < 315);
+    }
+
+    private boolean isPlayerPageVisible() {
+        if (this.overlay == null) {
+            return false;
+        }
+        if (this.messagesView != null || this.moduleView != null || this.myView != null) {
+            return false;
+        }
+        if (this.profileDialog != null && this.profileDialog.isShowing()) {
+            return false;
+        }
+        if (this.pageDialog != null && this.pageDialog.isShowing()) {
+            return false;
+        }
+        return this.profileHiddenForPlayer == null || !this.profileHiddenForPlayer.isShowing();
+    }
+
+    private void refreshPageOrientation() {
+        if (!isPlayerPageVisible()) {
+            endPlayerOrientationTracking();
+            if (getRequestedOrientation() != 1) {
+                setRequestedOrientation(1);
+            }
+            return;
+        }
+        beginPlayerOrientationTracking();
+        if (this.playerLandscapeSuppressed) {
+            if (getRequestedOrientation() != 1) {
+                setRequestedOrientation(1);
+            }
+            return;
+        }
+        if (!SideLyingMode.enabled(this) && getRequestedOrientation() != 10) {
+            setRequestedOrientation(10);
+        }
+        schedulePlayerOrientation(120L);
     }
 
     private void beginPlayerOrientationTracking() {
@@ -1058,14 +1099,22 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         Objects.requireNonNull(dialog);
         final ArticleView view = new ArticleView(this, cvid, title, new MainActivity$$ExternalSyntheticLambda32(dialog));
         dialog.setContentView(view);
+        this.pageDialog = dialog;
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
         final MainActivity f$0 = MainActivity.this; // from class: com.o11a1.videotest.MainActivity$$ExternalSyntheticLambda34
             @Override // android.content.DialogInterface.OnDismissListener
             public final void onDismiss(DialogInterface dialogInterface) {
+                if (MainActivity.this.pageDialog == dialog) {
+                    MainActivity.this.pageDialog = null;
+                }
                 view.destroy();
+                refreshPageOrientation();
             }
         });
+        endPlayerOrientationTracking();
+        setRequestedOrientation(1);
         dialog.show();
+        refreshPageOrientation();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1077,14 +1126,22 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         Objects.requireNonNull(dialog);
         final ArticleView view = new ArticleView(this, url, title, new MainActivity$$ExternalSyntheticLambda32(dialog));
         dialog.setContentView(view);
+        this.pageDialog = dialog;
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
         final MainActivity f$0 = MainActivity.this; // from class: com.o11a1.videotest.MainActivity$$ExternalSyntheticLambda33
             @Override // android.content.DialogInterface.OnDismissListener
             public final void onDismiss(DialogInterface dialogInterface) {
+                if (MainActivity.this.pageDialog == dialog) {
+                    MainActivity.this.pageDialog = null;
+                }
                 view.destroy();
+                refreshPageOrientation();
             }
         });
+        endPlayerOrientationTracking();
+        setRequestedOrientation(1);
         dialog.show();
+        refreshPageOrientation();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1125,7 +1182,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                     this.f$0.lambda$openProfile$19(view, dialog, dialogInterface);
                 }
             });
+            endPlayerOrientationTracking();
+            setRequestedOrientation(1);
             dialog.show();
+            refreshPageOrientation();
         }
     }
 
@@ -1144,6 +1204,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.overlay != null) {
             this.overlay.resumeAfterProfile();
         }
+        refreshPageOrientation();
     }
 
     @Override // com.o11a1.videotest.MyView.Host
@@ -1185,6 +1246,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         view.setTranslationX(-getResources().getDisplayMetrics().widthPixels);
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         view.animate().translationX(0.0f).setDuration(240L).start();
+        refreshPageOrientation();
         this.tabBar.setHidden(true, true);
         refreshSystemEdgeGestures();
         if (this.feed != null) {
@@ -1220,6 +1282,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         refreshHomeStatusBar();
         refreshSystemEdgeGestures();
+        refreshPageOrientation();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1264,6 +1327,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         });
         this.moduleView = view;
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        refreshPageOrientation();
         this.tabBar.setHidden(true, true);
         refreshSystemEdgeGestures();
         if (this.feed != null) {
@@ -1286,6 +1350,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         refreshSystemEdgeGestures();
         refreshHomeStatusBar();
+        refreshPageOrientation();
         if (this.feed == null || this.currentView != this.feed) {
             return;
         }
@@ -1293,10 +1358,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void openProfileConversation(long mid, String name, String face) {
+        openMessagesView(mid, name, face);
         if (this.profileDialog != null) {
             this.profileDialog.dismiss();
         }
-        openMessagesView(mid, name, face);
         if (this.overlay != null) {
             this.overlay.pauseForProfile();
         }
@@ -1331,6 +1396,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.messagesView = view;
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         this.root.bringChildToFront(view);
+        refreshPageOrientation();
         this.tabBar.setHidden(true, true);
         refreshSystemEdgeGestures();
         if (this.feed != null) {
@@ -1361,6 +1427,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.overlay != null) {
             this.overlay.resumeAfterProfile();
         }
+        refreshPageOrientation();
     }
 
     private boolean hasModuleOverlay() {
@@ -1746,6 +1813,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     @Override // android.app.Activity
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (!isPlayerPageVisible() && newConfig.orientation != Configuration.ORIENTATION_PORTRAIT) {
+            setRequestedOrientation(1);
+            return;
+        }
         if (this.overlay != null) {
             this.overlay.relayoutForConfiguration();
         }
@@ -1806,6 +1877,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.feed.onResumeFeed();
         }
         refreshHomeStatusBar();
+        if (!isInPictureInPictureMode()) {
+            refreshPageOrientation();
+        }
     }
 
     private boolean gestureNavigation() {
