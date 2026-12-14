@@ -1180,6 +1180,9 @@ final class CommentsPanelView extends FrameLayout {
 
         @Override // android.view.ViewGroup
         public boolean onInterceptTouchEvent(MotionEvent event) {
+            if (event.getPointerCount() > 1) {
+                return false;
+            }
             switch (event.getActionMasked()) {
                 case 0:
                     animate().cancel();
@@ -1294,6 +1297,14 @@ final class CommentsPanelView extends FrameLayout {
             setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
             this.scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
         final ZoomImageView f$0 = ZoomImageView.this; // from class: com.o11a1.videotest.CommentsPanelView.ZoomImageView.1
+                @Override // android.view.ScaleGestureDetector.SimpleOnScaleGestureListener, android.view.ScaleGestureDetector.OnScaleGestureListener
+                public boolean onScaleBegin(ScaleGestureDetector detector) {
+                    if (ZoomImageView.this.getParent() != null) {
+                        ZoomImageView.this.getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    return true;
+                }
+
                 @Override // android.view.ScaleGestureDetector.SimpleOnScaleGestureListener, android.view.ScaleGestureDetector.OnScaleGestureListener
                 public boolean onScale(ScaleGestureDetector detector) {
                     float next = Math.max(1.0f, Math.min(4.0f, ZoomImageView.this.scale * detector.getScaleFactor()));
@@ -1440,6 +1451,18 @@ final class CommentsPanelView extends FrameLayout {
 
         @Override // android.view.View
         public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (this.scale > 1.01f && getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+            } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+            } else if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) && this.scale <= 1.01f && getParent() != null) {
+                getParent().requestDisallowInterceptTouchEvent(false);
+            }
             this.scaleDetector.onTouchEvent(event);
             this.tapDetector.onTouchEvent(event);
             return true;
