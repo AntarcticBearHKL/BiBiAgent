@@ -98,28 +98,12 @@ final class FeedSkeletonView extends View {
     }
 
     private void drawImmersive(Canvas canvas, int width, int height, int block, int blockStrong, int accent) {
-        int videoHeight = Math.min(height - dp(120.0f), (width * 9) / 16);
-        int videoTop = Math.max(dp(24.0f), ((height - videoHeight) / 2) - dp(24.0f));
-        drawBlock(canvas, dp(8.0f), videoTop, width - dp(8.0f), videoTop + videoHeight, dp(14.0f), block);
         int centerX = width / 2;
-        int centerY = videoTop + (videoHeight / 2);
-        this.paint.setStyle(Paint.Style.STROKE);
-        this.paint.setStrokeWidth(dp(2.0f));
-        this.paint.setStrokeCap(Paint.Cap.ROUND);
-        this.paint.setStrokeJoin(Paint.Join.ROUND);
-        this.paint.setColor(accent);
-        this.path.reset();
-        this.path.moveTo(centerX - dp(11.0f), centerY - dp(16.0f));
-        this.path.lineTo(centerX - dp(11.0f), centerY + dp(16.0f));
-        this.path.lineTo(centerX + dp(15.0f), centerY);
-        this.path.close();
-        canvas.drawPath(this.path, this.paint);
-        this.paint.setStyle(Paint.Style.FILL);
+        int railTop = Math.max(dp(80.0f), Math.round(height * 0.34f));
         this.paint.setColor(blockStrong);
-        canvas.drawCircle(width - dp(35.0f), videoTop + dp(62.0f), dp(25.0f), this.paint);
-        int railTop = videoTop + dp(104.0f);
+        canvas.drawCircle(width - dp(35.0f), railTop, dp(25.0f), this.paint);
         for (int i = 0; i < 4; i++) {
-            float iconTop = railTop + (i * dp(60.0f));
+            float iconTop = railTop + dp(42.0f) + (i * dp(60.0f));
             drawBlock(canvas, width - dp(51.0f), iconTop, width - dp(19.0f), iconTop + dp(32.0f), dp(9.0f), blockStrong);
             drawBlock(canvas, width - dp(43.0f), iconTop + dp(38.0f), width - dp(27.0f), iconTop + dp(48.0f), dp(3.0f), accent);
         }
@@ -128,7 +112,7 @@ final class FeedSkeletonView extends View {
         drawBlock(canvas, dp(16.0f), titleTop + dp(24.0f), dp(16.0f) + (width * 0.4f), titleTop + dp(42.0f), dp(4.0f), blockStrong);
         drawBlock(canvas, dp(16.0f), titleTop + dp(52.0f), dp(16.0f) + dp(84.0f), titleTop + dp(62.0f), dp(4.0f), accent);
         this.textPaint.setColor(accent);
-        canvas.drawText("正在加载视频…", centerX, centerY + dp(42.0f), this.textPaint);
+        canvas.drawText("正在加载视频…", centerX, height / 2.0f, this.textPaint);
     }
 
     private void drawBlock(Canvas canvas, float left, float top, float right, float bottom, float radius, int color) {
