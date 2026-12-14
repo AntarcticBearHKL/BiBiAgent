@@ -156,6 +156,9 @@ final class VideoEngine {
                     if (VideoEngine.this.listener != null) {
                         VideoEngine.this.listener.onReady();
                     }
+                } else if (state == 4) {
+                    VideoEngine.this.wantPlay = false;
+                    VideoEngine.this.player.setPlayWhenReady(false);
                 }
             }
 
@@ -259,6 +262,9 @@ final class VideoEngine {
     }
 
     boolean isPlaying() {
+        if (this.player.getPlaybackState() == Player.STATE_ENDED) {
+            return false;
+        }
         return this.player.isPlaying() || this.player.getPlayWhenReady();
     }
 
@@ -408,6 +414,9 @@ final class VideoEngine {
     }
 
     void play() {
+        if (this.player.getPlaybackState() == Player.STATE_ENDED) {
+            this.player.seekTo(0L);
+        }
         this.wantPlay = true;
         this.player.setPlayWhenReady(true);
     }

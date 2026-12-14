@@ -1941,6 +1941,7 @@ final class ImmersiveFeedView extends FrameLayout {
 
         void setPaused(boolean paused) {
             if (this.pauseGlyph != null) {
+                this.pauseGlyph.setPlaying(false);
                 this.pauseGlyph.setVisibility(paused ? 0 : 8);
             }
         }

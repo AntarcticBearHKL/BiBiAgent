@@ -2499,6 +2499,7 @@ final class PlayerOverlay extends FrameLayout {
 
     private void applyPlayButtonState(boolean playing) {
         boolean loading = isPlaybackLoading();
+        this.playButton.setPlaying(playing);
         FrostedGlyphView frostedGlyphView = this.playButton;
         float f = 0.0f;
         if (!loading && !playing) {
