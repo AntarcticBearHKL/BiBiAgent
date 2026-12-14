@@ -2935,9 +2935,8 @@ final class PlayerOverlay extends FrameLayout {
         }
         boolean enabled = SideLyingMode.enabled(getContext());
         this.sideLyingToggle.setImageResource(enabled ? R.drawable.ic_side_lying_on : R.drawable.ic_side_lying_off);
-        this.sideLyingToggle.setBackground(enabled
-            ? NativeTheme.rounded(NativeTheme.ACCENT, NativeTheme.dp(getContext(), 22.0f))
-            : NativeTheme.rounded(0x66000000, NativeTheme.dp(getContext(), 22.0f)));
+        this.sideLyingToggle.setBackground(null);
+        this.sideLyingToggle.setColorFilter(enabled ? NativeTheme.ACCENT : -1);
         this.sideLyingToggle.setContentDescription(enabled ? "侧躺模式：开" : "侧躺模式：关");
         boolean show = !this.pipMode && !this.closing && !this.destroyed && !this.controlsVisible;
         this.sideLyingToggle.setVisibility(show ? 0 : 8);
@@ -2957,7 +2956,9 @@ final class PlayerOverlay extends FrameLayout {
                 if (PlayerOverlay.this.fullscreenButton != null) {
                     PlayerOverlay.this.fullscreenButton.setVisibility(8);
                 }
-                if (PlayerOverlay.this.portraitFullscreen) {
+                if (PlayerOverlay.this.landscapeStage) {
+                    PlayerOverlay.this.minimizeLandscape();
+                } else if (PlayerOverlay.this.portraitFullscreen) {
                     PlayerOverlay.this.exitPortraitFullscreen();
                 } else {
                     PlayerOverlay.this.enterPortraitFullscreen();
@@ -2967,14 +2968,34 @@ final class PlayerOverlay extends FrameLayout {
         return button;
     }
 
+    private void minimizeLandscape() {
+        Activity host = activity();
+        if (host instanceof MainActivity) {
+            ((MainActivity) host).armPlayerLandscapeSuppression();
+        }
+        returnToHalfScreen();
+        if (this.fullscreenButton != null) {
+            this.fullscreenButton.setVisibility(8);
+        }
+    }
+
     private void updateFullscreenButton() {
         if (this.fullscreenButton == null) {
             return;
         }
-        boolean show = !this.landscapeStage && !this.closing && !this.destroyed
-            && !this.controlsVisible && !this.quickBarVisible;
-        int icon = this.portraitFullscreen ? R.drawable.ic_player_collapse : R.drawable.ic_player_fullscreen;
-        String description = this.portraitFullscreen ? "退出全屏" : "全屏";
+        boolean show = !this.closing && !this.destroyed && !this.controlsVisible && !this.quickBarVisible;
+        int icon;
+        String description;
+        if (this.landscapeStage) {
+            icon = R.drawable.ic_player_collapse;
+            description = "缩小到半屏";
+        } else if (this.portraitFullscreen) {
+            icon = R.drawable.ic_player_collapse;
+            description = "退出全屏";
+        } else {
+            icon = R.drawable.ic_player_fullscreen;
+            description = "全屏";
+        }
         this.fullscreenButton.setImageResource(icon);
         this.fullscreenButton.setContentDescription(description);
         this.fullscreenButton.setVisibility(show ? 0 : 8);
@@ -4128,7 +4149,7 @@ final class PlayerOverlay extends FrameLayout {
             if (this.quickBarVisible && y >= getHeight() - NativeTheme.dp(getContext(), 130.0f)) {
                 return false;
             }
-            if (!this.landscapeStage && this.fullscreenButton.getVisibility() == 0
+            if (this.fullscreenButton.getVisibility() == 0
                 && this.videoBottomPx > 0
                 && y >= this.videoBottomPx - NativeTheme.dp(getContext(), 64.0f) && y <= this.videoBottomPx
                 && x >= getWidth() - NativeTheme.dp(getContext(), 64.0f)) {

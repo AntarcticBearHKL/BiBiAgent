@@ -84,6 +84,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private long playerOrientationReadyAt = 0;
     private int lastOrientationDegrees = -1;
     private int lastLandscapeRotation = 0;
+    private boolean playerLandscapeSuppressed = false;
     private final Runnable applyPlayerOrientationRunnable = new Runnable() {
         final MainActivity f$0 = MainActivity.this; // from class: com.o11a1.videotest.MainActivity$$ExternalSyntheticLambda3
         @Override // java.lang.Runnable
@@ -852,6 +853,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         Log.i("O11A1Back", "closeOverlay start");
         final PlayerOverlay view = this.overlay;
         this.overlay = null;
+        this.playerLandscapeSuppressed = false;
         this.playerOpening = false;
         configurePip(false);
         if (this.sideLyingGesture != null) {
@@ -947,6 +949,16 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         setRequestedOrientation(10);
     }
 
+    void armPlayerLandscapeSuppression() {
+        int degrees = this.lastOrientationDegrees;
+        boolean landscape = (degrees >= 45 && degrees < 135) || (degrees >= 225 && degrees < 315);
+        this.playerLandscapeSuppressed = landscape;
+    }
+
+    private boolean isLandscapeDegrees(int orientation) {
+        return (orientation >= 45 && orientation < 135) || (orientation >= 225 && orientation < 315);
+    }
+
     private void beginPlayerOrientationTracking() {
         if (this.playerOrientationListener == null) {
             this.playerOrientationListener = new OrientationEventListener(this, 2) {
@@ -957,10 +969,25 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                         return;
                     }
                     MainActivity.this.lastOrientationDegrees = orientation;
+                    boolean landscape = isLandscapeDegrees(orientation);
                     if (orientation >= 45 && orientation < 135) {
                         MainActivity.this.lastLandscapeRotation = 1;
                     } else if (orientation >= 225 && orientation < 315) {
                         MainActivity.this.lastLandscapeRotation = 2;
+                    }
+                    if (MainActivity.this.playerLandscapeSuppressed) {
+                        if (landscape) {
+                            return;
+                        }
+                        MainActivity.this.playerLandscapeSuppressed = false;
+                        if (MainActivity.this.overlay == null) {
+                            MainActivity.this.setRequestedOrientation(1);
+                        } else if (SideLyingMode.enabled(MainActivity.this)) {
+                            MainActivity.this.applyPlayerOrientation(orientation);
+                        } else {
+                            MainActivity.this.setRequestedOrientation(10);
+                        }
+                        return;
                     }
                     if (MainActivity.this.overlay != null && SideLyingMode.enabled(MainActivity.this) && SystemClock.uptimeMillis() >= MainActivity.this.playerOrientationReadyAt) {
                         MainActivity.this.applyPlayerOrientation(orientation);
