@@ -22,8 +22,10 @@ import android.widget.TextView;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 /* JADX INFO: loaded from: classes3.dex */
 final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
@@ -36,6 +38,7 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
     private Listener listener;
     private boolean moved;
     private final List<VideoOwner> owners;
+    private List<VideoOwner> pendingOwners;
     private boolean returning;
     private final Paint ringPaint;
     private final RectF ringRect;
@@ -130,37 +133,14 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
     }
 
     void setOwners(List<VideoOwner> values) {
-        stopSnap();
-        long previousMid = this.currentIndex < this.owners.size() ? this.owners.get(this.currentIndex).mid : 0L;
-        List<VideoOwner> merged = new ArrayList<>();
-        if (values != null) {
-            for (VideoOwner incoming : values) {
-                if (incoming != null && incoming.mid > 0) {
-                    VideoOwner copy = new VideoOwner();
-                    copy.mid = incoming.mid;
-                    copy.name = incoming.name;
-                    copy.face = incoming.face;
-                    copy.role = incoming.role;
-                    copy.follower = incoming.follower;
-                    for (VideoOwner old : this.owners) {
-                        if (old.mid == copy.mid) {
-                            if (copy.name.isEmpty()) {
-                                copy.name = old.name;
-                            }
-                            if (copy.face.isEmpty()) {
-                                copy.face = old.face;
-                            }
-                            if (copy.follower != 0) {
-                                break;
-                            }
-                            copy.follower = old.follower;
-                            break;
-                        }
-                    }
-                    merged.add(copy);
-                }
-            }
+        if (this.dragging || this.snapping || this.returning) {
+            this.pendingOwners = copyOwners(values);
+            return;
         }
+        this.pendingOwners = null;
+        stopSnap();
+        List<VideoOwner> merged = copyOwners(values);
+        long previousMid = this.currentIndex < this.owners.size() ? this.owners.get(this.currentIndex).mid : 0L;
         boolean sameMids = merged.size() == this.owners.size();
         if (sameMids) {
             for (int i = 0; i < merged.size(); i++) {
@@ -176,16 +156,39 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
             for (int i2 = 0; i2 < this.owners.size(); i2++) {
                 this.cards.get(i2).update(this.owners.get(i2));
             }
+            removeAllViews();
+            int height = cardHeight();
+            for (OwnerCard card : this.cards) {
+                addView(card, new FrameLayout.LayoutParams(-1, height));
+            }
             normalizeStack(previousMid);
             updateHeight();
             applyTransforms();
             return;
         }
-        removeAllViews();
-        this.cards.clear();
+        if (this.owners.isEmpty()) {
+            removeAllViews();
+            this.cards.clear();
+            normalizeStack(0L);
+            updateHeight();
+            requestLayout();
+            return;
+        }
+        Map<Long, OwnerCard> existing = new HashMap<>();
+        for (OwnerCard card : this.cards) {
+            if (card != null && !existing.containsKey(Long.valueOf(card.owner.mid))) {
+                existing.put(Long.valueOf(card.owner.mid), card);
+            }
+        }
+        List<OwnerCard> nextCards = new ArrayList<>();
         for (int i3 = 0; i3 < this.owners.size(); i3++) {
             VideoOwner owner = this.owners.get(i3);
-            OwnerCard card = new OwnerCard(getContext(), owner);
+            OwnerCard card = existing.remove(Long.valueOf(owner.mid));
+            if (card == null) {
+                card = new OwnerCard(getContext(), owner);
+            } else {
+                card.update(owner);
+            }
             final int index = i3;
             card.onFollow = new FollowAction() {
         final OwnerDeckView f$0 = OwnerDeckView.this; // from class: com.o11a1.videotest.OwnerDeckView$$ExternalSyntheticLambda2
@@ -194,8 +197,14 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
                     this.f$0.lambda$setOwners$0(index, z);
                 }
             };
-            addView(card, new FrameLayout.LayoutParams(-1, cardHeight()));
-            this.cards.add(card);
+            nextCards.add(card);
+        }
+        removeAllViews();
+        this.cards.clear();
+        int height = cardHeight();
+        for (OwnerCard card2 : nextCards) {
+            addView(card2, new FrameLayout.LayoutParams(-1, height));
+            this.cards.add(card2);
         }
         normalizeStack(previousMid);
         this.flipValue = 0.0f;
@@ -206,6 +215,74 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
         updateHeight();
         requestLayout();
         applyTransforms();
+    }
+
+    private List<VideoOwner> copyOwners(List<VideoOwner> values) {
+        List<VideoOwner> merged = new ArrayList<>();
+        if (values == null) {
+            return merged;
+        }
+        for (VideoOwner incoming : values) {
+            if (incoming == null || incoming.mid <= 0) {
+                continue;
+            }
+            VideoOwner copy = new VideoOwner();
+            copy.mid = incoming.mid;
+            copy.name = incoming.name == null ? "" : incoming.name;
+            copy.face = incoming.face == null ? "" : incoming.face;
+            copy.role = incoming.role == null ? "" : incoming.role;
+            copy.follower = incoming.follower;
+            VideoOwner duplicate = null;
+            for (VideoOwner item : merged) {
+                if (item.mid == copy.mid) {
+                    duplicate = item;
+                    break;
+                }
+            }
+            if (duplicate != null) {
+                if (duplicate.name.isEmpty()) {
+                    duplicate.name = copy.name;
+                }
+                if (duplicate.face.isEmpty()) {
+                    duplicate.face = copy.face;
+                }
+                if (duplicate.follower == 0) {
+                    duplicate.follower = copy.follower;
+                }
+                if (!copy.role.isEmpty()) {
+                    duplicate.role = copy.role;
+                }
+                continue;
+            }
+            for (VideoOwner old : this.owners) {
+                if (old.mid == copy.mid) {
+                    if (copy.name.isEmpty()) {
+                        copy.name = old.name;
+                    }
+                    if (copy.face.isEmpty()) {
+                        copy.face = old.face;
+                    }
+                    if (copy.follower == 0) {
+                        copy.follower = old.follower;
+                    }
+                    if (copy.role.isEmpty()) {
+                        copy.role = old.role;
+                    }
+                    break;
+                }
+            }
+            merged.add(copy);
+        }
+        return merged;
+    }
+
+    private void flushPendingOwners() {
+        if (this.pendingOwners == null || this.dragging || this.snapping || this.returning) {
+            return;
+        }
+        List<VideoOwner> values = this.pendingOwners;
+        this.pendingOwners = null;
+        setOwners(values);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -235,6 +312,16 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
             if (!this.stack.contains(Integer.valueOf(i2))) {
                 this.stack.add(Integer.valueOf(i2));
             }
+        }
+        if (this.stack.size() != this.cards.size()) {
+            this.stack.clear();
+            for (int i3 = 0; i3 < this.cards.size(); i3++) {
+                this.stack.add(Integer.valueOf(i3));
+            }
+        }
+        if (this.stack.isEmpty()) {
+            this.currentIndex = 0;
+            return;
         }
         this.currentIndex = this.stack.get(0).intValue();
     }
@@ -357,7 +444,6 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
             return;
         }
         int i = 0;
-        boolean z3 = true;
         if (count == 1) {
             OwnerCard card = this.cards.get(0);
             card.setTranslationX(0.0f);
@@ -387,41 +473,39 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
             OwnerCard card2 = this.cards.get(i2);
             int position = this.stack.indexOf(Integer.valueOf(i2));
             if (position < 0) {
-                z = z3;
-            } else {
-                if (i2 == top) {
-                    x = this.flipValue * distance;
-                    y = (-eased) * NativeTheme.dp(getContext(), 4.0f);
-                    rotation = restPose(i, i2)[2] + (this.flipValue * 3.15f);
-                    scale = (0.012f * eased) + 1.0f;
-                    z2 = p > 0.001f ? NativeTheme.dp(getContext(), 30.0f) : 0.0f;
-                    z = true;
-                } else {
-                    int toPosition = Math.max(0, position - 1);
-                    float[] from = restPose(position, i2);
-                    float[] to = restPose(toPosition, i2);
-                    x = from[0] + ((to[0] - from[0]) * eased);
-                    z = true;
-                    float y2 = from[1] + ((to[1] - from[1]) * eased);
-                    float rotation2 = from[2] + ((to[2] - from[2]) * eased);
-                    float scale2 = from[3] + ((to[3] - from[3]) * eased);
-                    z2 = -NativeTheme.dp(getContext(), Math.min(2, toPosition));
-                    y = y2;
-                    rotation = rotation2;
-                    scale = scale2;
-                }
-                card2.setTranslationX(x);
-                card2.setTranslationY(y);
-                card2.setScaleX(scale);
-                card2.setScaleY(scale);
-                card2.setRotation(rotation);
-                card2.setRotationY(0.0f);
-                card2.setAlpha(1.0f);
-                card2.setTranslationZ(z2);
-                card2.setClickable((i2 != top || this.snapping || p >= 0.01f) ? false : z);
+                position = count - 1;
             }
+            if (i2 == top) {
+                x = this.flipValue * distance;
+                y = (-eased) * NativeTheme.dp(getContext(), 4.0f);
+                rotation = restPose(i, i2)[2] + (this.flipValue * 3.15f);
+                scale = (0.012f * eased) + 1.0f;
+                z2 = p > 0.001f ? NativeTheme.dp(getContext(), 30.0f) : 0.0f;
+                z = true;
+            } else {
+                int toPosition = Math.max(0, position - 1);
+                float[] from = restPose(position, i2);
+                float[] to = restPose(toPosition, i2);
+                x = from[0] + ((to[0] - from[0]) * eased);
+                z = true;
+                float y2 = from[1] + ((to[1] - from[1]) * eased);
+                float rotation2 = from[2] + ((to[2] - from[2]) * eased);
+                float scale2 = from[3] + ((to[3] - from[3]) * eased);
+                z2 = -NativeTheme.dp(getContext(), Math.min(2, toPosition));
+                y = y2;
+                rotation = rotation2;
+                scale = scale2;
+            }
+            card2.setTranslationX(x);
+            card2.setTranslationY(y);
+            card2.setScaleX(scale);
+            card2.setScaleY(scale);
+            card2.setRotation(rotation);
+            card2.setRotationY(0.0f);
+            card2.setAlpha(1.0f);
+            card2.setTranslationZ(z2);
+            card2.setClickable((i2 != top || this.snapping || p >= 0.01f) ? false : z);
             i2++;
-            z3 = z;
             i = 0;
         }
     }
@@ -485,6 +569,7 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
                 OwnerDeckView.this.flipValue = 0.0f;
                 OwnerDeckView.this.snapping = false;
                 OwnerDeckView.this.applyTransforms();
+                OwnerDeckView.this.flushPendingOwners();
             }
         });
         this.snapAnimator = animator;
@@ -646,6 +731,7 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
                             OwnerDeckView.this.snapAnimator = null;
                             OwnerDeckView.this.returning = false;
                             card.setTranslationZ(-NativeTheme.dp(OwnerDeckView.this.getContext(), Math.min(2, bottomPosition)));
+                            OwnerDeckView.this.flushPendingOwners();
                         }
                     });
                     OwnerDeckView.this.snapAnimator = back;
@@ -812,7 +898,7 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
         private final TextView meta;
         private final TextView name;
         FollowAction onFollow;
-        final VideoOwner owner;
+        VideoOwner owner;
         private final RingView ring;
 
         OwnerCard(Context context, VideoOwner value) {
@@ -910,6 +996,7 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
         }
 
         void update(VideoOwner value) {
+            this.owner = value;
             this.name.setText(value.name.isEmpty() ? "UP 主" : value.name);
             StringBuilder text = new StringBuilder();
             if (value.mid > 0) {
