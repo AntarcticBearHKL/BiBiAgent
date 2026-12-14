@@ -2280,6 +2280,9 @@ final class PlayerOverlay extends FrameLayout {
         if (host == null) {
             return;
         }
+        if (host instanceof MainActivity) {
+            ((MainActivity) host).armPlayerLandscapeSuppression();
+        }
         this.portraitFullscreen = false;
         this.landscapeReturnDrag = false;
         updateFullscreenButton();
@@ -2901,10 +2904,6 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void minimizeLandscape() {
-        Activity host = activity();
-        if (host instanceof MainActivity) {
-            ((MainActivity) host).armPlayerLandscapeSuppression();
-        }
         returnToHalfScreen();
         if (this.fullscreenButton != null) {
             this.fullscreenButton.setVisibility(8);

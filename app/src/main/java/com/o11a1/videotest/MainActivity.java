@@ -98,6 +98,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     public /* synthetic */ void lambda$new$0() {
         final MainActivity f$0 = MainActivity.this;
         this.playerOrientationReadyAt = SystemClock.uptimeMillis();
+        if (this.playerLandscapeSuppressed) {
+            return;
+        }
         if (this.lastOrientationDegrees >= 0) {
             applyPlayerOrientation(this.lastOrientationDegrees);
         }
@@ -938,6 +941,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // com.o11a1.videotest.SideLyingMode.Listener
     public void onSideLyingChanged(boolean enabled) {
+        this.playerLandscapeSuppressed = false;
         if (this.overlay == null) {
             if (enabled) {
                 beginPlayerOrientationTracking();
@@ -961,9 +965,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     void armPlayerLandscapeSuppression() {
-        int degrees = this.lastOrientationDegrees;
-        boolean landscape = (degrees >= 45 && degrees < 135) || (degrees >= 225 && degrees < 315);
-        this.playerLandscapeSuppressed = landscape;
+        this.playerLandscapeSuppressed = true;
+        cancelScheduledPlayerOrientation();
     }
 
     private boolean isLandscapeDegrees(int orientation) {
@@ -1029,21 +1032,23 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                     } else if (orientation >= 225 && orientation < 315) {
                         MainActivity.this.lastLandscapeRotation = 2;
                     }
+                    boolean sideLying = SideLyingMode.enabled(MainActivity.this);
                     if (MainActivity.this.playerLandscapeSuppressed) {
-                        if (landscape) {
+                        boolean wouldLandscape = sideLying ? !landscape : landscape;
+                        if (wouldLandscape) {
                             return;
                         }
                         MainActivity.this.playerLandscapeSuppressed = false;
                         if (MainActivity.this.overlay == null) {
                             MainActivity.this.setRequestedOrientation(1);
-                        } else if (SideLyingMode.enabled(MainActivity.this)) {
+                        } else if (sideLying) {
                             MainActivity.this.applyPlayerOrientation(orientation);
                         } else {
                             MainActivity.this.setRequestedOrientation(10);
                         }
                         return;
                     }
-                    if (MainActivity.this.overlay != null && SideLyingMode.enabled(MainActivity.this) && SystemClock.uptimeMillis() >= MainActivity.this.playerOrientationReadyAt) {
+                    if (MainActivity.this.overlay != null && sideLying && SystemClock.uptimeMillis() >= MainActivity.this.playerOrientationReadyAt) {
                         MainActivity.this.applyPlayerOrientation(orientation);
                     }
                 }
