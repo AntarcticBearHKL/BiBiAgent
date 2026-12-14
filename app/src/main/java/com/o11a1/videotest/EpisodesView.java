@@ -2,6 +2,7 @@ package com.o11a1.videotest;
 
 import android.content.Context;
 import android.text.TextUtils;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -13,6 +14,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.IntConsumer;
 
 /* JADX INFO: loaded from: classes3.dex */
 final class EpisodesView extends FrameLayout {
@@ -23,6 +25,11 @@ final class EpisodesView extends FrameLayout {
     private List<VideoPage> pages;
     private ProgressSource progressSource;
     private final TextView status;
+    private float swipeDownX;
+    private float swipeDownY;
+    private boolean swipeHorizontal;
+    private IntConsumer swipeListener;
+    private boolean swipeTracking;
 
     interface Listener {
         void onSelect(VideoPage videoPage);
@@ -83,6 +90,59 @@ final class EpisodesView extends FrameLayout {
 
     void setListener(Listener value) {
         this.listener = value;
+    }
+
+    void setOnSwipeListener(IntConsumer value) {
+        this.swipeListener = value;
+    }
+
+    @Override // android.view.ViewGroup
+    public boolean onInterceptTouchEvent(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case 0:
+                this.swipeDownX = event.getX();
+                this.swipeDownY = event.getY();
+                this.swipeTracking = true;
+                this.swipeHorizontal = false;
+                return false;
+            case 1:
+            default:
+                return false;
+            case 2:
+                if (!this.swipeTracking) {
+                    return false;
+                }
+                float dx = event.getX() - this.swipeDownX;
+                float dy = event.getY() - this.swipeDownY;
+                float slop = NativeTheme.dp(getContext(), 14.0f);
+                if (Math.abs(dx) <= slop || Math.abs(dx) <= Math.abs(dy) * 1.4f) {
+                    return false;
+                }
+                this.swipeHorizontal = true;
+                return true;
+        }
+    }
+
+    @Override // android.view.View
+    public boolean onTouchEvent(MotionEvent event) {
+        if (!this.swipeHorizontal) {
+            return super.onTouchEvent(event);
+        }
+        switch (event.getActionMasked()) {
+            case 1:
+            case 3:
+                float dx = event.getX() - this.swipeDownX;
+                if (Math.abs(dx) > NativeTheme.dp(getContext(), 40.0f) && this.swipeListener != null) {
+                    this.swipeListener.accept(dx < 0.0f ? 1 : -1);
+                }
+                this.swipeHorizontal = false;
+                this.swipeTracking = false;
+                return true;
+            case 2:
+                return true;
+            default:
+                return true;
+        }
     }
 
     void setProgressSource(ProgressSource value) {

@@ -338,7 +338,7 @@ final class FeedView extends FrameLayout {
                         FeedView.this.toolbarHidden = true;
                         host.onToolbarHidden(true);
                     }
-                } else if (dy > 4 && !FeedView.this.toolbarHidden && FeedView.this.layoutManager.findFirstVisibleItemPosition() > 0) {
+                } else if (dy > 4 && !FeedView.this.toolbarHidden) {
                     FeedView.this.toolbarHidden = true;
                     host.onToolbarHidden(true);
                 } else if (dy < -4 && FeedView.this.toolbarHidden) {

@@ -2040,6 +2040,11 @@ final class PlayerOverlay extends FrameLayout {
         return x < edge || x > width - edge;
     }
 
+    private boolean inModeSwipeLane(float x) {
+        float width = Math.max(1, getWidth());
+        return x < width * 0.25f || x > width * 0.75f;
+    }
+
     private boolean canStartScrub(float startX) {
         if (!this.portraitFullscreen && !this.landscapeStage) {
             return this.videoBottomPx <= 0 || this.touchStartY <= this.videoBottomPx;
@@ -3139,7 +3144,7 @@ final class PlayerOverlay extends FrameLayout {
                     float dy3 = event.getY() - this.touchStartY;
                     long elapsed3 = Math.max(1L, System.currentTimeMillis() - this.touchStartAt);
                     float velocity3 = dy3 / (elapsed3 / 1000.0f);
-                    boolean enter = !cancelled && (this.sidePullProgress > 0.18f || velocity3 > 320.0f);
+                    boolean enter = !cancelled && (this.sidePullProgress > 0.18f || Math.abs(velocity3) > 320.0f);
                     this.sidePullLandscape = false;
                     this.sidePullProgress = 0.0f;
                     if (enter) {
@@ -3213,7 +3218,7 @@ final class PlayerOverlay extends FrameLayout {
                     }
                 }
                 if (this.sidePullLandscape) {
-                    this.sidePullProgress = portraitStageProgressFor(moveDy - this.gestureOffset);
+                    this.sidePullProgress = portraitStageProgressFor(Math.abs(moveDy) - this.gestureOffset);
                     applyPortraitStageFraction(this.sidePullProgress);
                     return true;
                 }
@@ -3279,14 +3284,14 @@ final class PlayerOverlay extends FrameLayout {
                         return true;
                     }
                 } else if (!this.dragging && !this.pulling && !isLandscapeGestureStage()
-                    && PlaybackSettings.modeSwipe(getContext()) && inEdgeGestureLane(this.touchStartX)
-                    && moveDy > slop && moveDy > Math.abs(moveDx) * 0.9f) {
+                    && PlaybackSettings.modeSwipe(getContext()) && inModeSwipeLane(this.touchStartX)
+                    && Math.abs(moveDy) > slop && Math.abs(moveDy) > Math.abs(moveDx) * 0.9f) {
                     this.main.removeCallbacks(this.longPressRunnable);
                     this.longPressed = false;
                     cancelPortraitStageAnimation();
                     this.sidePullLandscape = true;
                     this.gestureOffset = slop;
-                    this.sidePullProgress = portraitStageProgressFor(moveDy - this.gestureOffset);
+                    this.sidePullProgress = portraitStageProgressFor(Math.abs(moveDy) - this.gestureOffset);
                     applyPortraitStageFraction(this.sidePullProgress);
                     return true;
                 }
@@ -3805,6 +3810,7 @@ final class PlayerOverlay extends FrameLayout {
             return null;
         }
         this.episodesView = new EpisodesView(getContext(), this.videoPages, this.currentPageCid);
+        this.episodesView.setOnSwipeListener(new PlayerOverlay$$ExternalSyntheticLambda8(this));
         this.episodesView.setListener(new EpisodesView.Listener() {
         final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay$$ExternalSyntheticLambda23
             @Override // com.o11a1.videotest.EpisodesView.Listener
@@ -4090,7 +4096,7 @@ final class PlayerOverlay extends FrameLayout {
                 return false;
             }
             if (!this.landscapeStage && !this.portraitFullscreen && y > this.videoBottomPx
-                && PlaybackSettings.modeSwipe(getContext()) && inEdgeGestureLane(x)) {
+                && PlaybackSettings.modeSwipe(getContext()) && inModeSwipeLane(x)) {
                 this.contentSwipePending = true;
                 this.contentSwipeStartX = x;
                 this.contentSwipeStartY = y;
@@ -4122,8 +4128,8 @@ final class PlayerOverlay extends FrameLayout {
             float dx = event.getX() - this.contentSwipeStartX;
             float dy = event.getY() - this.contentSwipeStartY;
             float slop = NativeTheme.dp(getContext(), 12.0f);
-            if (dy <= slop || dy <= Math.abs(dx) * 1.15f) {
-                if (Math.abs(dx) > slop || dy < (-slop)) {
+            if (Math.abs(dy) <= slop || Math.abs(dy) <= Math.abs(dx) * 1.15f) {
+                if (Math.abs(dx) > slop) {
                     this.contentSwipePending = false;
                 }
                 return false;
@@ -4134,7 +4140,7 @@ final class PlayerOverlay extends FrameLayout {
             cancelPortraitStageAnimation();
             this.sidePullLandscape = true;
             this.gestureOffset = slop;
-            this.sidePullProgress = portraitStageProgressFor(dy - this.gestureOffset);
+            this.sidePullProgress = portraitStageProgressFor(Math.abs(dy) - this.gestureOffset);
             applyPortraitStageFraction(this.sidePullProgress);
             return true;
         }
