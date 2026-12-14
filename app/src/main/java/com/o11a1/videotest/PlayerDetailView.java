@@ -49,6 +49,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
     private final TextView danmakuValue;
     private final TextView dateLabel;
     private final TextView descLabel;
+    private final LoadingSkeletonView descSkeleton;
     private boolean destroyed;
     private long detailAid;
     private String detailBvid;
@@ -66,6 +67,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
     private final Map<Long, List<VideoItem>> latestPools;
     private final View latestSection;
     private final LinearLayout latestStack;
+    private final LoadingSkeletonView latestSkeleton;
     private long likeCount;
     private final ImageView likeIcon;
     private boolean likeOn;
@@ -83,6 +85,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
     private final Map<Long, List<VideoItem>> popularPools;
     private final View popularSection;
     private final LinearLayout popularStack;
+    private final LoadingSkeletonView popularSkeleton;
     private int quality;
     private final TextView qualityValue;
     private final List<VideoItem> relatedFallback;
@@ -422,6 +425,9 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         this.shareLabel.setText("分享");
         this.shareLabel.setTextSize(2, 11.0f);
         this.shareLabel.setTypeface(NativeTheme.titleTypeface());
+        this.likeValue.setText("点赞");
+        this.coinValue.setText("投币");
+        this.favValue.setText("收藏");
         this.qualityValue = new TextView(context);
         this.danmakuValue = new TextView(context);
         this.loopValue = new TextView(context);
@@ -437,8 +443,14 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         this.descLabel.setTextColor(NativeTheme.secondary(context));
         this.descLabel.setTextSize(2, 14.0f);
         NativeTheme.applyIosLineHeight(this.descLabel, 22.0f);
+        this.descSkeleton = new LoadingSkeletonView(context);
+        this.descSkeleton.setMode(LoadingSkeletonView.MODE_TEXT);
+        descCard.addView(this.descSkeleton, new LinearLayout.LayoutParams(-1, -2));
         descCard.addView(this.descLabel, new LinearLayout.LayoutParams(-1, -2));
-        this.descLabel.setText((item.desc == null || item.desc.isEmpty()) ? "暂无简介" : item.desc);
+        boolean hasDesc = item.desc != null && !item.desc.isEmpty();
+        this.descLabel.setText(hasDesc ? item.desc : "暂无简介");
+        this.descLabel.setVisibility(hasDesc ? 0 : 8);
+        this.descSkeleton.setVisibility(hasDesc ? 8 : 0);
         LinearLayout latestSectionBox = new LinearLayout(context);
         latestSectionBox.setOrientation(1);
         LinearLayout.LayoutParams latestParams = new LinearLayout.LayoutParams(-1, -2);
@@ -449,6 +461,10 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         this.latestStack = new LinearLayout(context);
         this.latestStack.setOrientation(1);
         latestSectionBox.addView(this.latestStack);
+        this.latestSkeleton = new LoadingSkeletonView(context);
+        this.latestSkeleton.setMode(LoadingSkeletonView.MODE_ROWS);
+        this.latestSkeleton.setRowCount(3);
+        this.latestStack.addView(this.latestSkeleton, new LinearLayout.LayoutParams(-1, -2));
         this.latestSection = latestSectionBox;
         this.latestSection.setVisibility(8);
         LinearLayout popularSectionBox = new LinearLayout(context);
@@ -460,6 +476,10 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         this.popularStack = new LinearLayout(context);
         this.popularStack.setOrientation(1);
         popularSectionBox.addView(this.popularStack);
+        this.popularSkeleton = new LoadingSkeletonView(context);
+        this.popularSkeleton.setMode(LoadingSkeletonView.MODE_ROWS);
+        this.popularSkeleton.setRowCount(3);
+        this.popularStack.addView(this.popularSkeleton, new LinearLayout.LayoutParams(-1, -2));
         this.popularSection = popularSectionBox;
         this.popularSection.setVisibility(8);
         this.heroMeta.setText(metaLine(item.pubdate, item.bvid, item.duration));
@@ -757,7 +777,16 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$loadDetail$7(JSONObject value) {
-        if (this.destroyed || value == null || !value.optBoolean("ok", false)) {
+        if (this.destroyed) {
+            return;
+        }
+        if (value == null || !value.optBoolean("ok", false)) {
+            if (this.descSkeleton.getVisibility() == 0) {
+                this.descSkeleton.stop();
+                this.descSkeleton.setVisibility(8);
+                this.descLabel.setText("简介加载失败");
+                this.descLabel.setVisibility(0);
+            }
             return;
         }
         applyDetail(value);
@@ -774,10 +803,13 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         }
         String strOptString = value.optString("desc", "");
         String desc2 = strOptString;
-        if (!strOptString.isEmpty()) {
-            this.descLabel.setText(desc2);
+        this.descLabel.setText(desc2.isEmpty() ? "暂无简介" : desc2);
+        if (!desc2.isEmpty()) {
             this.item.desc = desc2;
         }
+        this.descSkeleton.stop();
+        this.descSkeleton.setVisibility(8);
+        this.descLabel.setVisibility(0);
         String strOptString2 = value.optString("pic", "");
         String pic2 = strOptString2;
         if (!strOptString2.isEmpty()) {
@@ -884,6 +916,10 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
                 loadOwnerVideos(owner2.mid, "click", false);
             }
             this.pendingOwnerRequests = this.owners.size() * 2;
+            this.latestSection.setVisibility(0);
+            this.popularSection.setVisibility(0);
+            this.latestSkeleton.start();
+            this.popularSkeleton.start();
             loadRelatedFallback();
         }
         if (value.has("followed") && this.item.mid > 0) {
@@ -1140,6 +1176,8 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         List<VideoItem> popular = pickPopular(latest, seen);
         populate(this.latestStack, latest);
         populate(this.popularStack, popular);
+        this.latestSkeleton.stop();
+        this.popularSkeleton.stop();
         this.latestSection.setVisibility(latest.isEmpty() ? 8 : 0);
         this.popularSection.setVisibility(popular.isEmpty() ? 8 : 0);
     }
@@ -1727,6 +1765,9 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
     void destroy() {
         this.destroyed = true;
         FollowStore.removeListener(this);
+        this.descSkeleton.stop();
+        this.latestSkeleton.stop();
+        this.popularSkeleton.stop();
         this.ownerDeck.destroy();
         if (this.favoriteDrawer != null) {
             this.favoriteDrawer.dismiss();

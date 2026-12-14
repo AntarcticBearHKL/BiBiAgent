@@ -13,6 +13,12 @@ import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Account, community, PGC and live APIs used by the native UI. */
@@ -31,7 +37,19 @@ final class BiliExtras {
     private String cachedWbiKey = "";
     private long cachedWbiAt = 0;
     private static final TtlCache<String, JSONObject> dynamicCache = new TtlCache<>(75_000L, 8);
+    private static final TtlCache<String, JSONObject> videoInfoCache = new TtlCache<>(20_000L, 6);
+    private static final TtlCache<String, JSONObject> relatedCache = new TtlCache<>(60_000L, 6);
+    private static final ExecutorService detailPool = Executors.newFixedThreadPool(2, new ThreadFactory() {
+        @Override // java.util.concurrent.ThreadFactory
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "o11a1-detail");
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
     private final Map<String, Object> dynamicFlights = new HashMap<>();
+    private final Map<String, Object> videoInfoFlights = new HashMap<>();
+    private final Map<String, Object> relatedFlights = new HashMap<>();
     private final AtomicBoolean dynamicPrefetching = new AtomicBoolean();
 
     BiliExtras(CookieStore cookies, BiliApi api) {
@@ -1229,7 +1247,59 @@ final class BiliExtras {
     }
 
     JSONObject videoInfo(String bvid) {
+        String key = bvid == null ? "" : bvid.trim();
+        if (key.isEmpty()) {
+            return error(new IllegalArgumentException("missing bvid"));
+        }
+        JSONObject cached = videoInfoCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        Object flight;
+        synchronized (this.videoInfoFlights) {
+            flight = this.videoInfoFlights.get(key);
+            if (flight == null) {
+                flight = new Object();
+                this.videoInfoFlights.put(key, flight);
+            }
+        }
+        synchronized (flight) {
+            try {
+                JSONObject again = videoInfoCache.get(key);
+                if (again != null) {
+                    return again;
+                }
+                JSONObject out = videoInfoNetwork(key);
+                if (out != null && out.optBoolean("ok", false)) {
+                    videoInfoCache.put(key, out);
+                }
+                return out;
+            } finally {
+                synchronized (this.videoInfoFlights) {
+                    if (this.videoInfoFlights.get(key) == flight) {
+                        this.videoInfoFlights.remove(key);
+                    }
+                }
+            }
+        }
+    }
+
+    private JSONObject videoInfoNetwork(String bvid) {
         JSONObject out = new JSONObject();
+        FutureTask<JSONObject> relationTask = null;
+        if (cookies.loggedIn()) {
+            relationTask = new FutureTask<>(new Callable<JSONObject>() {
+                @Override // java.util.concurrent.Callable
+                public JSONObject call() {
+                    try {
+                        return fetch("https://api.bilibili.com/x/web-interface/archive/relation?bvid=" + bvid);
+                    } catch (Throwable ignored) {
+                        return null;
+                    }
+                }
+            });
+            detailPool.execute(relationTask);
+        }
         try {
             JSONObject data = fetch("https://api.bilibili.com/x/web-interface/view?bvid=" + bvid)
                 .optJSONObject("data");
@@ -1297,17 +1367,6 @@ final class BiliExtras {
             }
             row.put("owners", ownerList);
             row.put("like", stat == null ? 0 : stat.optLong("like", 0));
-            if (cookies.loggedIn()) {
-                try {
-                    JSONObject relation = fetch("https://api.bilibili.com/x/relation?fid="
-                        + (owner == null ? 0 : owner.optLong("mid", 0))).optJSONObject("data");
-                    if (relation != null) {
-                        int attribute = relation.optInt("attribute", 0);
-                        row.put("followed",
-                            attribute == 2 || attribute == 6 || attribute == 128);
-                    }
-                } catch (Throwable ignored) {}
-            }
             if (stat != null) {
                 JSONObject s = new JSONObject();
                 s.put("view", stat.optLong("view", 0));
@@ -1333,11 +1392,12 @@ final class BiliExtras {
                 }
             }
             row.put("pages", pageItems);
-            long aid = data.optLong("aid", 0);
-            if (cookies.loggedIn()) {
+            if (relationTask != null) {
                 try {
-                    JSONObject relation = fetch("https://api.bilibili.com/x/web-interface/archive/relation?bvid=" + bvid)
-                        .optJSONObject("data");
+                    JSONObject relation = relationTask.get(6, TimeUnit.SECONDS);
+                    if (relation != null) {
+                        relation = relation.optJSONObject("data");
+                    }
                     if (relation != null && relation.optJSONObject("relation") != null) {
                         relation = relation.optJSONObject("relation");
                     }
@@ -1349,37 +1409,6 @@ final class BiliExtras {
                     }
                 } catch (Throwable ignored) {}
             }
-            if (cookies.loggedIn() && aid > 0) {
-                try {
-                    long folderMid = accountMid();
-                    if (folderMid > 0) {
-                        JSONObject folderJson = fetch(
-                            "https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid="
-                                + folderMid + "&type=2&rid=" + aid);
-                        JSONObject folderData = folderJson.optJSONObject("data");
-                        JSONArray list = folderData == null ? null
-                            : folderData.optJSONArray("list");
-                        JSONArray folders = new JSONArray();
-                        boolean anyFaved = false;
-                        if (list != null) {
-                            for (int i = 0; i < list.length(); i += 1) {
-                                JSONObject folder = list.optJSONObject(i);
-                                if (folder == null) continue;
-                                boolean faved = folder.optInt("fav_state", 0) == 1;
-                                JSONObject item = new JSONObject();
-                                item.put("id", folder.optLong("id", 0));
-                                item.put("title", folder.optString("title", "收藏夹"));
-                                item.put("count", folder.optInt("media_count", 0));
-                                item.put("faved", faved);
-                                folders.put(item);
-                                anyFaved = anyFaved || faved;
-                            }
-                        }
-                        row.put("favoriteFolders", folders);
-                        if (anyFaved) row.put("faved", true);
-                    }
-                } catch (Throwable ignored) {}
-            }
             out = row;
         } catch (Throwable error) {
             out = error(error);
@@ -1388,6 +1417,44 @@ final class BiliExtras {
     }
 
     JSONObject related(String bvid) {
+        String key = bvid == null ? "" : bvid.trim();
+        if (key.isEmpty()) {
+            return error(new IllegalArgumentException("missing bvid"));
+        }
+        JSONObject cached = relatedCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        Object flight;
+        synchronized (this.relatedFlights) {
+            flight = this.relatedFlights.get(key);
+            if (flight == null) {
+                flight = new Object();
+                this.relatedFlights.put(key, flight);
+            }
+        }
+        synchronized (flight) {
+            try {
+                JSONObject again = relatedCache.get(key);
+                if (again != null) {
+                    return again;
+                }
+                JSONObject out = relatedNetwork(key);
+                if (out != null && out.optBoolean("ok", false)) {
+                    relatedCache.put(key, out);
+                }
+                return out;
+            } finally {
+                synchronized (this.relatedFlights) {
+                    if (this.relatedFlights.get(key) == flight) {
+                        this.relatedFlights.remove(key);
+                    }
+                }
+            }
+        }
+    }
+
+    private JSONObject relatedNetwork(String bvid) {
         JSONObject out = new JSONObject();
         try {
             String id = bvid == null ? "" : bvid.trim();
@@ -1420,6 +1487,7 @@ final class BiliExtras {
 
     JSONObject like(long aid, boolean on) {
         if (!canWrite()) return needLogin("请先登录");
+        videoInfoCache.clear();
         try {
             JSONObject json = post("https://api.bilibili.com/x/web-interface/archive/like",
                 form("aid", String.valueOf(aid), "like", on ? "1" : "2", "csrf", csrf()));
@@ -1431,6 +1499,7 @@ final class BiliExtras {
 
     JSONObject coin(long aid, int count, boolean likeAlso) {
         if (!canWrite()) return needLogin("请先登录");
+        videoInfoCache.clear();
         try {
             JSONObject json = post("https://api.bilibili.com/x/web-interface/coin/add",
                 form("aid", String.valueOf(aid), "multiply", String.valueOf(Math.max(1, Math.min(2, count))),
@@ -1453,6 +1522,7 @@ final class BiliExtras {
 
     JSONObject favorite(long aid, long folderId, boolean on) {
         if (!canWrite()) return needLogin("请先登录");
+        videoInfoCache.clear();
         try {
             long folder = folderId > 0 ? folderId : defaultFolderId();
             if (folder <= 0) return apiFailure(-1, "没有可用的收藏夹");
@@ -1528,6 +1598,7 @@ final class BiliExtras {
 
     JSONObject follow(long mid, boolean on) {
         if (!canWrite()) return needLogin("请先登录");
+        videoInfoCache.clear();
         try {
             JSONObject json = post("https://api.bilibili.com/x/relation/modify",
                 form("fid", String.valueOf(mid), "act", on ? "1" : "2",

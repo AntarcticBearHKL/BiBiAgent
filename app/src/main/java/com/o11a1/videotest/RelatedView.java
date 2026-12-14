@@ -30,6 +30,7 @@ final class RelatedView extends FrameLayout {
     private ContentScrollListener scrollListener;
     private final LinearLayout stack;
     private final TextView status;
+    private final LoadingSkeletonView skeleton;
     private float swipeDownX;
     private float swipeDownY;
     private boolean swipeHorizontal;
@@ -108,6 +109,11 @@ final class RelatedView extends FrameLayout {
         this.status.setTextSize(2, 11.0f);
         this.status.setGravity(17);
         this.status.setPadding(0, NativeTheme.dp(context, 24.0f), 0, 0);
+        this.status.setVisibility(8);
+        this.skeleton = new LoadingSkeletonView(context);
+        this.skeleton.setMode(LoadingSkeletonView.MODE_ROWS);
+        this.skeleton.setRowCount(6);
+        this.stack.addView(this.skeleton, new LinearLayout.LayoutParams(-1, -2));
         this.stack.addView(this.status);
         load(bvid);
     }
@@ -210,13 +216,20 @@ final class RelatedView extends FrameLayout {
             return;
         }
         if (value == null || !value.optBoolean("ok", false)) {
+            this.skeleton.stop();
+            this.stack.removeView(this.skeleton);
             this.status.setText(value != null ? value.optString("error", "推荐加载失败") : "推荐加载失败");
+            this.status.setVisibility(0);
             return;
         }
+        this.skeleton.stop();
+        this.stack.removeView(this.skeleton);
         this.stack.removeView(this.status);
         JSONArray items = value.optJSONArray("items");
         if (items == null || items.length() == 0) {
             this.status.setText("暂无相关推荐");
+            this.status.setVisibility(0);
+            this.stack.addView(this.status);
             return;
         }
         for (int i = 0; i < items.length(); i++) {
@@ -251,6 +264,7 @@ final class RelatedView extends FrameLayout {
 
     void destroy() {
         this.destroyed = true;
+        this.skeleton.stop();
         this.pool.shutdownNow();
         this.main.removeCallbacksAndMessages(null);
     }
