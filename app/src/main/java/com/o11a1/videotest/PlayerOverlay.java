@@ -1034,6 +1034,7 @@ final class PlayerOverlay extends FrameLayout {
                 PlayerOverlay.this.poster.setVisibility(8);
                 PlayerOverlay.this.hideLoading();
                 PlayerOverlay.this.updatePlayState(PlayerOverlay.this.engine.isPlaying());
+                PlayerOverlay.this.requestDanmakuFrameRate();
                 Log.i("O11A1Start", "open to first frame +" + (System.currentTimeMillis() - PlayerOverlay.this.openedAt) + "ms");
             }
 
@@ -4278,6 +4279,18 @@ final class PlayerOverlay extends FrameLayout {
                 java.lang.reflect.Method method = host.getWindow().getClass()
                     .getMethod("setFrameRate", float.class, int.class);
                 method.invoke(host.getWindow(), Float.valueOf(120.0f), Integer.valueOf(1));
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            View surfaceView = this.engine.videoSurface();
+            if (surfaceView instanceof android.view.SurfaceView) {
+                android.view.Surface surface = ((android.view.SurfaceView) surfaceView).getHolder().getSurface();
+                if (surface != null && surface.isValid()) {
+                    java.lang.reflect.Method method = surface.getClass()
+                        .getMethod("setFrameRate", float.class, int.class);
+                    method.invoke(surface, Float.valueOf(120.0f), Integer.valueOf(1));
+                }
             }
         } catch (Throwable ignored) {
         }
