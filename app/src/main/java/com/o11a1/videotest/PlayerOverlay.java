@@ -4,10 +4,8 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
@@ -101,10 +99,13 @@ final class PlayerOverlay extends FrameLayout {
     private final ImageView coverBackdrop;
     private long currentPageCid;
     private final DanmakuView danmaku;
-    private AlertDialog danmakuDialog;
     private final TextView danmakuError;
-    private long danmakuErrorAt;
-    private long danmakuErrorCid;
+    private final Runnable danmakuErrorHide = new Runnable() {
+        @Override // java.lang.Runnable
+        public void run() {
+            PlayerOverlay.this.danmakuError.setVisibility(8);
+        }
+    };
     private boolean danmakuLogHidden;
     private final List<String> danmakuLogLines;
     private final LinearLayout danmakuLogPanel;
@@ -273,8 +274,6 @@ final class PlayerOverlay extends FrameLayout {
         this.twoFingerTracking = false;
         this.multiTouchGesture = false;
         this.twoFingerStartY = 0.0f;
-        this.danmakuErrorCid = 0L;
-        this.danmakuErrorAt = 0L;
         this.cidResolveScheduled = false;
         this.cidResolveInFlight = false;
         this.cidResolveAttempts = 0;
@@ -1154,15 +1153,17 @@ final class PlayerOverlay extends FrameLayout {
     public /* synthetic */ void lambda$new$5(String message) {
         final PlayerOverlay f$0 = PlayerOverlay.this;
         appendDanmakuLog("错误：" + message);
-        this.danmakuError.setText(message);
-        this.danmakuError.setVisibility(0);
-        this.danmakuError.bringToFront();
-        showDanmakuErrorDialog(message);
+        if (this.danmaku.hasItems()) {
+            appendDanmakuLog("弹幕已加载，忽略错误提示");
+            return;
+        }
+        showDanmakuFailure(message);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$new$6() {
         final PlayerOverlay f$0 = PlayerOverlay.this;
+        this.danmakuError.removeCallbacks(this.danmakuErrorHide);
         this.danmakuError.setVisibility(8);
         this.cidResolveAttempts = 0;
         this.cidResolveScheduled = false;
@@ -1172,9 +1173,8 @@ final class PlayerOverlay extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$new$7() {
         final PlayerOverlay f$0 = PlayerOverlay.this;
+        this.danmakuError.removeCallbacks(this.danmakuErrorHide);
         this.danmakuError.setVisibility(8);
-        this.danmakuErrorCid = 0L;
-        this.danmakuErrorAt = 0L;
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -2628,7 +2628,7 @@ final class PlayerOverlay extends FrameLayout {
         this.cidResolveAttempts = 0;
         this.cidResolveScheduled = false;
         this.missingCidReported = false;
-        this.danmakuErrorCid = 0L;
+        this.danmakuError.removeCallbacks(this.danmakuErrorHide);
         this.danmakuError.setVisibility(8);
         if (this.item.cid > 0) {
             this.danmaku.retry();
@@ -2755,55 +2755,19 @@ final class PlayerOverlay extends FrameLayout {
         }
         this.missingCidReported = true;
         appendDanmakuLog("错误：暂时无法解析视频 CID");
-        this.danmakuError.setText("弹幕未能加载：暂时无法解析视频 CID\n请检查网络后重试");
-        this.danmakuError.setVisibility(0);
-        this.danmakuError.bringToFront();
-        showDanmakuErrorDialog("弹幕未能加载：暂时无法解析视频 CID\n请检查网络后重试");
+        showDanmakuFailure("弹幕未能加载：暂时无法解析视频 CID");
     }
 
-    private void showDanmakuErrorDialog(String message) {
+    private void showDanmakuFailure(String message) {
         if (this.live || !this.danmakuOn || getContext() == null) {
             return;
         }
-        long now = System.currentTimeMillis();
-        if (this.item.cid == this.danmakuErrorCid && now - this.danmakuErrorAt < 8000) {
-            return;
-        }
-        if (this.danmakuDialog != null && this.danmakuDialog.isShowing()) {
-            return;
-        }
-        this.danmakuErrorCid = this.item.cid;
-        this.danmakuErrorAt = now;
-        try {
-            this.danmakuDialog = new AlertDialog.Builder(getContext()).setTitle("弹幕加载失败").setMessage(message).setPositiveButton("重试", new DialogInterface.OnClickListener() {
-        final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay$$ExternalSyntheticLambda49
-                @Override // android.content.DialogInterface.OnClickListener
-                public final void onClick(DialogInterface dialogInterface, int i) {
-                    this.f$0.lambda$showDanmakuErrorDialog$27(dialogInterface, i);
-                }
-            }).setNegativeButton("关闭", (DialogInterface.OnClickListener) null).create();
-            this.danmakuDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-        final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay$$ExternalSyntheticLambda50
-                @Override // android.content.DialogInterface.OnDismissListener
-                public final void onDismiss(DialogInterface dialogInterface) {
-                    this.f$0.lambda$showDanmakuErrorDialog$28(dialogInterface);
-                }
-            });
-            this.danmakuDialog.show();
-            NativeTheme.excludeSystemEdgeGestures(this.danmakuDialog);
-        } catch (Throwable th) {
-            this.danmakuDialog = null;
-        }
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$showDanmakuErrorDialog$27(DialogInterface dialog, int which) {
-        retryDanmaku();
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$showDanmakuErrorDialog$28(DialogInterface dialog) {
-        this.danmakuDialog = null;
+        String text = message == null || message.length() == 0 ? "弹幕加载失败" : message;
+        this.danmakuError.setText(text + "\n轻点重试");
+        this.danmakuError.setVisibility(0);
+        this.danmakuError.bringToFront();
+        this.danmakuError.removeCallbacks(this.danmakuErrorHide);
+        this.danmakuError.postDelayed(this.danmakuErrorHide, 7000L);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -4609,6 +4573,7 @@ final class PlayerOverlay extends FrameLayout {
         this.destroyed = true;
         this.progressTicking = false;
         Choreographer.getInstance().removeFrameCallback(this.progressTicker);
+        this.danmakuError.removeCallbacks(this.danmakuErrorHide);
         saveProgress();
         stopLiveChat();
         if (this.detailView != null) {
@@ -4619,10 +4584,6 @@ final class PlayerOverlay extends FrameLayout {
         }
         if (this.relatedView != null) {
             this.relatedView.destroy();
-        }
-        if (this.danmakuDialog != null) {
-            this.danmakuDialog.dismiss();
-            this.danmakuDialog = null;
         }
         Log.i("O11A1Back", "destroy child views");
         this.danmaku.destroy();

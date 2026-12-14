@@ -249,6 +249,10 @@ final class DanmakuView extends FrameLayout {
         this.onEmpty = value;
     }
 
+    boolean hasItems() {
+        return !this.items.isEmpty();
+    }
+
     void setOnTrace(TraceListener value) {
         this.onTrace = value;
     }
