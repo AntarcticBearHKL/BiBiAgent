@@ -445,6 +445,36 @@ final class MessagesView extends FrameLayout {
         return row;
     }
 
+    void openConversation(long talkerId, String name, String face) {
+        if (talkerId <= 0) {
+            return;
+        }
+        DmSession session = null;
+        for (DmSession row : this.sessions) {
+            if (row.talkerId == talkerId) {
+                session = row;
+                break;
+            }
+        }
+        if (session == null) {
+            session = new DmSession();
+            session.talkerId = talkerId;
+            session.name = name == null ? "" : name;
+            session.face = face == null ? "" : face;
+            session.preview = "";
+        } else {
+            if (name != null && !name.isEmpty()) {
+                session.name = name;
+            }
+            if (face != null && !face.isEmpty()) {
+                session.face = face;
+            }
+        }
+        this.tab = TAB_DM;
+        updateTabs();
+        openThread(session);
+    }
+
     private void openThread(DmSession session) {
         if (session == null || session.talkerId <= 0) {
             return;
@@ -876,6 +906,16 @@ final class MessagesView extends FrameLayout {
                         session.preview = text;
                         session.atTime = temp.timestamp;
                         session.unread = 0;
+                        boolean exists = false;
+                        for (DmSession row : MessagesView.this.sessions) {
+                            if (row.talkerId == session.talkerId) {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        if (!exists) {
+                            MessagesView.this.sessions.add(0, session);
+                        }
                         MessagesView.this.updateTabs();
                     }
                 });

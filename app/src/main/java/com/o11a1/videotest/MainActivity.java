@@ -1103,6 +1103,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                     this.f$0.lambda$openProfile$18(videoItem, view2);
                 }
             }, new MainActivity$$ExternalSyntheticLambda21(this));
+            view.setOnMessage(new VideoListView.OnMessage() {
+                @Override // com.o11a1.videotest.VideoListView.OnMessage
+                public void open(long mid2, String name, String face) {
+                    MainActivity.this.openProfileConversation(mid2, name, face);
+                }
+            });
             FrameLayout holder = new FrameLayout(this);
             holder.setBackgroundColor(NativeTheme.background(this));
             holder.addView(view, new FrameLayout.LayoutParams(-1, -1));
@@ -1286,7 +1292,21 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.feed.onResumeFeed();
     }
 
+    private void openProfileConversation(long mid, String name, String face) {
+        if (this.profileDialog != null) {
+            this.profileDialog.dismiss();
+        }
+        openMessagesView(mid, name, face);
+        if (this.overlay != null) {
+            this.overlay.pauseForProfile();
+        }
+    }
+
     private void openMessagesView() {
+        openMessagesView(0L, "", "");
+    }
+
+    private void openMessagesView(long talkerId, String name, String face) {
         if (this.messagesView != null) {
             this.root.removeView(this.messagesView);
             this.messagesView.destroy();
@@ -1317,6 +1337,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.feed.onPauseFeed();
         }
         refreshHomeStatusBar();
+        if (talkerId > 0) {
+            view.openConversation(talkerId, name, face);
+        }
     }
 
     private void closeMessagesView() {
@@ -1334,6 +1357,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         refreshHomeStatusBar();
         if (this.feed != null && this.currentView == this.feed) {
             this.feed.onResumeFeed();
+        }
+        if (this.overlay != null) {
+            this.overlay.resumeAfterProfile();
         }
     }
 

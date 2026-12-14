@@ -45,10 +45,13 @@ final class VideoListView extends FrameLayout {
     private final ImageView spaceAvatar;
     private final TextView spaceFans;
     private final TextView spaceFollow;
+    private final TextView spaceMessage;
     private boolean spaceFollowBusy;
     private boolean spaceFollowRequested;
     private long spaceFollower;
     private boolean spaceFollowing;
+    private String spaceFaceUrl = "";
+    private OnMessage onMessage;
     private final FrameLayout spaceHeader;
     private boolean spaceHeaderShown;
     private final TextView spaceName;
@@ -65,6 +68,14 @@ final class VideoListView extends FrameLayout {
 
     interface OnOpen {
         void open(VideoItem videoItem, View view);
+    }
+
+    interface OnMessage {
+        void open(long mid, String name, String face);
+    }
+
+    void setOnMessage(OnMessage value) {
+        this.onMessage = value;
     }
 
     VideoListView(Context context, BiliExtras extras, Mode mode, long mid, final OnOpen onOpen, final Runnable onLogin) {
@@ -127,7 +138,7 @@ final class VideoListView extends FrameLayout {
             info.setOrientation(1);
             FrameLayout.LayoutParams infoParams = new FrameLayout.LayoutParams(-1, -2);
             infoParams.leftMargin = NativeTheme.dp(context, 88.0f);
-            infoParams.rightMargin = NativeTheme.dp(context, 104.0f);
+            infoParams.rightMargin = NativeTheme.dp(context, 154.0f);
             infoParams.gravity = 8388627;
             this.spaceHeader.addView(info, infoParams);
             this.spaceName = new TextView(context);
@@ -166,10 +177,7 @@ final class VideoListView extends FrameLayout {
             this.spaceFollow.setTextSize(2, 11.5f);
             this.spaceFollow.setTypeface(NativeTheme.titleTypeface());
             this.spaceFollow.setGravity(17);
-            this.spaceFollow.setPadding(NativeTheme.dp(context, 15.0f), 0, NativeTheme.dp(context, 15.0f), 0);
-            FrameLayout.LayoutParams followParams = new FrameLayout.LayoutParams(-2, NativeTheme.dp(context, 34.0f));
-            followParams.gravity = 8388629;
-            followParams.rightMargin = NativeTheme.dp(context, 16.0f);
+            this.spaceFollow.setPadding(NativeTheme.dp(context, 13.0f), 0, NativeTheme.dp(context, 13.0f), 0);
             this.spaceFollow.setOnClickListener(new View.OnClickListener() {
         final VideoListView f$0 = VideoListView.this; // from class: com.o11a1.videotest.VideoListView$$ExternalSyntheticLambda0
                 @Override // android.view.View.OnClickListener
@@ -177,7 +185,37 @@ final class VideoListView extends FrameLayout {
                     this.f$0.lambda$new$0(view);
                 }
             });
-            this.spaceHeader.addView(this.spaceFollow, followParams);
+            this.spaceMessage = new TextView(context);
+            this.spaceMessage.setText("私信");
+            this.spaceMessage.setTextSize(2, 11.5f);
+            this.spaceMessage.setTypeface(NativeTheme.titleTypeface());
+            this.spaceMessage.setGravity(17);
+            this.spaceMessage.setPadding(NativeTheme.dp(context, 13.0f), 0, NativeTheme.dp(context, 13.0f), 0);
+            this.spaceMessage.setTextColor(NativeTheme.foreground(context));
+            GradientDrawable messageBg = NativeTheme.rounded(NativeTheme.isDark(context) ? 352321535 : 218103808, NativeTheme.dp(context, 18.0f));
+            messageBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.5f)), NativeTheme.hairline(context));
+            this.spaceMessage.setBackground(messageBg);
+            this.spaceMessage.setOnClickListener(new View.OnClickListener() {
+                @Override // android.view.View.OnClickListener
+                public void onClick(View view) {
+                    Haptics.tap(view);
+                    if (VideoListView.this.onMessage != null) {
+                        String name = VideoListView.this.spaceName == null ? "" : VideoListView.this.spaceName.getText().toString();
+                        VideoListView.this.onMessage.open(VideoListView.this.mid, name, VideoListView.this.spaceFaceUrl);
+                    }
+                }
+            });
+            LinearLayout spaceActions = new LinearLayout(context);
+            spaceActions.setOrientation(0);
+            spaceActions.setGravity(17);
+            FrameLayout.LayoutParams actionsParams = new FrameLayout.LayoutParams(-2, NativeTheme.dp(context, 34.0f));
+            actionsParams.gravity = 8388629;
+            actionsParams.rightMargin = NativeTheme.dp(context, 16.0f);
+            this.spaceHeader.addView(spaceActions, actionsParams);
+            LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(-2, -1);
+            messageParams.rightMargin = NativeTheme.dp(context, 8.0f);
+            spaceActions.addView(this.spaceMessage, messageParams);
+            spaceActions.addView(this.spaceFollow, new LinearLayout.LayoutParams(-2, -1));
             updateSpaceFollowStyle();
         } else {
             this.spaceHeader = null;
@@ -188,6 +226,7 @@ final class VideoListView extends FrameLayout {
             this.spaceSign = null;
             this.spaceFans = null;
             this.spaceFollow = null;
+            this.spaceMessage = null;
         }
         this.list = new RecyclerView(context);
         this.list.setLayoutManager(new LinearLayoutManager(context));
@@ -483,6 +522,7 @@ final class VideoListView extends FrameLayout {
         if (name.isEmpty() && face.isEmpty() && sign.isEmpty() && follower <= 0) {
             return;
         }
+        this.spaceFaceUrl = face;
         this.spaceFollower = follower;
         this.spaceName.setText(name.isEmpty() ? "UP 主" : name);
         this.spaceUid.setText("UID " + this.mid);
