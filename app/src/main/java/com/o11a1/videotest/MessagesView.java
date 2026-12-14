@@ -308,7 +308,8 @@ final class MessagesView extends FrameLayout {
                         }
                         MessagesView.this.applySessions(MessagesView.this.parseSessions(value));
                         MessagesView.this.updateTabs();
-                        if (MessagesView.this.tab == TAB_DM && MessagesView.this.thread == null) {
+                        if (MessagesView.this.tab == TAB_DM && MessagesView.this.thread == null
+                            && (!silent || MessagesView.this.sessions.isEmpty())) {
                             MessagesView.this.renderSessionList();
                         }
                     }
@@ -448,9 +449,11 @@ final class MessagesView extends FrameLayout {
         if (session == null || session.talkerId <= 0) {
             return;
         }
+        final long talker = session.talkerId;
         this.thread = session;
         this.tab = TAB_DM;
         updateTabs();
+        this.sending = false;
         this.threadMessages.clear();
         this.threadHasMore = false;
         this.minSeqno = 0L;
@@ -461,7 +464,7 @@ final class MessagesView extends FrameLayout {
         this.pool.execute(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
-                final JSONObject value = MessagesView.this.extras.dmMessages(MessagesView.this.thread.talkerId, 0L);
+                final JSONObject value = MessagesView.this.extras.dmMessages(talker, 0L);
                 MessagesView.this.main.post(new Runnable() {
                     @Override // java.lang.Runnable
                     public void run() {
@@ -470,6 +473,10 @@ final class MessagesView extends FrameLayout {
                         }
                         MessagesView.this.threadLoading = false;
                         if (value == null || !value.optBoolean("ok", false)) {
+                            if (value != null && value.optBoolean("needLogin", false)) {
+                                MessagesView.this.renderLogin();
+                                return;
+                            }
                             MessagesView.this.renderThread(false);
                             if (MessagesView.this.threadStack != null) {
                                 MessagesView.this.threadStack.addView(chatError(value == null ? "私信加载失败" : value.optString("error", "私信加载失败")));
@@ -483,7 +490,9 @@ final class MessagesView extends FrameLayout {
                         long latest = 0L;
                         for (DmMessage message : rows) latest = Math.max(latest, message.timestamp);
                         MessagesView.this.markRead(MessagesView.this.thread, latest);
-                        MessagesView.this.thread.unread = 0;
+                        if (MessagesView.this.thread != null) {
+                            MessagesView.this.thread.unread = 0;
+                        }
                         MessagesView.this.updateTabs();
                         MessagesView.this.renderThread(true);
                     }
@@ -839,11 +848,14 @@ final class MessagesView extends FrameLayout {
                 MessagesView.this.main.post(new Runnable() {
                     @Override // java.lang.Runnable
                     public void run() {
-                        MessagesView.this.sending = false;
-                        MessagesView.this.updateSendState();
                         if (MessagesView.this.destroyed) {
                             return;
                         }
+                        if (MessagesView.this.thread != session) {
+                            return;
+                        }
+                        MessagesView.this.sending = false;
+                        MessagesView.this.updateSendState();
                         if (value == null || !value.optBoolean("ok", false)) {
                             for (int i = MessagesView.this.threadMessages.size() - 1; i >= 0; i -= 1) {
                                 if (MessagesView.this.threadMessages.get(i).seqno == tempSeqno) {
@@ -896,6 +908,7 @@ final class MessagesView extends FrameLayout {
     private void closeThread(boolean rerender) {
         this.thread = null;
         this.threadRequest += 1;
+        this.sending = false;
         this.threadMessages.clear();
         this.threadHasMore = false;
         this.minSeqno = 0L;
@@ -1607,6 +1620,8 @@ final class MessagesView extends FrameLayout {
             renderLogin();
             return;
         }
+        main.removeCallbacks(this.sessionSync);
+        main.postDelayed(this.sessionSync, 45000L);
         loadUnread();
         if (this.tab == TAB_DM) {
             if (this.thread != null) openThread(this.thread);
