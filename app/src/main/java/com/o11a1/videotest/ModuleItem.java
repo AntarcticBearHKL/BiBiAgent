@@ -24,7 +24,6 @@ final class ModuleItem {
     long mid = 0;
     long seasonId = 0;
     long epId = 0;
-    long roomId = 0;
     long time = 0;
     long play = 0;
     String playText = "";
@@ -34,7 +33,6 @@ final class ModuleItem {
     enum Kind {
         VIDEO,
         SEASON,
-        LIVE,
         MESSAGE,
         EPISODE
     }
@@ -70,19 +68,6 @@ final class ModuleItem {
         item.owner = "番剧";
         item.meta = json.optString("meta", "");
         item.badge = json.optString("badge", "");
-        return item;
-    }
-
-    static ModuleItem fromLive(JSONObject json) {
-        ModuleItem item = new ModuleItem();
-        item.kind = Kind.LIVE;
-        item.roomId = json.optLong("roomId", 0L);
-        item.title = json.optString("title", "直播");
-        item.pic = json.optString("pic", "");
-        item.owner = json.optString("owner", "主播");
-        item.meta = json.optString("meta", item.owner);
-        item.duration = "LIVE";
-        item.badge = json.optString("area", "");
         return item;
     }
 
@@ -144,9 +129,7 @@ final class ModuleItem {
         video.play = this.play;
         video.playText = this.playText;
         video.pubdate = this.pubdate;
-        video.roomId = this.roomId;
         video.epId = this.epId;
-        video.live = this.kind == Kind.LIVE;
         video.progressSec = this.progressSec;
         return video;
     }
@@ -162,9 +145,7 @@ final class ModuleItem {
         request.cid = this.cid;
         request.mid = this.mid;
         request.epId = this.epId;
-        request.roomId = this.roomId;
         request.progressSec = this.progressSec;
-        request.live = this.kind == Kind.LIVE;
         request.pgc = this.kind == Kind.EPISODE;
         return request;
     }

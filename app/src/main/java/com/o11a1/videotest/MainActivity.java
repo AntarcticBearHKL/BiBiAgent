@@ -578,9 +578,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             case "favorites":
                 openHomeModuleView(ModuleView.Type.FAVORITES, "收藏", R.drawable.ic_nav_favorite);
                 break;
-            case "bangumi":
-                openHomeModuleView(ModuleView.Type.BANGUMI, "番剧", R.drawable.ic_nav_bangumi);
-                break;
             case "messages":
                 openMessagesView();
                 break;

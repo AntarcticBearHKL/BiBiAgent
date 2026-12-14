@@ -69,11 +69,11 @@ final class GlassTabBarView extends FrameLayout {
 
     GlassTabBarView(Context context) {
         super(context);
-        this.entryTitles = new String[]{"推荐", "动态", "Agent", "收藏", "番剧", "消息", "稍后", "历史", "设置"};
-        this.entryIds = new String[]{"recommend", "dynamic", "fish", "favorites", "bangumi", "messages", "watch_later", "history", "settings"};
-        this.entryIcons = new int[]{R.drawable.ic_nav_home, R.drawable.ic_nav_dynamic, R.drawable.ic_nav_agent, R.drawable.ic_nav_favorite, R.drawable.ic_nav_bangumi, R.drawable.ic_nav_messages, R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history, R.drawable.ic_nav_settings};
-        this.macaronSoft = new int[]{-603691, -3281955, -2369548, -267834, -337721, -863259, -2234156, -2234156, -4004122};
-        this.macaronDeep = new int[]{-4825736, -11629714, -9476955, -6194126, -5807803, -6137216, -10649774, -10649774, -12219252};
+        this.entryTitles = new String[]{"推荐", "动态", "Agent", "收藏", "消息", "稍后", "历史", "设置"};
+        this.entryIds = new String[]{"recommend", "dynamic", "fish", "favorites", "messages", "watch_later", "history", "settings"};
+        this.entryIcons = new int[]{R.drawable.ic_nav_home, R.drawable.ic_nav_dynamic, R.drawable.ic_nav_agent, R.drawable.ic_nav_favorite, R.drawable.ic_nav_messages, R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history, R.drawable.ic_nav_settings};
+        this.macaronSoft = new int[]{-603691, -3281955, -2369548, -267834, -863259, -2234156, -2234156, -4004122};
+        this.macaronDeep = new int[]{-4825736, -11629714, -9476955, -6194126, -6137216, -10649774, -10649774, -12219252};
         this.separators = new View[this.entryTitles.length - 1];
         this.items = new TabItem[this.entryTitles.length];
         this.compactSlots = new int[this.entryTitles.length];

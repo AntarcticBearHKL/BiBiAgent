@@ -18,9 +18,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.text.SpannableString;
-import android.text.TextUtils;
-import android.text.style.ForegroundColorSpan;
 import android.util.Log;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -153,18 +150,14 @@ final class PlayerOverlay extends FrameLayout {
     private boolean landscapeVolumeChanged;
     private long lastEpisodesRefreshAt;
     private long lastHistoryReportAt;
-    private long lastLiveSeekAt;
     private boolean lastPlaybackPlaying;
     private long lastRenderedProgress;
     private long lastSaveAt;
+    private long lastScrubSeekAt;
     private long lastTapAt;
     private long layoutChangedAt;
     private int layoutGeneration;
     private boolean pipMode;
-    private boolean live;
-    private final LinearLayout liveChat;
-    private LiveChatClient liveChatClient;
-    private final List<String[]> liveMessages;
     private int loadToken;
     private boolean mediaRequested;
     private final TextView loadingDetail;
@@ -290,7 +283,7 @@ final class PlayerOverlay extends FrameLayout {
                 if (!PlayerOverlay.this.progressTicking) {
                     return;
                 }
-                PlayerOverlay.this.renderLiveProgress();
+                PlayerOverlay.this.renderPlaybackProgress();
                 Choreographer.getInstance().postFrameCallback(this);
             }
         };
@@ -308,7 +301,6 @@ final class PlayerOverlay extends FrameLayout {
         this.currentPageCid = 0L;
         this.pagesToken = 0;
         this.warmTabsTries = 0;
-        this.liveMessages = new ArrayList();
         this.selectedTab = 1;
         this.tabLockUntil = 0L;
         this.dockHidden = false;
@@ -325,7 +317,7 @@ final class PlayerOverlay extends FrameLayout {
         this.lastSaveAt = 0L;
         this.lastHistoryReportAt = 0L;
         this.lastEpisodesRefreshAt = 0L;
-        this.lastLiveSeekAt = 0L;
+        this.lastScrubSeekAt = 0L;
         this.touchStartAt = 0L;
         this.touchStartX = 0.0f;
         this.touchStartY = 0.0f;
@@ -353,7 +345,6 @@ final class PlayerOverlay extends FrameLayout {
         this.quickBarVisible = false;
         this.danmakuOn = true;
         this.loopOn = false;
-        this.live = false;
         this.profilePaused = false;
         this.profileWasPlaying = false;
         this.progressSaved = false;
@@ -430,7 +421,6 @@ final class PlayerOverlay extends FrameLayout {
         }
         this.firstFrameRendered = z;
         boolean handoffReady = handoffMedia;
-        this.live = item.roomId > 0;
         int n = (!this.handedOff || handoff.quality <= 0) ? NativeTheme.quality(context) : NativeTheme.clampQuality(handoff.quality);
         this.qualityQn = n;
         if (this.handedOff && handoff.availableQn != null) {
@@ -482,16 +472,6 @@ final class PlayerOverlay extends FrameLayout {
         }
         this.danmaku = new DanmakuView(context, api, this.extras);
         this.videoStage.addView(this.danmaku, new FrameLayout.LayoutParams(-1, -1));
-        this.liveChat = new LinearLayout(context);
-        this.liveChat.setOrientation(1);
-        this.liveChat.setGravity(80);
-        this.liveChat.setVisibility(8);
-        FrameLayout.LayoutParams chatParams = new FrameLayout.LayoutParams(-1, -2);
-        chatParams.gravity = 80;
-        chatParams.leftMargin = NativeTheme.dp(context, 14.0f);
-        chatParams.rightMargin = NativeTheme.dp(context, 14.0f);
-        chatParams.bottomMargin = NativeTheme.dp(context, 112.0f);
-        this.videoStage.addView(this.liveChat, chatParams);
         this.dim = new View(context);
         this.dim.setBackgroundColor(436207616);
         this.dim.setClickable(false);
@@ -1046,7 +1026,7 @@ final class PlayerOverlay extends FrameLayout {
             @Override // com.o11a1.videotest.VideoEngine.Listener
             public void onError(String message) {
                 PlayerOverlay.this.connecting = false;
-                if (!PlayerOverlay.this.live && PlayerOverlay.this.playbackRetry < 1 && !PlayerOverlay.this.closing && !PlayerOverlay.this.destroyed) {
+                if (PlayerOverlay.this.playbackRetry < 1 && !PlayerOverlay.this.closing && !PlayerOverlay.this.destroyed) {
                     PlayerOverlay.this.playbackRetry++;
                     PlayerOverlay.this.forcePlayRefresh = true;
                     PlayerOverlay.this.firstFrameRendered = false;
@@ -1061,9 +1041,9 @@ final class PlayerOverlay extends FrameLayout {
                 PlayerOverlay.this.showError(message + "\n轻点重试");
             }
         });
-        if (!this.live && (!this.handedOff || !handoffReady)) {
+        if (!this.handedOff || !handoffReady) {
             loadQuality(this.qualityQn);
-        } else if (!this.live) {
+        } else {
             this.connecting = false;
             hideLoading();
             if (handoff != null && handoff.durationMs > 0) {
@@ -1072,22 +1052,12 @@ final class PlayerOverlay extends FrameLayout {
                 this.grid.setProgress(handoff.positionMs, handoff.durationMs);
             }
             updatePlayState(this.engine.isPlaying());
-        } else {
-            this.wheel.setVisibility(8);
-            this.grid.setVisibility(8);
-            this.liveChat.setVisibility(0);
-            startLiveChat();
         }
         beginDanmakuLog();
         if (this.handedOff && item.cid > 0) {
-            appendDanmakuLog("信息流交互 CID=" + item.cid);
+            appendDanmakuLog("信息流交接 CID=" + item.cid);
         }
-        if (this.live) {
-            appendDanmakuLog("直播模式，不加载视频弹幕");
-        } else {
-            ensureDanmakuLoaded();
-        }
-        this.tabLockUntil = System.currentTimeMillis() + 700;
+        ensureDanmakuLoaded();        this.tabLockUntil = System.currentTimeMillis() + 700;
         post(new Runnable() {
         final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay$$ExternalSyntheticLambda31
             @Override // java.lang.Runnable
@@ -1783,7 +1753,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public void renderLiveProgress() {
+    private void renderPlaybackProgress() {
         if (this.destroyed || this.closing || this.engine == null || this.scrubbing) {
             return;
         }
@@ -1814,7 +1784,6 @@ final class PlayerOverlay extends FrameLayout {
         this.firstFrameRendered = false;
         this.loadToken++;
         final int token = this.loadToken;
-        final boolean liveRoom = this.item.roomId > 0;
         final boolean forceRefresh = this.forcePlayRefresh;
         this.forcePlayRefresh = false;
         this.connecting = true;
@@ -1824,37 +1793,31 @@ final class PlayerOverlay extends FrameLayout {
         final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay$$ExternalSyntheticLambda48
             @Override // java.lang.Runnable
             public final void run() {
-                this.f$0.lambda$loadQuality$20(liveRoom, qn, forceRefresh, token);
+                this.f$0.lambda$loadQuality$20(qn, forceRefresh, token);
             }
         });
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$loadQuality$20(final boolean liveRoom, int qn, boolean forceRefresh, final int token) {
+    public /* synthetic */ void lambda$loadQuality$20(int qn, boolean forceRefresh, final int token) {
         JSONObject result;
-        if (liveRoom) {
-            result = this.extras.liveRoom(this.item.roomId);
-        } else {
-            try {
-                result = this.item.epId > 0 ? this.extras.playPgc(this.item.epId, this.item.bvid, this.item.cid, qn) : this.api.playQuality(this.item.bvid, this.item.cid, qn, forceRefresh);
-            } catch (Throwable failed) {
-                result = null;
-            }
+        try {
+            result = this.item.epId > 0 ? this.extras.playPgc(this.item.epId, this.item.bvid, this.item.cid, qn) : this.api.playQuality(this.item.bvid, this.item.cid, qn, forceRefresh);
+        } catch (Throwable failed) {
+            result = null;
         }
         final JSONObject value = result;
         this.main.post(new Runnable() {
         final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay$$ExternalSyntheticLambda6
             @Override // java.lang.Runnable
             public final void run() {
-                this.f$0.lambda$loadQuality$19(token, value, liveRoom);
+                this.f$0.lambda$loadQuality$19(token, value);
             }
         });
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$loadQuality$19(int token, JSONObject value, boolean liveRoom) {
-        String str;
-        long startMs;
+    public /* synthetic */ void lambda$loadQuality$19(int token, JSONObject value) {
         int actualQn;
         if (this.destroyed || token != this.loadToken) {
             return;
@@ -1874,18 +1837,13 @@ final class PlayerOverlay extends FrameLayout {
                 return;
             }
             this.connecting = false;
-            if (liveRoom) {
-                str = "无法获取直播地址\n轻点重试";
-            } else {
-                str = "主播放链路失败\n轻点重试";
-            }
-            showError(str);
+            showError("主播放链路失败\n轻点重试");
             return;
         }
         this.networkRetry = 0;
         String url = value.optString("url", value.optString("remote", ""));
         String audio = value.optString(MimeTypes.BASE_TYPE_AUDIO, "");
-        if (!liveRoom && (actualQn = value.optInt("quality", 0)) > 0) {
+        if ((actualQn = value.optInt("quality", 0)) > 0) {
             this.qualityQn = NativeTheme.clampQuality(actualQn);
         }
         JSONArray availableQn = value.optJSONArray("availableQn");
@@ -1908,29 +1866,22 @@ final class PlayerOverlay extends FrameLayout {
         if (url.isEmpty()) {
             return;
         }
-        if (!liveRoom) {
-            long playbackCid = value.optLong(CmcdConfiguration.KEY_CONTENT_ID, 0L);
-            if (playbackCid > 0 && playbackCid != this.item.cid) {
-                Log.i("O11A1", "danmaku cid " + this.item.cid + " -> " + playbackCid + " bvid=" + this.item.bvid);
-                appendDanmakuLog("播放接口返回 CID=" + playbackCid);
-                this.item.cid = playbackCid;
-                this.cidResolveAttempts = 0;
-                this.missingCidReported = false;
-            }
-            if (this.item.cid > 0) {
-                this.danmaku.load(this.item.cid);
-            } else {
-                ensureDanmakuLoaded();
-            }
+        long playbackCid = value.optLong(CmcdConfiguration.KEY_CONTENT_ID, 0L);
+        if (playbackCid > 0 && playbackCid != this.item.cid) {
+            Log.i("O11A1", "danmaku cid " + this.item.cid + " -> " + playbackCid + " bvid=" + this.item.bvid);
+            appendDanmakuLog("播放接口返回 CID=" + playbackCid);
+            this.item.cid = playbackCid;
+            this.cidResolveAttempts = 0;
+            this.missingCidReported = false;
         }
-        long startMs2 = this.initialStartMs;
-        if (this.started && this.engine.player().getDuration() > 0) {
-            startMs2 = this.engine.player().getCurrentPosition();
-        }
-        if (!liveRoom) {
-            startMs = startMs2;
+        if (this.item.cid > 0) {
+            this.danmaku.load(this.item.cid);
         } else {
-            startMs = 0;
+            ensureDanmakuLoaded();
+        }
+        long startMs = this.initialStartMs;
+        if (this.started && this.engine.player().getDuration() > 0) {
+            startMs = this.engine.player().getCurrentPosition();
         }
         Log.i("O11A1Start", "start cid=" + this.item.cid + " at=" + startMs + " started=" + this.started);
         this.mediaRequested = true;
@@ -2033,7 +1984,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void showQualityToolbar() {
-        if (this.live || this.closing || this.destroyed || this.qualityToolbar == null || !isFullscreenStage()) {
+        if (this.closing || this.destroyed || this.qualityToolbar == null || !isFullscreenStage()) {
             return;
         }
         refreshQualityToolbar();
@@ -2068,7 +2019,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private boolean isFullscreenStage() {
-        return !this.live && getWidth() > 0 && getHeight() > 0;
+        return getWidth() > 0 && getHeight() > 0;
     }
 
     private Activity activity() {
@@ -2602,7 +2553,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void retryDanmaku() {
-        if (this.live || !this.danmakuOn || this.destroyed) {
+        if (!this.danmakuOn || this.destroyed) {
             return;
         }
         appendDanmakuLog("手动重试弹幕加载");
@@ -2619,7 +2570,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void ensureDanmakuLoaded() {
-        if (this.live || !this.danmakuOn || this.destroyed) {
+        if (!this.danmakuOn || this.destroyed) {
             return;
         }
         if (this.item.cid > 0) {
@@ -2647,7 +2598,7 @@ final class PlayerOverlay extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$ensureDanmakuLoaded$24() {
         this.cidResolveScheduled = false;
-        if (this.destroyed || this.live || !this.danmakuOn) {
+        if (this.destroyed || !this.danmakuOn) {
             return;
         }
         if (this.item.cid > 0) {
@@ -2660,7 +2611,7 @@ final class PlayerOverlay extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void resolveDanmakuCid() {
-        if (this.destroyed || this.live || !this.danmakuOn || this.cidResolveInFlight) {
+        if (this.destroyed || !this.danmakuOn || this.cidResolveInFlight) {
             return;
         }
         if (this.item.cid > 0) {
@@ -2705,7 +2656,7 @@ final class PlayerOverlay extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$resolveDanmakuCid$25(long cid) {
         this.cidResolveInFlight = false;
-        if (this.destroyed || this.live || !this.danmakuOn) {
+        if (this.destroyed || !this.danmakuOn) {
             return;
         }
         if (this.item.cid > 0) {
@@ -2740,7 +2691,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void showDanmakuFailure(String message) {
-        if (this.live || !this.danmakuOn || getContext() == null) {
+        if (!this.danmakuOn || getContext() == null) {
             return;
         }
         String text = message == null || message.length() == 0 ? "弹幕加载失败" : message;
@@ -3340,11 +3291,11 @@ final class PlayerOverlay extends FrameLayout {
                 if (!this.dragging && !this.pulling && Math.abs(moveDx) > slop && Math.abs(moveDx) > Math.abs(moveDy) * 1.3f) {
                     this.main.removeCallbacks(this.longPressRunnable);
                     this.longPressed = false;
-                    if (!this.live && this.durationMs > 0 && canStartScrub(this.touchStartX)) {
+                    if (this.durationMs > 0 && canStartScrub(this.touchStartX)) {
                         this.dragging = true;
                         beginScrub();
                     }
-                } else if (!this.dragging && !this.pulling && !this.live && !isLandscapeGestureStage() && !inEdgeGestureLane(this.touchStartX) && System.currentTimeMillis() - this.layoutChangedAt > 600L && moveDy > slop * 1.6f && Math.abs(moveDy) > Math.abs(moveDx) * 1.2f) {
+                } else if (!this.dragging && !this.pulling && !isLandscapeGestureStage() && !inEdgeGestureLane(this.touchStartX) && System.currentTimeMillis() - this.layoutChangedAt > 600L && moveDy > slop * 1.6f && Math.abs(moveDy) > Math.abs(moveDx) * 1.2f) {
                     this.main.removeCallbacks(this.longPressRunnable);
                     this.longPressed = false;
                     this.pulling = true;
@@ -3420,7 +3371,7 @@ final class PlayerOverlay extends FrameLayout {
         float fMax = this.durationMs > 0 ? Math.max(0.0f, Math.min(1.0f, ((float) this.engine.player().getCurrentPosition()) / this.durationMs)) : 0.0f;
         this.scrubStartRatio = fMax;
         this.scrubRatio = fMax;
-        this.lastLiveSeekAt = 0L;
+        this.lastScrubSeekAt = 0L;
         this.seekBubble.setVisibility(0);
     }
 
@@ -3437,8 +3388,8 @@ final class PlayerOverlay extends FrameLayout {
         this.grid.setProgress(value, this.durationMs);
         this.seekBubble.setText(formatBubble(value));
         long now = System.currentTimeMillis();
-        if (now - this.lastLiveSeekAt >= 100) {
-            this.lastLiveSeekAt = now;
+        if (now - this.lastScrubSeekAt >= 100) {
+            this.lastScrubSeekAt = now;
             this.engine.seekTo(value);
         }
     }
@@ -3757,7 +3708,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void loadPages() {
-        if (this.live || this.item.roomId > 0 || this.item.bvid == null || this.item.bvid.isEmpty()) {
+        if (this.item.bvid == null || this.item.bvid.isEmpty()) {
             return;
         }
         final int token = this.pagesToken + 1;
@@ -3864,9 +3815,9 @@ final class PlayerOverlay extends FrameLayout {
             @Override // com.o11a1.videotest.EpisodesView.ProgressSource
             public long position(VideoPage page) {
                 if (page.cid == PlayerOverlay.this.currentPageCid && PlayerOverlay.this.firstFrameRendered && PlayerOverlay.this.engine != null) {
-                    long live = PlayerOverlay.this.engine.player().getCurrentPosition();
-                    if (live > 0) {
-                        return live / 1000;
+                    long positionMs = PlayerOverlay.this.engine.player().getCurrentPosition();
+                    if (positionMs > 0) {
+                        return positionMs / 1000;
                     }
                 }
                 return WatchStore.position(page.cid);
@@ -3914,7 +3865,7 @@ final class PlayerOverlay extends FrameLayout {
             this.warmTabsTries++;
             this.main.postDelayed(new PlayerOverlay$$ExternalSyntheticLambda12(this), 160L);
         } else {
-            if (this.live || this.item.roomId > 0 || this.item.bvid.isEmpty()) {
+            if (this.item.bvid.isEmpty()) {
                 return;
             }
             ensureDetail();
@@ -3923,7 +3874,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void prefetchTabData() {
-        if (this.live || this.item.roomId > 0 || this.item.bvid == null || this.item.bvid.isEmpty()) {
+        if (this.item.bvid == null || this.item.bvid.isEmpty()) {
             return;
         }
         final String bvid = this.item.bvid;
@@ -4220,7 +4171,6 @@ final class PlayerOverlay extends FrameLayout {
             this.playButton.setVisibility(8);
             this.poster.setVisibility(8);
             this.danmaku.setVisibility(8);
-            this.liveChat.setVisibility(8);
             this.dim.setVisibility(8);
             this.videoBackdrop.setVisibility(8);
             this.coverBackdrop.setVisibility(8);
@@ -4238,7 +4188,6 @@ final class PlayerOverlay extends FrameLayout {
         this.videoBackdrop.setVisibility(0);
         updateCoverBackdrop(this.landscapeStage);
         this.danmaku.setVisibility(this.danmakuOn ? 0 : 8);
-        this.liveChat.setVisibility(this.live ? 0 : 8);
         updateFullscreenButton();
         setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
     }
@@ -4386,7 +4335,6 @@ final class PlayerOverlay extends FrameLayout {
         Haptics.tap(this);
         this.closing = true;
         saveProgress();
-        stopLiveChat();
         if (this.dismissFromPull) {
             this.engine.stop();
             animateDismiss();
@@ -4605,7 +4553,7 @@ final class PlayerOverlay extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void reportWatchHistory(final int seconds) {
-        if (this.live || this.item.roomId > 0 || this.item.aid <= 0 || this.item.cid <= 0 || seconds < 1) {
+        if (this.item.aid <= 0 || this.item.cid <= 0 || seconds < 1) {
             return;
         }
         final long aid = this.item.aid;
@@ -4639,7 +4587,6 @@ final class PlayerOverlay extends FrameLayout {
         Choreographer.getInstance().removeFrameCallback(this.progressTicker);
         this.danmakuError.removeCallbacks(this.danmakuErrorHide);
         saveProgress();
-        stopLiveChat();
         if (this.detailView != null) {
             this.detailView.destroy();
         }
@@ -4664,95 +4611,4 @@ final class PlayerOverlay extends FrameLayout {
         Log.i("O11A1Back", "destroy done");
     }
 
-    private void startLiveChat() {
-        if (this.liveChatClient != null || this.item.roomId <= 0) {
-            return;
-        }
-        this.liveChatClient = new LiveChatClient();
-        this.pool.execute(new Runnable() {
-        final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay$$ExternalSyntheticLambda19
-            @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.lambda$startLiveChat$44();
-            }
-        });
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$startLiveChat$44() {
-        JSONObject info = this.extras.liveDanmuInfo(this.item.roomId);
-        final String token = info == null ? "" : info.optString("token", "");
-        final String host = info != null ? info.optString("host", "") : "";
-        final int port = info != null ? info.optInt("wssPort", 443) : 443;
-        this.main.post(new Runnable() {
-        final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay$$ExternalSyntheticLambda45
-            @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.lambda$startLiveChat$43(token, host, port);
-            }
-        });
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$startLiveChat$43(String token, String host, int port) {
-        LiveChatClient client;
-        if (this.destroyed || this.closing || token.isEmpty() || host.isEmpty() || (client = this.liveChatClient) == null) {
-            return;
-        }
-        client.connect(this.item.roomId, token, host, port, new LiveChatClient.Listener() {
-        final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.o11a1.videotest.PlayerOverlay.11
-            @Override // com.o11a1.videotest.LiveChatClient.Listener
-            public void onMessage(String user, String text) {
-                PlayerOverlay.this.appendLiveChat(user, text);
-            }
-
-            @Override // com.o11a1.videotest.LiveChatClient.Listener
-            public void onClosed() {
-            }
-        });
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public void appendLiveChat(String user, String text) {
-        if (this.destroyed || text == null || text.isEmpty()) {
-            return;
-        }
-        List<String[]> list = this.liveMessages;
-        String[] strArr = new String[2];
-        strArr[0] = (user == null || user.isEmpty()) ? "观众" : user;
-        strArr[1] = text;
-        list.add(strArr);
-        while (this.liveMessages.size() > 5) {
-            this.liveMessages.remove(0);
-        }
-        renderLiveChat();
-    }
-
-    private void renderLiveChat() {
-        this.liveChat.removeAllViews();
-        for (String[] message : this.liveMessages) {
-            TextView line = new TextView(getContext());
-            String prefix = message[0] + "：";
-            SpannableString value = new SpannableString(prefix + message[1]);
-            value.setSpan(new ForegroundColorSpan(-7355137), 0, prefix.length(), 33);
-            line.setText(value);
-            line.setTextColor(-1);
-            line.setTextSize(2, 11.0f);
-            line.setTypeface(NativeTheme.bodyTypeface());
-            line.setMaxLines(1);
-            line.setEllipsize(TextUtils.TruncateAt.END);
-            line.setShadowLayer(2.0f, 0.0f, 0.0f, ViewCompat.MEASURED_STATE_MASK);
-            this.liveChat.addView(line);
-        }
-    }
-
-    private void stopLiveChat() {
-        LiveChatClient client = this.liveChatClient;
-        this.liveChatClient = null;
-        if (client != null) {
-            client.close();
-        }
-        this.liveMessages.clear();
-        this.liveChat.removeAllViews();
-    }
 }

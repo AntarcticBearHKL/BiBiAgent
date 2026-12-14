@@ -12,9 +12,7 @@ final class PlayRequest {
     long cid = 0;
     long mid = 0;
     long epId = 0;
-    long roomId = 0;
     int progressSec = 0;
-    boolean live = false;
     boolean pgc = false;
 
     PlayRequest() {

@@ -19,7 +19,6 @@ final class HomeCardView extends LinearLayout {
     final ImageView cover;
     private final TextView duration;
     private VideoItem item;
-    private final TextView live;
     final FrameLayout mediaHost;
     private Runnable onAvatar;
     private Runnable onOpen;
@@ -66,19 +65,6 @@ final class HomeCardView extends LinearLayout {
         durationParams.rightMargin = NativeTheme.dp(context, 8.0f);
         durationParams.bottomMargin = NativeTheme.dp(context, 8.0f);
         media.addView(this.duration, durationParams);
-        this.live = new TextView(context);
-        this.live.setText("LIVE");
-        this.live.setTextColor(-1);
-        this.live.setTextSize(2, 10.0f);
-        this.live.setTypeface(NativeTheme.titleTypeface());
-        this.live.setGravity(17);
-        this.live.setPadding(NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 2.0f), NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 2.0f));
-        this.live.setBackground(NativeTheme.rounded(-1688259, NativeTheme.dp(context, 18.0f)));
-        FrameLayout.LayoutParams liveParams = new FrameLayout.LayoutParams(-2, -2);
-        liveParams.gravity = 8388659;
-        liveParams.leftMargin = NativeTheme.dp(context, 8.0f);
-        liveParams.topMargin = NativeTheme.dp(context, 8.0f);
-        media.addView(this.live, liveParams);
         FrameLayout progressTrack = new FrameLayout(context);
         progressTrack.setBackgroundColor(1207959551);
         this.progress = progressTrack;
@@ -185,9 +171,8 @@ final class HomeCardView extends LinearLayout {
         this.play.setTextColor(NativeTheme.playColor(getContext(), value.play));
         this.time.setText(NativeTheme.freshness(value.pubdate));
         this.time.setTextColor(NativeTheme.freshnessColor(value.pubdate));
-        this.duration.setText(value.live ? "" : value.duration);
-        this.duration.setVisibility(value.live ? 8 : 0);
-        this.live.setVisibility(value.live ? 0 : 8);
+        this.duration.setText(value.duration);
+        this.duration.setVisibility(0);
         long localProgress = WatchStore.position(value.bvid, value.cid);
         long watchedSec = Math.max(value.progressSec, localProgress);
         if (watchedSec > 0 && value.durationSec > 0) {

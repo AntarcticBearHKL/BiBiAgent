@@ -944,7 +944,7 @@ final class ImmersiveFeedView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void reportWatchHistory(VideoItem item, long positionMs) {
-        if (item == null || item.roomId > 0 || item.aid <= 0 || item.cid <= 0) {
+        if (item == null || item.aid <= 0 || item.cid <= 0) {
             return;
         }
         if (positionMs < 1000) {

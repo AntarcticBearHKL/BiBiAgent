@@ -24,9 +24,7 @@ final class VideoItem {
     String playText = "0";
     long pubdate = 0;
     String desc = "";
-    long roomId = 0;
     long epId = 0;
-    boolean live = false;
     int progressSec = 0;
 
     VideoItem() {

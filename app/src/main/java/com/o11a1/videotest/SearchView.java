@@ -94,7 +94,7 @@ final class SearchView extends FrameLayout {
         searchGlass.addView(magnifier, magParams);
         this.field = new EditText(context);
         this.field.setSingleLine(true);
-        this.field.setHint("搜索视频 / UP / 番剧");
+        this.field.setHint("搜索视频 / UP");
         this.field.setTextColor(NativeTheme.foreground(context));
         this.field.setHintTextColor(NativeTheme.tertiary(context));
         this.field.setTextSize(2, 16.0f);

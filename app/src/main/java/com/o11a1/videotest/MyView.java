@@ -265,7 +265,7 @@ final class MyView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void showHomeModules() {
-        String[] modules = {"推荐", "热门", "排行", "番剧", "影视", "分区", "关注", "收藏", "历史", "动态", "Agent"};
+        String[] modules = {"推荐", "热门", "排行", "影视", "分区", "关注", "收藏", "历史", "动态", "Agent"};
         final boolean[] enabled = new boolean[modules.length];
         int i = 0;
         while (i < enabled.length) {
@@ -297,7 +297,7 @@ final class MyView extends FrameLayout {
     }
 
     private void showContentModules() {
-        String[] items = {"热门", "排行", "番剧", "影视", "分区", "收藏", "稍后再看", "历史", "关注", "动态", "消息", "会员中心", "Agent", "我的主页"};
+        String[] items = {"热门", "排行", "影视", "分区", "收藏", "稍后再看", "历史", "关注", "动态", "消息", "会员中心", "Agent", "我的主页"};
         new AlertDialog.Builder(this.context).setTitle("内容模块").setItems(items, new DialogInterface.OnClickListener() {
         final MyView f$0 = MyView.this; // from class: com.o11a1.videotest.MyView$$ExternalSyntheticLambda11
             @Override // android.content.DialogInterface.OnClickListener
@@ -309,6 +309,7 @@ final class MyView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$showContentModules$9(DialogInterface dialog, int which) {
+        which = which >= 2 ? which + 1 : which;
         switch (which) {
             case 0:
                 this.host.openModule(ModuleView.Type.HOT, 0L, "热门");

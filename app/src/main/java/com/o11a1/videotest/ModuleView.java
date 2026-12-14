@@ -59,7 +59,6 @@ final class ModuleView extends FrameLayout {
         RANK,
         BANGUMI,
         MOVIE,
-        LIVE,
         ZONE,
         FAVORITES,
         HISTORY,
@@ -389,9 +388,6 @@ final class ModuleView extends FrameLayout {
             case MOVIE:
                 value = this.extras.bangumi(requestPage, seasonType);
                 break;
-            case LIVE:
-                value = this.extras.live(requestPage);
-                break;
             case ZONE:
                 value = this.extras.zone(seasonType, requestPage);
                 break;
@@ -473,15 +469,12 @@ final class ModuleView extends FrameLayout {
                 for (int i2 = 0; i2 < array.length(); i2++) {
                     JSONObject row2 = array.optJSONObject(i2);
                     if (row2 != null) {
-                        switch (this.type.ordinal()) {
-                            case 2:
-                            case 3:
+                        switch (this.type) {
+                            case BANGUMI:
+                            case MOVIE:
                                 rows.add(ModuleItem.fromSeason(row2));
                                 break;
-                            case 4:
-                                rows.add(ModuleItem.fromLive(row2));
-                                break;
-                            case 10:
+                            case MESSAGES:
                                 rows.add(ModuleItem.fromMessage(row2));
                                 break;
                             default:
