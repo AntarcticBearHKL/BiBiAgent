@@ -2864,7 +2864,8 @@ final class PlayerOverlay extends FrameLayout {
         this.sideLyingToggle.setBackground(null);
         this.sideLyingToggle.setColorFilter(enabled ? NativeTheme.ACCENT : -1);
         this.sideLyingToggle.setContentDescription(enabled ? "侧躺模式：开" : "侧躺模式：关");
-        boolean show = !this.pipMode && !this.closing && !this.destroyed && !this.controlsVisible;
+        boolean show = !this.pipMode && !this.closing && !this.destroyed
+            && (this.landscapeStage ? this.controlsVisible : !this.controlsVisible);
         this.sideLyingToggle.setVisibility(show ? 0 : 8);
     }
 
@@ -2909,7 +2910,8 @@ final class PlayerOverlay extends FrameLayout {
         if (this.fullscreenButton == null) {
             return;
         }
-        boolean show = !this.closing && !this.destroyed && !this.controlsVisible && !this.quickBarVisible;
+        boolean show = !this.closing && !this.destroyed && !this.quickBarVisible
+            && (this.landscapeStage ? this.controlsVisible : !this.controlsVisible);
         int icon;
         String description;
         if (this.landscapeStage) {
