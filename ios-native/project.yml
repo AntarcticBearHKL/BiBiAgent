@@ -1,12 +1,12 @@
-name: O11A1
+name: BiBiAgent
 options:
-  bundleIdPrefix: com.o11a1
+  bundleIdPrefix: com.bibiagent
   deploymentTarget:
     iOS: "15.0"
   createIntermediateGroups: true
 
 targets:
-  O11A1:
+  BiBiAgent:
     type: application
     platform: iOS
     sources:
@@ -15,8 +15,8 @@ targets:
           - Info.plist
     settings:
       base:
-        PRODUCT_NAME: O11A1
-        PRODUCT_BUNDLE_IDENTIFIER: com.o11a1.videotest
+        PRODUCT_NAME: BiBiAgent
+        PRODUCT_BUNDLE_IDENTIFIER: com.bibiagent.app
         INFOPLIST_FILE: Sources/Info.plist
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -38,10 +38,10 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Osize"
 
 schemes:
-  O11A1:
+  BiBiAgent:
     build:
       targets:
-        O11A1: all
+        BiBiAgent: all
     run:
       config: Debug
     archive:

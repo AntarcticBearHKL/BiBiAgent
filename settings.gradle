@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "O11A1VideoTest"
+rootProject.name = "BiBiAgent"
 include ':app'

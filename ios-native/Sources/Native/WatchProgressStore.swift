@@ -14,8 +14,8 @@ final class WatchProgressStore {
 
   private let lock = NSLock()
   private let saveQueue = DispatchQueue(
-    label: "o11a1.watch-progress.save", qos: .utility)
-  private let storageKey = "o11a1_watch_progress_v1"
+    label: "bibiagent.watch-progress.save", qos: .utility)
+  private let storageKey = "bibiagent_watch_progress_v1"
   private let maxEntries = 500
   private var entries: [String: Entry] = [:]
 

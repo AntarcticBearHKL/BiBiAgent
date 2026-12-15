@@ -3,15 +3,15 @@ plugins {
 }
 
 android {
-    namespace 'com.o11a1.videotest'
+    namespace 'com.bibiagent.app'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'com.o11a1.videotest'
+        applicationId 'com.bibiagent.app'
         minSdk 26
         targetSdk 35
-        versionCode 452
-        versionName '0.11.30'
+        versionCode 453
+        versionName '0.11.31'
     }
 
     buildTypes {

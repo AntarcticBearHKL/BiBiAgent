@@ -4,7 +4,7 @@ local.properties
 **/build/
 *.iml
 
-ios-native/O11A1.xcodeproj/
+ios-native/BiBiAgent.xcodeproj/
 ios-native/build-*/
 ios-native/artifacts/
 sideloadlydaemon.log

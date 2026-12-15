@@ -61,7 +61,7 @@ final class ArticleViewController: UIViewController {
     header.addSubview(line)
     line.translatesAutoresizingMaskIntoConstraints = false
 
-    webView.customUserAgent = O11A1BiliClient.userAgent
+    webView.customUserAgent = BiBiAgentBiliClient.userAgent
     webView.allowsBackForwardNavigationGestures = true
     webView.backgroundColor = NativeTheme.background
     webView.scrollView.backgroundColor = NativeTheme.background

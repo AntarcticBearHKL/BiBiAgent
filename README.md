@@ -1,6 +1,6 @@
-# O11A1 Mobile (native)
+# BiBiAgent（哔哔姬）— native mobile client
 
-O11A1 is a native iOS + Android Bilibili video client. The app contains **no
+BiBiAgent（中文名：哔哔姬）is a native iOS + Android Bilibili video client. The app contains **no
 WebView, HTML, CSS, JavaScript, local web server, or bundled web UI**.
 
 - iOS: Swift, UIKit, AVFoundation, AVKit.
@@ -88,7 +88,7 @@ Actions. Locally (macOS):
 ```bash
 cd ios-native
 xcodegen generate
-xcodebuild -project O11A1.xcodeproj -scheme O11A1 \
+xcodebuild -project BiBiAgent.xcodeproj -scheme BiBiAgent \
   -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build

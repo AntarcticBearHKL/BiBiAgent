@@ -1369,7 +1369,7 @@ private final class PanelCommentCell: UITableViewCell {
       result.append(NSAttributedString(attachment: attachment))
     }
     result.append(NSAttributedString(
-      string: " \(o11a1Count(Int64(value)))",
+      string: " \(bibiagentCount(Int64(value)))",
       attributes: [
         .font: NativeTheme.numberFont(size, weight: .medium),
         .foregroundColor: NativeTheme.tertiary,
@@ -1692,7 +1692,7 @@ private final class PanelReplyCell: UITableViewCell {
       result.append(NSAttributedString(attachment: attachment))
     }
     result.append(NSAttributedString(
-      string: " \(o11a1Count(Int64(value)))",
+      string: " \(bibiagentCount(Int64(value)))",
       attributes: [
         .font: NativeTheme.numberFont(size, weight: .medium),
         .foregroundColor: NativeTheme.tertiary,

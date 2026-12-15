@@ -233,7 +233,7 @@ final class PlayerContentViewController: UIViewController, UIGestureRecognizerDe
 
   func select(_ tab: Tab) {
     if tab == .episodes && pages.count <= 1 { return }
-    O11A1Trace.mark("player", "tab select \(tab) from \(selected)")
+    BiBiAgentTrace.mark("player", "tab select \(tab) from \(selected)")
     selected = tab
     show(tab)
   }
@@ -585,14 +585,14 @@ final class PlayerContentViewController: UIViewController, UIGestureRecognizerDe
       let rows = json["pages"] as? [[String: Any]] ?? []
       var parsed: [VideoPage] = []
       for (index, row) in rows.enumerated() {
-        let cid = o11a1Int64(row["cid"])
+        let cid = bibiagentInt64(row["cid"])
         guard cid > 0 else { continue }
-        let number = o11a1Int(row["page"])
+        let number = bibiagentInt(row["page"])
         parsed.append(VideoPage(
           cid: cid,
           page: number > 0 ? number : index + 1,
-          title: o11a1String(row["title"]),
-          duration: o11a1Int(row["duration"])))
+          title: bibiagentString(row["title"]),
+          duration: bibiagentInt(row["duration"])))
       }
       self.setPages(parsed)
     }

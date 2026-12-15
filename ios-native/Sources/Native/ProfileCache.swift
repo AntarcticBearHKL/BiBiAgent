@@ -25,8 +25,8 @@ struct CachedAccount: Codable {
 }
 
 enum ProfileCache {
-  private static let upPrefix = "o11a1.cache.up."
-  private static let accountKey = "o11a1.cache.account"
+  private static let upPrefix = "bibiagent.cache.up."
+  private static let accountKey = "bibiagent.cache.account"
 
   static func loadUp(mid: Int64) -> CachedUpProfile? {
     guard mid > 0,

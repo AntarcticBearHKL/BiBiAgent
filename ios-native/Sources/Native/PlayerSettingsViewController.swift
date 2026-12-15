@@ -242,7 +242,7 @@ final class PlayerSettingsViewController: UIViewController, UIGestureRecognizerD
   }
 
   private func updateQuality() {
-    qualityValue.text = o11a1QualityLabel(currentQuality)
+    qualityValue.text = bibiagentQualityLabel(currentQuality)
     let light = traitCollection.userInterfaceStyle == .light
     for (index, chip) in chips.enumerated() {
       let on = qualities[index].1 == currentQuality

@@ -1,0 +1,2137 @@
+package com.bibiagent.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.app.PictureInPictureParams;
+import android.content.BroadcastReceiver;
+import android.content.ComponentCallbacks2;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.res.Configuration;
+import android.graphics.drawable.ColorDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Log;
+import android.util.Rational;
+import android.view.Display;
+import android.view.MotionEvent;
+import android.view.OrientationEventListener;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import androidx.core.view.ViewCompat;
+import androidx.media3.extractor.metadata.dvbsi.AppInfoTableDecoder;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
+
+/* JADX INFO: loaded from: classes3.dex */
+public final class MainActivity extends Activity implements FeedView.Host, MyView.Host, SettingsHomeView.Host, SideLyingMode.Listener {
+    private BiliApi api;
+    private OnBackInvokedCallback backGuard;
+    private FrameLayout content;
+    private CookieStore cookies;
+    private View currentView;
+    private DynamicView dynamic;
+    private BiliExtras extras;
+    private FeedView feed;
+    private FeedSkeletonView homeSkeleton;
+    private FishView fish;
+    private VideoListView following;
+    private View fourthView;
+    private ModuleView moduleView;
+    private MessagesView messagesView;
+    private TutorialView tutorialView;
+    private ImageButton myButton;
+    private MyView myView;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private PlayerOverlay overlay;
+    private boolean playerOpening;
+    private OrientationEventListener playerOrientationListener;
+    private Dialog profileDialog;
+    private Dialog profileHiddenForPlayer;
+    private Dialog pageDialog;
+    private BroadcastReceiver screenReceiver;
+    private FrameLayout root;
+    private boolean searchVisible;
+    private ImageButton settingsButton;
+    private MultiFingerGesture sideLyingGesture;
+    private GlassTabBarView tabBar;
+    private boolean toolbarHidden;
+    private boolean feedReady = false;
+    private boolean loginGateShown = false;
+    private String fourthId = "settings";
+    private String fourthTitle = "设置";
+    private int fourthIcon = R.drawable.ic_nav_settings;
+    private String currentEntryId = "recommend";
+    private int currentTabIndex = 0;
+    private int previousTabIndex = 0;
+    private boolean returningTab = false;
+    private long playerOrientationReadyAt = 0;
+    private int lastOrientationDegrees = -1;
+    private int lastLandscapeRotation = 0;
+    private boolean playerLandscapeSuppressed = false;
+    private final Runnable applyPlayerOrientationRunnable = new Runnable() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda3
+        @Override // java.lang.Runnable
+        public final void run() {
+            this.f$0.lambda$new$0();
+        }
+    };
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$new$0() {
+        final MainActivity f$0 = MainActivity.this;
+        this.playerOrientationReadyAt = SystemClock.uptimeMillis();
+        if (this.playerLandscapeSuppressed) {
+            return;
+        }
+        if (this.lastOrientationDegrees >= 0) {
+            applyPlayerOrientation(this.lastOrientationDegrees);
+        }
+    }
+
+    @Override // android.app.Activity
+    protected void onCreate(Bundle savedInstanceState) {
+        setTheme(R.style.Theme_BiBiAgent);
+        super.onCreate(savedInstanceState);
+        SideLyingMode.addListener(this);
+        setRequestedOrientation(1);
+        getWindow().addFlags(128);
+        NativeTheme.applySystemBars(this);
+        getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
+        FrameLayout launchRoot = new FrameLayout(this);
+        launchRoot.setBackgroundColor(NativeTheme.background(this));
+        FeedSkeletonView launchSkeleton = new FeedSkeletonView(this);
+        launchSkeleton.setMode(HomeFeedLayout.mode(this));
+        launchRoot.addView(launchSkeleton, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(launchRoot);
+        launchRoot.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                initApp();
+            }
+        }, 30L);
+        installBackGuard();
+        this.screenReceiver = new BroadcastReceiver() {
+            @Override // android.content.BroadcastReceiver
+            public void onReceive(Context context, Intent intent) {
+                if (!Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) || PlaybackSettings.lockScreen(MainActivity.this)) {
+                    return;
+                }
+                if (MainActivity.this.overlay != null) {
+                    MainActivity.this.overlay.pausePlayback();
+                }
+                if (MainActivity.this.feed != null) {
+                    MainActivity.this.feed.onPauseFeed();
+                }
+            }
+        };
+        registerReceiver(this.screenReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+    }
+
+    private void initApp() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        NativeTheme.init(this);
+        buildShell();
+        this.homeSkeleton = new FeedSkeletonView(this);
+        this.homeSkeleton.setMode(HomeFeedLayout.mode(this));
+        this.content.addView(this.homeSkeleton, new FrameLayout.LayoutParams(-1, -1));
+        this.content.bringChildToFront(this.homeSkeleton);
+        this.root.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                initHome();
+            }
+        }, 30L);
+    }
+
+    private void initHome() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        PlaybackSession.clearNotification(this);
+        RobustDns.init(this);
+        this.cookies = new CookieStore(this);
+        this.api = new BiliApi(this, this.cookies);
+        this.extras = new BiliExtras(this.cookies, this.api);
+        WatchStore.init(this);
+        ImageGlideModule.clearLegacyDiskCacheOnce(this);
+        CacheManager.oneTimeResetIfNeeded(this);
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (MainActivity.this.extras != null) {
+                    MainActivity.this.extras.prefetchDynamic();
+                }
+            }
+        }, 600L);
+        this.currentEntryId = "recommend";
+        showTab(0);
+        if (this.homeSkeleton != null) {
+            this.content.removeView(this.homeSkeleton);
+            this.homeSkeleton = null;
+        }
+        installNetworkMonitor();
+        NetworkPrewarm.start();
+        this.cookies.prewarm();
+        ImageGlideModule.prewarm();
+        requestHighRefreshRate();
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                UpdateManager.autoCheck(MainActivity.this);
+            }
+        }, 2500L);
+    }
+
+    private void requestHighRefreshRate() {
+        try {
+            Display display = getWindowManager().getDefaultDisplay();
+            Display.Mode best = null;
+            for (Display.Mode mode : display.getSupportedModes()) {
+                if (best == null || mode.getRefreshRate() > best.getRefreshRate() + 0.1f) {
+                    best = mode;
+                }
+            }
+            if (best == null) {
+                return;
+            }
+            WindowManager.LayoutParams attrs = getWindow().getAttributes();
+            attrs.preferredDisplayModeId = best.getModeId();
+            attrs.preferredRefreshRate = best.getRefreshRate();
+            getWindow().setAttributes(attrs);
+            requestWindowFrameRate(best.getRefreshRate());
+        } catch (Throwable th) {
+        }
+    }
+
+    private void requestWindowFrameRate(float rate) {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        try {
+            java.lang.reflect.Method method = getWindow().getClass()
+                .getMethod("setFrameRate", float.class, int.class);
+            method.invoke(getWindow(), Float.valueOf(rate), Integer.valueOf(1));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void buildShell() {
+        this.root = new FrameLayout(this);
+        this.root.setBackgroundColor(NativeTheme.background(this));
+        setContentView(this.root);
+        NativeTheme.excludeSystemEdgeGestures(this.root);
+        this.sideLyingGesture = new MultiFingerGesture(this, new MultiFingerGesture.Listener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda15
+            @Override // com.bibiagent.app.MultiFingerGesture.Listener
+            public final void onTwoFingerGesture() {
+                this.f$0.lambda$buildShell$2();
+            }
+        });
+        this.content = new FrameLayout(this);
+        this.content.setBackgroundColor(NativeTheme.background(this));
+        this.root.addView(this.content, new FrameLayout.LayoutParams(-1, -1));
+        this.tabBar = new GlassTabBarView(this);
+        this.tabBar.setOnSelect(new GlassTabBarView.OnSelect() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda16
+            @Override // com.bibiagent.app.GlassTabBarView.OnSelect
+            public final void select(String str) {
+                this.f$0.selectEntry(str);
+            }
+        });
+        this.tabBar.setOnReselect(new GlassTabBarView.OnReselect() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda17
+            @Override // com.bibiagent.app.GlassTabBarView.OnReselect
+            public final void reselect(String str) {
+                this.f$0.reselectEntry(str);
+            }
+        });
+        this.tabBar.setOnCycle(new GlassTabBarView.OnCycle() {
+            @Override // com.bibiagent.app.GlassTabBarView.OnCycle
+            public void cycle(int direction) {
+                MainActivity.this.cycleFeedLayout(direction);
+            }
+        });
+        FrameLayout.LayoutParams tabParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(this, 76.0f));
+        tabParams.gravity = 80;
+        tabParams.leftMargin = NativeTheme.dp(this, 12.0f);
+        tabParams.rightMargin = NativeTheme.dp(this, 12.0f);
+        tabParams.bottomMargin = NativeTheme.dp(this, 10.0f) + bottomInset();
+        this.root.addView(this.tabBar, tabParams);
+        this.tabBar.setBackdropSource(this.content);
+        this.settingsButton = new ImageButton(this);
+        this.settingsButton.setImageResource(android.R.drawable.ic_menu_manage);
+        this.settingsButton.setColorFilter(NativeTheme.foreground(this));
+        this.settingsButton.setBackground(NativeTheme.rounded(NativeTheme.glass(this), NativeTheme.dp(this, 20.0f)));
+        this.settingsButton.setPadding(NativeTheme.dp(this, 9.0f), NativeTheme.dp(this, 9.0f), NativeTheme.dp(this, 9.0f), NativeTheme.dp(this, 9.0f));
+        this.settingsButton.setOnClickListener(new View.OnClickListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda18
+            @Override // android.view.View.OnClickListener
+            public final void onClick(View view) {
+                this.f$0.lambda$buildShell$3(view);
+            }
+        });
+        FrameLayout.LayoutParams settingsParams = new FrameLayout.LayoutParams(NativeTheme.dp(this, 40.0f), NativeTheme.dp(this, 40.0f));
+        settingsParams.gravity = 8388661;
+        settingsParams.rightMargin = NativeTheme.dp(this, 16.0f);
+        settingsParams.topMargin = statusBar() + NativeTheme.dp(this, 6.0f);
+        this.root.addView(this.settingsButton, settingsParams);
+        this.myButton = new ImageButton(this);
+        this.myButton.setImageResource(android.R.drawable.ic_menu_myplaces);
+        this.myButton.setColorFilter(NativeTheme.foreground(this));
+        this.myButton.setBackground(NativeTheme.rounded(NativeTheme.glass(this), NativeTheme.dp(this, 20.0f)));
+        this.myButton.setPadding(NativeTheme.dp(this, 9.0f), NativeTheme.dp(this, 9.0f), NativeTheme.dp(this, 9.0f), NativeTheme.dp(this, 9.0f));
+        this.myButton.setOnClickListener(new View.OnClickListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda19
+            @Override // android.view.View.OnClickListener
+            public final void onClick(View view) {
+                this.f$0.lambda$buildShell$4(view);
+            }
+        });
+        FrameLayout.LayoutParams myParams = new FrameLayout.LayoutParams(NativeTheme.dp(this, 40.0f), NativeTheme.dp(this, 40.0f));
+        myParams.gravity = 8388659;
+        myParams.leftMargin = NativeTheme.dp(this, 16.0f);
+        myParams.topMargin = statusBar() + NativeTheme.dp(this, 6.0f);
+        this.root.addView(this.myButton, myParams);
+        this.settingsButton.setVisibility(8);
+        this.myButton.setVisibility(8);
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$buildShell$2() {
+        SideLyingToggle.toggle(this, this.root);
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$buildShell$3(View v) {
+        showSettings();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$buildShell$4(View v) {
+        openMyView();
+    }
+
+    @Override // android.app.Activity, android.view.Window.Callback
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        boolean swallow = this.sideLyingGesture != null && this.sideLyingGesture.onTouch(event);
+        if (swallow) {
+            if (this.sideLyingGesture.takeCancelRequest()) {
+                MotionEvent cancel = MotionEvent.obtain(event);
+                cancel.setAction(3);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+            }
+            return true;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override // com.bibiagent.app.FeedView.Host
+    public void onFeedReady() {
+        if (this.feedReady || isFinishing() || isDestroyed()) {
+            return;
+        }
+        this.feedReady = true;
+        this.root.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (!isFinishing()) {
+                    VideoEngine.warmOne(MainActivity.this, MainActivity.this.cookies);
+                }
+            }
+        }, 350L);
+        this.root.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                MainActivity.this.tabBar.setHidden(MainActivity.this.toolbarHidden || MainActivity.this.hasModuleOverlay(), false);
+                if (!MainActivity.this.cookies.loggedIn()) {
+                    MainActivity.this.showLogin(true);
+                }
+                if (!TutorialSettings.completed(MainActivity.this)) {
+                    MainActivity.this.root.postDelayed(new Runnable() {
+                        @Override // java.lang.Runnable
+                        public void run() {
+                            MainActivity.this.maybeShowTutorial();
+                        }
+                    }, 450L);
+                }
+            }
+        }, 300L);
+    }
+
+    private int statusBar() {
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return id > 0 ? getResources().getDimensionPixelSize(id) : NativeTheme.dp(this, 24.0f);
+    }
+
+    private int bottomInset() {
+        int id = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        if (id > 0) {
+            return getResources().getDimensionPixelSize(id);
+        }
+        return 0;
+    }
+
+    private void updateTabBarStyle() {
+        if (this.tabBar == null) {
+            return;
+        }
+        this.tabBar.setForcedDark("recommend".equals(this.currentEntryId) && this.feed != null && this.feed.isImmersiveMode());
+    }
+
+    private void showTab(int index) {
+        String entryId;
+        if (this.feed != null && this.currentView == this.feed && index != 0) {
+            this.feed.onPauseFeed();
+        }
+        if (this.currentView != null) {
+            this.content.removeView(this.currentView);
+        }
+        this.toolbarHidden = false;
+        if (this.overlay == null && this.myView == null && !hasModuleOverlay()) {
+            this.tabBar.setHidden(false, false);
+        }
+        switch (index) {
+            case 0:
+                if (this.feed == null) {
+                    this.feed = new FeedView(this, this.api, this.extras, this.cookies, this);
+                }
+                this.currentView = this.feed;
+                entryId = "recommend";
+                break;
+            case 1:
+                if (this.dynamic == null) {
+                    this.dynamic = new DynamicView(this, this.extras, new DynamicView.OnVideo() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda24
+                        @Override // com.bibiagent.app.DynamicView.OnVideo
+                        public final void open(VideoItem videoItem, View view) {
+                            this.f$0.lambda$showTab$7(videoItem, view);
+                        }
+                    }, new DynamicView.OnComments() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda25
+                        @Override // com.bibiagent.app.DynamicView.OnComments
+                        public final void open(DynamicItem dynamicItem) {
+                            this.f$0.openDynamicComments(dynamicItem);
+                        }
+                    }, new DynamicPostRow.OnProfile() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda26
+                        @Override // com.bibiagent.app.DynamicPostRow.OnProfile
+                        public final void open(long j) {
+                            this.f$0.openProfile(j);
+                        }
+                    }, new DynamicPostRow.OnArticle() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda27
+                        @Override // com.bibiagent.app.DynamicPostRow.OnArticle
+                        public final void open(long j, String str) {
+                            this.f$0.openArticle(j, str);
+                        }
+                    }, new DynamicPostRow.OnLink() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda28
+                        @Override // com.bibiagent.app.DynamicPostRow.OnLink
+                        public final void open(String str, String str2) {
+                            this.f$0.openLink(str, str2);
+                        }
+                    }, new MainActivity$$ExternalSyntheticLambda21(this));
+                }
+                this.currentView = this.dynamic;
+                entryId = "dynamic";
+                break;
+            case 2:
+                if (this.fish == null) {
+                    this.fish = new FishView(this, this.extras);
+                }
+                this.currentView = this.fish;
+                entryId = "fish";
+                break;
+            default:
+                this.currentView = fourthView();
+                entryId = this.fourthId;
+                break;
+        }
+        this.content.addView(this.currentView, new FrameLayout.LayoutParams(-1, -1));
+        this.currentEntryId = entryId;
+        this.currentTabIndex = index;
+        updateTabBarStyle();
+        refreshSystemEdgeGestures();
+        this.tabBar.selectId(entryId, false);
+        this.root.bringChildToFront(this.tabBar);
+        if (this.myView != null) {
+            this.root.bringChildToFront(this.myView);
+        }
+        if (this.moduleView != null || this.messagesView != null) {
+            bringModuleOverlayToFront();
+        }
+        if (this.overlay != null) {
+            this.root.bringChildToFront(this.overlay);
+        }
+        if (index == 0 && this.feed != null && this.overlay == null && this.myView == null && !hasModuleOverlay() && !this.playerOpening) {
+            this.feed.onResumeFeed();
+        }
+        refreshHomeStatusBar();
+        refreshPageOrientation();
+    }
+
+    private void refreshHomeStatusBar() {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        WindowInsetsController controller = getWindow().getInsetsController();
+        if (controller == null) {
+            return;
+        }
+        boolean home = this.currentView == this.feed && this.overlay == null && this.myView == null && !hasModuleOverlay();
+        if (home) {
+            controller.hide(WindowInsets.Type.statusBars());
+        } else {
+            controller.show(WindowInsets.Type.statusBars());
+        }
+    }
+
+    private void refreshSystemEdgeGestures() {
+        if (this.root == null) {
+            return;
+        }
+        boolean reserve = this.overlay == null && this.myView == null && !hasModuleOverlay() && this.currentTabIndex != 3 && (this.feed == null || !this.feed.isSearchOpen());
+        if (!reserve) {
+            NativeTheme.allowSystemEdgeGestures(this.root);
+        } else {
+            NativeTheme.excludeSystemEdgeGestures(this.root);
+        }
+    }
+
+    private boolean returnToPreviousTab() {
+        if (this.returningTab || this.currentTabIndex != 3 || this.currentView == null) {
+            return false;
+        }
+        final View outgoing = this.currentView;
+        final int target = this.previousTabIndex != 3 ? this.previousTabIndex : 0;
+        final int width = getResources().getDisplayMetrics().widthPixels;
+        this.returningTab = true;
+        outgoing.animate().cancel();
+        this.content.removeView(outgoing);
+        this.currentView = null;
+        showTab(target);
+        if (this.currentView != null) {
+            this.currentView.setTranslationX((-width) * 0.18f);
+            this.currentView.setAlpha(1.0f);
+            this.currentView.animate().translationX(0.0f).setDuration(200L).start();
+        }
+        outgoing.setTranslationX(0.0f);
+        outgoing.setAlpha(1.0f);
+        this.content.addView(outgoing, new FrameLayout.LayoutParams(-1, -1));
+        outgoing.animate().translationX(width).setDuration(200L).withEndAction(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.content.removeView(outgoing);
+                outgoing.setTranslationX(0.0f);
+                outgoing.setAlpha(1.0f);
+                MainActivity.this.returningTab = false;
+            }
+        }).start();
+        return true;
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void reselectEntry(String id) {
+        if ("dynamic".equals(id) && this.dynamic != null) {
+            this.dynamic.refreshFromTop();
+            return;
+        }
+        if ("settings".equals(id) && (this.fourthView instanceof SettingsHomeView)) {
+            ((SettingsHomeView) this.fourthView).handleBack();
+        }
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    /* JADX WARN: Can't fix incorrect switch cases order, some code will duplicate */
+    /* JADX WARN: Code duplicated, block: B:32:0x0066  */
+    public void selectEntry(String id) {
+        switch (id) {
+            case "recommend":
+                showTab(0);
+                break;
+            case "dynamic":
+                showTab(1);
+                break;
+            case "fish":
+                showTab(2);
+                break;
+            case "favorites":
+                openHomeModuleView(ModuleView.Type.FAVORITES, "收藏", R.drawable.ic_nav_favorite);
+                break;
+            case "messages":
+                openMessagesView();
+                break;
+            case "history":
+                openHomeModuleView(ModuleView.Type.HISTORY, "历史", R.drawable.ic_nav_history);
+                break;
+            case "watch_later":
+                openHomeModuleView(ModuleView.Type.WATCH_LATER, "稍后", R.drawable.ic_nav_watch_later);
+                break;
+            case "settings":
+                showSettings();
+                break;
+        }
+    }
+
+    private View fourthView() {
+        if (this.fourthView == null) {
+            this.fourthView = new SettingsHomeView(this, this);
+        }
+        return this.fourthView;
+    }
+
+    private void openHomeModule(String id, String title, int iconRes, View view) {
+        if (this.currentTabIndex != 3) {
+            this.previousTabIndex = this.currentTabIndex;
+        }
+        if (this.fourthView != null && this.fourthView != view) {
+            this.content.removeView(this.fourthView);
+            if (this.fourthView instanceof ModuleView) {
+                ((ModuleView) this.fourthView).destroy();
+            }
+        }
+        this.fourthId = id;
+        this.fourthTitle = title;
+        this.fourthIcon = iconRes;
+        this.fourthView = view;
+        this.tabBar.setFourth(title, iconRes, id);
+        showTab(3);
+    }
+
+    private void openHomeModuleView(ModuleView.Type type, String title, int iconRes) {
+        if (type == ModuleView.Type.MESSAGES) {
+            openMessagesView();
+            return;
+        }
+        ModuleView view = new ModuleView(this, this.api, this.extras, type, 0L, title, new ModuleView.Listener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity.1
+            @Override // com.bibiagent.app.ModuleView.Listener
+            public void onItem(ModuleItem item) {
+                if (item == null || item.kind == ModuleItem.Kind.MESSAGE) {
+                    return;
+                }
+                if (item.kind == ModuleItem.Kind.SEASON) {
+                    MainActivity.this.openModuleView(ModuleView.Type.SEASON, item.seasonId, item.title);
+                } else {
+                    MainActivity.this.lambda$showTab$7(item.toVideo(), null);
+                }
+            }
+
+            @Override // com.bibiagent.app.ModuleView.Listener
+            public void onLogin() {
+                MainActivity.this.showLogin();
+            }
+
+            @Override // com.bibiagent.app.ModuleView.Listener
+            public void onClose() {
+            }
+        }, true);
+        openHomeModule(type.name().toLowerCase(Locale.ROOT), title, iconRes, view);
+    }
+
+    @Override // com.bibiagent.app.FeedView.Host
+    public void onOpenPlayer(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+        openPlayer(item, source, handoff);
+    }
+
+    @Override // com.bibiagent.app.FeedView.Host
+    public void onOpenComments(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+        openPlayer(item, source, handoff, true);
+    }
+
+    @Override // com.bibiagent.app.FeedView.Host
+    public void onOpenProfile(long mid) {
+        openProfile(mid);
+    }
+
+    @Override // com.bibiagent.app.FeedView.Host
+    public void onToolbarHidden(boolean hidden) {
+        setBottomBarHidden(hidden);
+    }
+
+    @Override // com.bibiagent.app.FeedView.Host
+    public void onImmersiveChanged(boolean immersive) {
+        updateTabBarStyle();
+    }
+
+    void setBottomBarHidden(boolean hidden) {
+        updateTabBarStyle();
+        this.toolbarHidden = hidden;
+        if (this.searchVisible) {
+            return;
+        }
+        this.tabBar.setHidden(hidden, true);
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void openDynamicComments(DynamicItem item) {
+        if (item == null) {
+            return;
+        }
+        Haptics.tap(this.root);
+        String raw = (item.commentId == null || item.commentId.isEmpty()) ? item.id : item.commentId;
+        if (raw == null) {
+            return;
+        }
+        try {
+            long oid = Long.parseLong(raw.trim());
+            if (oid <= 0) {
+                return;
+            }
+            this.root.performHapticFeedback(1);
+            final CommentsPanelView panel = new CommentsPanelView(this, this.api, this.extras, oid, Math.max(1, item.commentType));
+            FrameLayout holder = new FrameLayout(this);
+            holder.setBackgroundColor(NativeTheme.surface(this));
+            holder.addView(panel, new FrameLayout.LayoutParams(-1, -1));
+            ImageButton close = new ImageButton(this);
+            close.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
+            close.setColorFilter(NativeTheme.foreground(this));
+            close.setBackground(NativeTheme.rounded(NativeTheme.glass(this), NativeTheme.dp(this, 22.0f)));
+            close.setPadding(NativeTheme.dp(this, 10.0f), NativeTheme.dp(this, 10.0f), NativeTheme.dp(this, 10.0f), NativeTheme.dp(this, 10.0f));
+            FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(NativeTheme.dp(this, 44.0f), NativeTheme.dp(this, 44.0f));
+            closeParams.gravity = 8388693;
+            closeParams.rightMargin = NativeTheme.dp(this, 18.0f);
+            closeParams.bottomMargin = NativeTheme.dp(this, 28.0f) + bottomInset();
+            holder.addView(close, closeParams);
+            SideLyingDialog dialog = new SideLyingDialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+            dialog.setContentView(holder);
+            dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda10
+                @Override // android.content.DialogInterface.OnDismissListener
+                public final void onDismiss(DialogInterface dialogInterface) {
+                    panel.destroy();
+                }
+            });
+            Objects.requireNonNull(dialog);
+            panel.setOnDismissListener(new MainActivity$$ExternalSyntheticLambda32(dialog));
+            close.setOnClickListener(new View.OnClickListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda12
+                @Override // android.view.View.OnClickListener
+                public final void onClick(View view) {
+                    panel.dismissWithAnimation();
+                }
+            });
+            dialog.setOnBack(new Runnable() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda13
+                @Override // java.lang.Runnable
+                public final void run() {
+                    panel.dismissWithAnimation();
+                }
+            });
+            dialog.show();
+        } catch (Throwable th) {
+        }
+    }
+
+    @Override // com.bibiagent.app.FeedView.Host
+    public void onSearchVisibility(boolean visible) {
+        this.searchVisible = visible;
+        if (!visible) {
+            this.toolbarHidden = false;
+        }
+        this.tabBar.setHidden(visible || this.toolbarHidden || this.overlay != null || this.playerOpening, true);
+        refreshSystemEdgeGestures();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    /* JADX INFO: renamed from: openPlayer, reason: merged with bridge method [inline-methods] and merged with bridge method [inline-methods] */
+    public void lambda$showTab$7(VideoItem item, View source) {
+        openPlayer(item, source, null);
+    }
+
+    private void openPlayer(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+        openPlayer(item, source, handoff, false);
+    }
+
+    private void openPlayer(VideoItem item, View source, ImmersiveFeedView.Handoff handoff, boolean openComments) {
+        if (item == null) {
+            return;
+        }
+        if (this.sideLyingGesture == null || !this.sideLyingGesture.isSuppressingTap()) {
+            this.playerOpening = true;
+            this.root.performHapticFeedback(1);
+            if (this.profileDialog != null && this.profileDialog.isShowing()) {
+                this.profileDialog.hide();
+                this.profileHiddenForPlayer = this.profileDialog;
+            }
+            if (this.overlay != null) {
+                closeOverlay(false);
+            }
+            if (this.feed != null) {
+                this.feed.onPauseFeed();
+            }
+            this.tabBar.setHidden(true, true);
+            if (SideLyingMode.enabled(this)) {
+                beginPlayerOrientationTracking();
+                applySideLyingOrientation(this.lastOrientationDegrees);
+            } else {
+                setRequestedOrientation(10);
+            }
+            PlayerOverlay view = new PlayerOverlay(this, this.api, this.cookies, item, source, handoff, new Runnable() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda0
+                @Override // java.lang.Runnable
+                public final void run() {
+                    this.f$0.lambda$openPlayer$12();
+                }
+            }, new LongConsumer() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda11
+                @Override // java.util.function.LongConsumer
+                public final void accept(long j) {
+                    this.f$0.openProfile(j);
+                }
+            });
+            view.setOnOpenVideo(new Consumer() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda22
+                @Override // java.util.function.Consumer
+                public final void accept(Object obj) {
+                    this.f$0.lambda$openPlayer$13((VideoItem) obj);
+                }
+            });
+            this.overlay = view;
+            this.playerOpening = false;
+            refreshSystemEdgeGestures();
+            if (this.sideLyingGesture != null) {
+                this.sideLyingGesture.setOnTwoFingerSwipeUp(new Runnable() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda29
+                    @Override // java.lang.Runnable
+                    public final void run() {
+                        this.f$0.lambda$openPlayer$14();
+                    }
+                });
+            }
+            this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+            view.start();
+            configurePip(true);
+            if (openComments) {
+                view.openCommentsTab();
+            }
+            beginPlayerOrientationTracking();
+            schedulePlayerOrientation(550L);
+            refreshPageOrientation();
+        }
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$openPlayer$13(VideoItem value) {
+        closeOverlay(false);
+        lambda$showTab$7(value, null);
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$openPlayer$14() {
+        if (this.overlay != null) {
+            this.overlay.showQualityToolbarGesture();
+        }
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    /* JADX INFO: renamed from: closeOverlay, reason: merged with bridge method [inline-methods] */
+    public void lambda$openPlayer$12() {
+        closeOverlay(true);
+    }
+
+    private void closeOverlay(boolean allowHandback) {
+        WindowInsetsController controller;
+        if (this.overlay == null) {
+            return;
+        }
+        Log.i("BiBiAgentBack", "closeOverlay start");
+        final PlayerOverlay view = this.overlay;
+        this.overlay = null;
+        this.playerLandscapeSuppressed = false;
+        this.playerOpening = false;
+        configurePip(false);
+        if (this.sideLyingGesture != null) {
+            this.sideLyingGesture.setOnTwoFingerSwipeUp(null);
+        }
+        ImmersiveFeedView.Handoff handback = null;
+        if (allowHandback && this.feed != null && this.feed.canAdoptImmersiveHandback(view.immersiveBvid())) {
+            handback = view.takeImmersiveHandback();
+        }
+        if (handback != null && this.feed != null) {
+            this.feed.adoptImmersiveHandback(handback);
+        }
+        this.root.removeView(view);
+        Log.i("BiBiAgentBack", "closeOverlay removed view");
+        boolean fast = view.isFastClose();
+        refreshSystemEdgeGestures();
+        endPlayerOrientationTracking();
+        if (fast) {
+            if (getResources().getConfiguration().orientation != 1) {
+                this.root.postDelayed(new Runnable() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda5
+                    @Override // java.lang.Runnable
+                    public final void run() {
+                        this.f$0.lambda$closeOverlay$15();
+                    }
+                }, 120L);
+            }
+        } else {
+            setRequestedOrientation(1);
+        }
+        Log.i("BiBiAgentBack", "closeOverlay portrait");
+        if (Build.VERSION.SDK_INT >= 30 && (controller = getWindow().getInsetsController()) != null) {
+            controller.show(WindowInsets.Type.systemBars());
+        }
+        NativeTheme.applySystemBars(this);
+        Log.i("BiBiAgentBack", "closeOverlay bars");
+        if (hasModuleOverlay()) {
+            this.tabBar.setHidden(true, false);
+        } else {
+            this.tabBar.setHidden(this.toolbarHidden || (this.feed != null && this.feed.isSearchOpen()), false);
+        }
+        if (this.feed != null && this.currentView == this.feed) {
+            this.feed.onResumeFeed();
+        }
+        refreshHomeStatusBar();
+        if (fast) {
+            FrameLayout frameLayout = this.root;
+            Objects.requireNonNull(view);
+            frameLayout.postDelayed(new Runnable() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda6
+                @Override // java.lang.Runnable
+                public final void run() {
+                    view.destroy();
+                }
+            }, 350L);
+        } else {
+            view.destroy();
+            Log.i("BiBiAgentBack", "closeOverlay destroyed view");
+        }
+        if (allowHandback && this.profileHiddenForPlayer != null && this.profileHiddenForPlayer == this.profileDialog) {
+            Dialog dialog = this.profileHiddenForPlayer;
+            this.profileHiddenForPlayer = null;
+            try {
+                if (!dialog.isShowing()) {
+                    dialog.show();
+                }
+            } catch (Throwable th) {
+            }
+        }
+        refreshPageOrientation();
+        Log.i("BiBiAgentBack", "closeOverlay end");
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$closeOverlay$15() {
+        setRequestedOrientation(1);
+    }
+
+    @Override // com.bibiagent.app.SideLyingMode.Listener
+    public void onSideLyingChanged(boolean enabled) {
+        this.playerLandscapeSuppressed = false;
+        if (this.overlay == null) {
+            if (enabled) {
+                beginPlayerOrientationTracking();
+            } else {
+                endPlayerOrientationTracking();
+            }
+            return;
+        }
+        cancelScheduledPlayerOrientation();
+        this.playerOrientationReadyAt = SystemClock.uptimeMillis();
+        if (enabled) {
+            if (this.lastOrientationDegrees >= 0) {
+                applyPlayerOrientation(this.lastOrientationDegrees);
+                return;
+            } else {
+                schedulePlayerOrientation(80L);
+                return;
+            }
+        }
+        setRequestedOrientation(10);
+    }
+
+    void armPlayerLandscapeSuppression() {
+        this.playerLandscapeSuppressed = true;
+        cancelScheduledPlayerOrientation();
+    }
+
+    private boolean isLandscapeDegrees(int orientation) {
+        return (orientation >= 45 && orientation < 135) || (orientation >= 225 && orientation < 315);
+    }
+
+    private boolean isPlayerPageVisible() {
+        if (this.overlay == null) {
+            return false;
+        }
+        if (this.messagesView != null || this.moduleView != null || this.myView != null) {
+            return false;
+        }
+        if (this.profileDialog != null && this.profileDialog.isShowing()) {
+            return false;
+        }
+        if (this.pageDialog != null && this.pageDialog.isShowing()) {
+            return false;
+        }
+        return this.profileHiddenForPlayer == null || !this.profileHiddenForPlayer.isShowing();
+    }
+
+    private void refreshPageOrientation() {
+        if (!isPlayerPageVisible()) {
+            if (SideLyingMode.enabled(this)) {
+                cancelScheduledPlayerOrientation();
+                beginPlayerOrientationTracking();
+            } else {
+                endPlayerOrientationTracking();
+            }
+            if (getRequestedOrientation() != 1) {
+                setRequestedOrientation(1);
+            }
+            return;
+        }
+        beginPlayerOrientationTracking();
+        if (this.playerLandscapeSuppressed) {
+            cancelScheduledPlayerOrientation();
+            if (getRequestedOrientation() != 1) {
+                setRequestedOrientation(1);
+            }
+            return;
+        }
+        if (!SideLyingMode.enabled(this) && getRequestedOrientation() != 10) {
+            setRequestedOrientation(10);
+        }
+        schedulePlayerOrientation(120L);
+    }
+
+    private void beginPlayerOrientationTracking() {
+        if (this.playerOrientationListener == null) {
+            this.playerOrientationListener = new OrientationEventListener(this, 2) {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity.2
+                @Override // android.view.OrientationEventListener
+                public void onOrientationChanged(int orientation) {
+                    if (orientation == -1) {
+                        return;
+                    }
+                    MainActivity.this.lastOrientationDegrees = orientation;
+                    boolean landscape = isLandscapeDegrees(orientation);
+                    if (orientation >= 45 && orientation < 135) {
+                        MainActivity.this.lastLandscapeRotation = 1;
+                    } else if (orientation >= 225 && orientation < 315) {
+                        MainActivity.this.lastLandscapeRotation = 2;
+                    }
+                    boolean sideLying = SideLyingMode.enabled(MainActivity.this);
+                    if (MainActivity.this.playerLandscapeSuppressed) {
+                        boolean wouldLandscape = sideLying ? !landscape : landscape;
+                        if (wouldLandscape) {
+                            return;
+                        }
+                        MainActivity.this.playerLandscapeSuppressed = false;
+                        if (MainActivity.this.overlay == null) {
+                            MainActivity.this.setRequestedOrientation(1);
+                        } else if (sideLying) {
+                            MainActivity.this.applyPlayerOrientation(orientation);
+                        } else {
+                            MainActivity.this.setRequestedOrientation(10);
+                        }
+                        return;
+                    }
+                    if (MainActivity.this.overlay != null && sideLying && SystemClock.uptimeMillis() >= MainActivity.this.playerOrientationReadyAt) {
+                        MainActivity.this.applyPlayerOrientation(orientation);
+                    }
+                }
+            };
+        }
+        if (this.playerOrientationListener.canDetectOrientation()) {
+            this.playerOrientationListener.enable();
+        }
+    }
+
+    private void endPlayerOrientationTracking() {
+        if (this.playerOrientationListener != null) {
+            this.playerOrientationListener.disable();
+        }
+        cancelScheduledPlayerOrientation();
+    }
+
+    private void cancelScheduledPlayerOrientation() {
+        if (this.root != null) {
+            this.root.removeCallbacks(this.applyPlayerOrientationRunnable);
+        }
+        this.playerOrientationReadyAt = 0L;
+    }
+
+    private void schedulePlayerOrientation(long delayMs) {
+        if (this.root == null) {
+            return;
+        }
+        this.root.removeCallbacks(this.applyPlayerOrientationRunnable);
+        this.playerOrientationReadyAt = SystemClock.uptimeMillis() + delayMs;
+        this.root.postDelayed(this.applyPlayerOrientationRunnable, delayMs);
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void applyPlayerOrientation(int degrees) {
+        if (this.overlay == null || !SideLyingMode.enabled(this)) {
+            return;
+        }
+        applySideLyingOrientation(degrees);
+    }
+
+    private void applySideLyingOrientation(int degrees) {
+        int rotation;
+        if (degrees < 0) {
+            return;
+        }
+        boolean landscape = (degrees >= 45 && degrees < 135) || (degrees >= 225 && degrees < 315);
+        if (landscape) {
+            this.lastLandscapeRotation = degrees < 225 ? 1 : 2;
+            setPlayerRequestedOrientation(1);
+            return;
+        }
+        if (this.lastLandscapeRotation == 0) {
+            this.lastLandscapeRotation = 1;
+        }
+        boolean upsideDown = degrees >= 135 && degrees < 225;
+        if (this.lastLandscapeRotation == 1) {
+            rotation = upsideDown ? 2 : 1;
+        } else {
+            rotation = upsideDown ? 1 : 2;
+        }
+        setPlayerRequestedOrientation(rotation != 1 ? 8 : 0);
+    }
+
+    private void setPlayerRequestedOrientation(int orientation) {
+        if (getRequestedOrientation() != orientation) {
+            setRequestedOrientation(orientation);
+        }
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void openArticle(long cvid, String title) {
+        if (cvid <= 0) {
+            return;
+        }
+        SideLyingDialog dialog = new SideLyingDialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        Objects.requireNonNull(dialog);
+        final ArticleView view = new ArticleView(this, cvid, title, new MainActivity$$ExternalSyntheticLambda32(dialog));
+        dialog.setContentView(view);
+        this.pageDialog = dialog;
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda34
+            @Override // android.content.DialogInterface.OnDismissListener
+            public final void onDismiss(DialogInterface dialogInterface) {
+                if (MainActivity.this.pageDialog == dialog) {
+                    MainActivity.this.pageDialog = null;
+                }
+                view.destroy();
+                refreshPageOrientation();
+            }
+        });
+        endPlayerOrientationTracking();
+        setRequestedOrientation(1);
+        dialog.show();
+        refreshPageOrientation();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void openLink(String url, String title) {
+        if (url == null || url.isEmpty()) {
+            return;
+        }
+        SideLyingDialog dialog = new SideLyingDialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        Objects.requireNonNull(dialog);
+        final ArticleView view = new ArticleView(this, url, title, new MainActivity$$ExternalSyntheticLambda32(dialog));
+        dialog.setContentView(view);
+        this.pageDialog = dialog;
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda33
+            @Override // android.content.DialogInterface.OnDismissListener
+            public final void onDismiss(DialogInterface dialogInterface) {
+                if (MainActivity.this.pageDialog == dialog) {
+                    MainActivity.this.pageDialog = null;
+                }
+                view.destroy();
+                refreshPageOrientation();
+            }
+        });
+        endPlayerOrientationTracking();
+        setRequestedOrientation(1);
+        dialog.show();
+        refreshPageOrientation();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void openProfile(long mid) {
+        if (mid <= 0) {
+            return;
+        }
+        if (this.sideLyingGesture == null || !this.sideLyingGesture.isSuppressingTap()) {
+            if (this.overlay != null) {
+                this.overlay.pauseForProfile();
+            }
+            final VideoListView view = new VideoListView(this, this.extras, VideoListView.Mode.SPACE, mid, new VideoListView.OnOpen() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda20
+                @Override // com.bibiagent.app.VideoListView.OnOpen
+                public final void open(VideoItem videoItem, View view2) {
+                    this.f$0.lambda$openProfile$18(videoItem, view2);
+                }
+            }, new MainActivity$$ExternalSyntheticLambda21(this));
+            view.setOnMessage(new VideoListView.OnMessage() {
+                @Override // com.bibiagent.app.VideoListView.OnMessage
+                public void open(long mid2, String name, String face) {
+                    MainActivity.this.openProfileConversation(mid2, name, face);
+                }
+            });
+            FrameLayout holder = new FrameLayout(this);
+            holder.setBackgroundColor(NativeTheme.background(this));
+            holder.addView(view, new FrameLayout.LayoutParams(-1, -1));
+            final SideLyingDialog dialog = new SideLyingDialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+            dialog.setContentView(holder);
+            this.profileDialog = dialog;
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
+            }
+            dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda23
+                @Override // android.content.DialogInterface.OnDismissListener
+                public final void onDismiss(DialogInterface dialogInterface) {
+                    this.f$0.lambda$openProfile$19(view, dialog, dialogInterface);
+                }
+            });
+            endPlayerOrientationTracking();
+            setRequestedOrientation(1);
+            dialog.show();
+            refreshPageOrientation();
+        }
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$openProfile$18(VideoItem videoItem, View view2) {
+        openPlayer(videoItem, view2, null);
+    }
+
+    public /* synthetic */ void lambda$openProfile$19(VideoListView view, SideLyingDialog dialog, DialogInterface d) {
+        if (view != null) {
+            view.destroy();
+        }
+        if (this.profileDialog == dialog) {
+            this.profileDialog = null;
+        }
+        if (this.overlay != null) {
+            this.overlay.resumeAfterProfile();
+        }
+        refreshPageOrientation();
+    }
+
+    @Override // com.bibiagent.app.MyView.Host
+    public void openModule(ModuleView.Type type, long targetId, String title) {
+        if (type == ModuleView.Type.MESSAGES) {
+            closeMyView();
+            openMessagesView();
+        } else if (type == ModuleView.Type.DYNAMIC) {
+            closeMyView();
+            showTab(1);
+        } else {
+            openModuleView(type, targetId, title);
+        }
+    }
+
+    @Override // com.bibiagent.app.MyView.Host
+    public void openFish() {
+        closeMyView();
+        showTab(2);
+    }
+
+    @Override // com.bibiagent.app.MyView.Host
+    public void openSettings() {
+        closeMyView();
+        showSettings();
+    }
+
+    @Override // com.bibiagent.app.MyView.Host
+    public void closeMy() {
+        closeMyView();
+    }
+
+    private void openMyView() {
+        if (this.myView != null) {
+            return;
+        }
+        MyView view = new MyView(this, this.api, this.extras, this.cookies, this);
+        this.myView = view;
+        view.setTranslationX(-getResources().getDisplayMetrics().widthPixels);
+        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        view.animate().translationX(0.0f).setDuration(240L).start();
+        refreshPageOrientation();
+        this.tabBar.setHidden(true, true);
+        refreshSystemEdgeGestures();
+        if (this.feed != null) {
+            this.feed.onPauseFeed();
+        }
+        refreshHomeStatusBar();
+    }
+
+    private void closeMyView() {
+        if (this.myView == null) {
+            return;
+        }
+        final MyView view = this.myView;
+        this.myView = null;
+        view.animate().translationX(-getResources().getDisplayMetrics().widthPixels).setDuration(200L).withEndAction(new Runnable() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda2
+            @Override // java.lang.Runnable
+            public final void run() {
+                this.f$0.lambda$closeMyView$20(view);
+            }
+        }).start();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$closeMyView$20(MyView view) {
+        this.root.removeView(view);
+        view.destroy();
+        if (!hasModuleOverlay()) {
+            this.tabBar.setHidden(this.toolbarHidden, false);
+        }
+        if (this.feed != null && this.currentView == this.feed) {
+            this.feed.onResumeFeed();
+        }
+        refreshHomeStatusBar();
+        refreshSystemEdgeGestures();
+        refreshPageOrientation();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void openModuleView(ModuleView.Type type, long targetId, String title) {
+        if (type == ModuleView.Type.MESSAGES) {
+            openMessagesView();
+            return;
+        }
+        if (this.messagesView != null) {
+            this.root.removeView(this.messagesView);
+            this.messagesView.destroy();
+            this.messagesView = null;
+        }
+        if (this.moduleView != null) {
+            this.root.removeView(this.moduleView);
+            this.moduleView.destroy();
+            this.moduleView = null;
+        }
+        ModuleView view = new ModuleView(this, this.api, this.extras, type, targetId, title, new ModuleView.Listener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity.3
+            @Override // com.bibiagent.app.ModuleView.Listener
+            public void onItem(ModuleItem item) {
+                if (item == null || item.kind == ModuleItem.Kind.MESSAGE) {
+                    return;
+                }
+                if (item.kind == ModuleItem.Kind.SEASON) {
+                    MainActivity.this.openModuleView(ModuleView.Type.SEASON, item.seasonId, item.title);
+                } else {
+                    MainActivity.this.lambda$showTab$7(item.toVideo(), null);
+                }
+            }
+
+            @Override // com.bibiagent.app.ModuleView.Listener
+            public void onLogin() {
+                MainActivity.this.showLogin();
+            }
+
+            @Override // com.bibiagent.app.ModuleView.Listener
+            public void onClose() {
+                MainActivity.this.closeModuleView();
+            }
+        });
+        this.moduleView = view;
+        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        refreshPageOrientation();
+        this.tabBar.setHidden(true, true);
+        refreshSystemEdgeGestures();
+        if (this.feed != null) {
+            this.feed.onPauseFeed();
+        }
+        refreshHomeStatusBar();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void closeModuleView() {
+        if (this.moduleView == null) {
+            return;
+        }
+        ModuleView view = this.moduleView;
+        this.moduleView = null;
+        this.root.removeView(view);
+        view.destroy();
+        if (this.myView == null) {
+            this.tabBar.setHidden(this.toolbarHidden, false);
+        }
+        refreshSystemEdgeGestures();
+        refreshHomeStatusBar();
+        refreshPageOrientation();
+        if (this.feed == null || this.currentView != this.feed) {
+            return;
+        }
+        this.feed.onResumeFeed();
+    }
+
+    private void openProfileConversation(long mid, String name, String face) {
+        openMessagesView(mid, name, face);
+        if (this.profileDialog != null) {
+            this.profileDialog.dismiss();
+        }
+        if (this.overlay != null) {
+            this.overlay.pauseForProfile();
+        }
+    }
+
+    private void openMessagesView() {
+        openMessagesView(0L, "", "");
+    }
+
+    private void openMessagesView(long talkerId, String name, String face) {
+        if (this.messagesView != null) {
+            this.root.removeView(this.messagesView);
+            this.messagesView.destroy();
+            this.messagesView = null;
+        }
+        if (this.moduleView != null) {
+            this.root.removeView(this.moduleView);
+            this.moduleView.destroy();
+            this.moduleView = null;
+        }
+        MessagesView view = new MessagesView(this, this.extras, this.cookies, new MessagesView.Listener() {
+            @Override // com.bibiagent.app.MessagesView.Listener
+            public void onClose() {
+                MainActivity.this.closeMessagesView();
+            }
+
+            @Override // com.bibiagent.app.MessagesView.Listener
+            public void onLogin() {
+                MainActivity.this.showLogin();
+            }
+        });
+        this.messagesView = view;
+        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        this.root.bringChildToFront(view);
+        refreshPageOrientation();
+        this.tabBar.setHidden(true, true);
+        refreshSystemEdgeGestures();
+        if (this.feed != null) {
+            this.feed.onPauseFeed();
+        }
+        refreshHomeStatusBar();
+        if (talkerId > 0) {
+            view.openConversation(talkerId, name, face);
+        }
+    }
+
+    private void closeMessagesView() {
+        if (this.messagesView == null) {
+            return;
+        }
+        MessagesView view = this.messagesView;
+        this.messagesView = null;
+        this.root.removeView(view);
+        view.destroy();
+        if (this.myView == null && this.moduleView == null) {
+            this.tabBar.setHidden(this.toolbarHidden, false);
+        }
+        refreshSystemEdgeGestures();
+        refreshHomeStatusBar();
+        if (this.feed != null && this.currentView == this.feed) {
+            this.feed.onResumeFeed();
+        }
+        if (this.overlay != null) {
+            this.overlay.resumeAfterProfile();
+        }
+        refreshPageOrientation();
+    }
+
+    private boolean hasModuleOverlay() {
+        return this.moduleView != null || this.messagesView != null;
+    }
+
+    private void bringModuleOverlayToFront() {
+        View view = this.messagesView != null ? this.messagesView : this.moduleView;
+        if (view != null) {
+            this.root.bringChildToFront(view);
+        }
+    }
+
+    private void cycleFeedLayout(int direction) {
+        if (this.currentView != this.feed || this.feed == null) {
+            return;
+        }
+        int count = HomeFeedLayout.displayModes.length;
+        int index = HomeFeedLayout.displayIndex(this);
+        int next = index + (direction < 0 ? -1 : 1);
+        next = ((next % count) + count) % count;
+        int mode = HomeFeedLayout.modeAtDisplayIndex(next);
+        HomeFeedLayout.setMode(this, mode);
+        this.feed.applyFeedLayoutMode(mode);
+        updateTabBarStyle();
+    }
+
+    private void showTutorial() {
+        if (this.tutorialView != null) {
+            return;
+        }
+        TutorialView view = new TutorialView(this, new TutorialView.Listener() {
+            @Override // com.bibiagent.app.TutorialView.Listener
+            public void onClose() {
+                MainActivity.this.closeTutorial();
+            }
+
+            @Override // com.bibiagent.app.TutorialView.Listener
+            public void onLayoutChanged(int mode) {
+                MainActivity.this.settingsLayoutChanged(mode);
+            }
+        });
+        this.tutorialView = view;
+        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        view.setElevation(NativeTheme.dp(this, 30.0f));
+        this.root.bringChildToFront(view);
+        if (this.feed != null && this.currentView == this.feed) {
+            this.feed.onPauseFeed();
+        }
+    }
+
+    private void closeTutorial() {
+        if (this.tutorialView == null) {
+            return;
+        }
+        this.root.removeView(this.tutorialView);
+        this.tutorialView = null;
+        if (this.feed != null && this.currentView == this.feed) {
+            this.feed.onResumeFeed();
+        }
+    }
+
+    private void maybeShowTutorial() {
+        if (TutorialSettings.completed(this) || this.tutorialView != null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        showTutorial();
+    }
+
+    private void showSettings() {
+        closeMyView();
+        if (!"settings".equals(this.fourthId) || !(this.fourthView instanceof SettingsHomeView)) {
+            openHomeModule("settings", "设置", android.R.drawable.ic_menu_manage, new SettingsHomeView(this, this));
+        } else {
+            showTab(3);
+        }
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public boolean settingsLoggedIn() {
+        return this.cookies.loggedIn();
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsLogin() {
+        showLogin();
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsLogout() {
+        this.cookies.clear();
+        FollowStore.clear();
+        Toast.makeText(this, "已退出登录", 0).show();
+        if (this.myView != null) {
+            this.myView.reload();
+        }
+        showLogin(true);
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsLayoutChanged(int mode) {
+        if (this.feed != null) {
+            this.feed.applyFeedLayoutMode(mode);
+        }
+        updateTabBarStyle();
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsOpenTutorial() {
+        showTutorial();
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsPreviewChanged(boolean enabled) {
+        if (this.feed != null) {
+            this.feed.setPreviewEnabled(enabled);
+        }
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsFeedFilterChanged() {
+        if (this.feed != null) {
+            this.feed.reloadWithFilters();
+        }
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsThemeChanged() {
+        applyThemeInPlace();
+    }
+
+    private void applyThemeInPlace() {
+        String entry = this.currentEntryId;
+        NativeTheme.applySystemBars(this);
+        getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
+        if (this.profileDialog != null) {
+            this.profileDialog.dismiss();
+            this.profileDialog = null;
+        }
+        if (this.overlay != null) {
+            this.overlay.destroy();
+            this.overlay = null;
+        }
+        if (this.myView != null) {
+            this.myView.destroy();
+            this.myView = null;
+        }
+        if (this.moduleView != null) {
+            this.moduleView.destroy();
+            this.moduleView = null;
+        }
+        if (this.messagesView != null) {
+            this.messagesView.destroy();
+            this.messagesView = null;
+        }
+        if (this.fourthView instanceof ModuleView) {
+            ((ModuleView) this.fourthView).destroy();
+        }
+        if (this.feed != null) {
+            this.feed.destroy();
+            this.feed = null;
+        }
+        if (this.dynamic != null) {
+            this.dynamic.destroy();
+            this.dynamic = null;
+        }
+        if (this.fish != null) {
+            this.fish.destroy();
+            this.fish = null;
+        }
+        this.fourthView = null;
+        this.currentView = null;
+        this.fourthId = "settings";
+        this.fourthTitle = "设置";
+        this.fourthIcon = android.R.drawable.ic_menu_manage;
+        if (this.root != null) {
+            this.root.removeAllViews();
+        }
+        buildShell();
+        this.currentEntryId = entry;
+        this.tabBar.setHidden(false, false);
+        selectEntry(entry);
+    }
+
+    private static String speedLabel(float value) {
+        String text = String.format(Locale.CHINA, "%.2f", Float.valueOf(value));
+        return text.replaceAll("0+$", "").replaceAll("\\.$", "") + "x";
+    }
+
+    private void chooseFrictionlessSpeed() {
+        final float[] values = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f};
+        final String[] labels = new String[values.length];
+        int checked = 0;
+        float current = FrictionlessSettings.multiplier(this);
+        for (int i = 0; i < values.length; i++) {
+            labels[i] = speedLabel(values[i]);
+            if (Math.abs(values[i] - current) < 0.001f) {
+                checked = i;
+            }
+        }
+        new AlertDialog.Builder(this).setTitle("流畅滚动速度").setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda7
+            @Override // android.content.DialogInterface.OnClickListener
+            public final void onClick(DialogInterface dialogInterface, int i2) {
+                this.f$0.lambda$chooseFrictionlessSpeed$21(values, labels, dialogInterface, i2);
+            }
+        }).show();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$chooseFrictionlessSpeed$21(float[] values, String[] labels, DialogInterface dialog, int which) {
+        FrictionlessSettings.setMultiplier(this, values[which]);
+        dialog.dismiss();
+        Toast.makeText(this, "已设为 " + labels[which], 0).show();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void showLogin() {
+        showLogin(false);
+    }
+
+    private void showLogin(boolean mandatory) {
+        if (mandatory && this.cookies.loggedIn()) {
+            return;
+        }
+        if (mandatory) {
+            if (this.loginGateShown) {
+                return;
+            } else {
+                this.loginGateShown = true;
+            }
+        }
+        LoginDialog.show(this, this.api, new LoginDialog.OnLogin() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda4
+            @Override // com.bibiagent.app.LoginDialog.OnLogin
+            public final void onLogin() {
+                this.f$0.lambda$showLogin$22();
+            }
+        }, mandatory);
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$showLogin$22() {
+        this.loginGateShown = false;
+        Toast.makeText(this, "登录成功", 0).show();
+        if (this.following != null) {
+            this.following.reload();
+        }
+        if (this.dynamic != null) {
+            this.dynamic.reload();
+        }
+        if (this.moduleView != null) {
+            this.moduleView.reload();
+        }
+        if (this.messagesView != null) {
+            this.messagesView.reload();
+        }
+        if (this.myView != null) {
+            this.myView.reload();
+        }
+        if (this.feed != null) {
+            this.feed.onResumeFeed();
+        }
+    }
+
+    private void chooseTheme() {
+        String[] labels = {"跟随系统", "浅色", "深色"};
+        final String[] values = {"system", "light", "dark"};
+        int checked = 0;
+        String current = NativeTheme.themeMode(this);
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(current)) {
+                checked = i;
+            }
+        }
+        new AlertDialog.Builder(this).setTitle("外观").setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda35
+            @Override // android.content.DialogInterface.OnClickListener
+            public final void onClick(DialogInterface dialogInterface, int i2) {
+                this.f$0.lambda$chooseTheme$23(values, dialogInterface, i2);
+            }
+        }).show();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$chooseTheme$23(String[] values, DialogInterface dialog, int which) {
+        NativeTheme.setThemeMode(this, values[which]);
+        dialog.dismiss();
+        applyThemeInPlace();
+    }
+
+    private void chooseQuality() {
+        final String[] labels = {"1080P60", "1080P+", "1080P", "720P60", "720P", "480P", "360P"};
+        final int[] values = {AppInfoTableDecoder.APPLICATION_INFORMATION_TABLE_ID, 112, 80, 74, 64, 32, 16};
+        int checked = 0;
+        int current = NativeTheme.quality(this);
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] == current) {
+                checked = i;
+            }
+        }
+        new AlertDialog.Builder(this).setTitle("默认清晰度").setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda9
+            @Override // android.content.DialogInterface.OnClickListener
+            public final void onClick(DialogInterface dialogInterface, int i2) {
+                this.f$0.lambda$chooseQuality$24(values, labels, dialogInterface, i2);
+            }
+        }).show();
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$chooseQuality$24(int[] values, String[] labels, DialogInterface dialog, int which) {
+        NativeTheme.setQuality(this, values[which]);
+        dialog.dismiss();
+        Toast.makeText(this, "已设为 " + labels[which], 0).show();
+    }
+
+    private void showDanmakuSettings() {
+        DanmakuSettingsDialog.show(this);
+    }
+
+    private static String qualityLabel(int qn) {
+        if (qn >= 116) {
+            return "1080P60";
+        }
+        if (qn >= 112) {
+            return "1080P+";
+        }
+        if (qn >= 80) {
+            return "1080P";
+        }
+        if (qn >= 74) {
+            return "720P60";
+        }
+        if (qn >= 64) {
+            return "720P";
+        }
+        return qn >= 32 ? "480P" : "360P";
+    }
+
+    @Override // android.app.Activity
+    public void onUserLeaveHint() {
+        if (PlaybackSettings.pip(this) && this.overlay != null && this.overlay.isPlaying()) {
+            enterPip();
+        } else if (this.overlay != null && !PlaybackSettings.lockScreen(this)) {
+            this.overlay.pausePlayback();
+        }
+        super.onUserLeaveHint();
+    }
+
+    private void enterPip() {
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9));
+            if (Build.VERSION.SDK_INT >= 31) {
+                builder.setAutoEnterEnabled(true);
+            }
+            setPictureInPictureParams(builder.build());
+            enterPictureInPictureMode(builder.build());
+        } catch (Throwable th) {
+        }
+    }
+
+    private void configurePip(boolean enabled) {
+        if (Build.VERSION.SDK_INT < 31) {
+            return;
+        }
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                .setAspectRatio(new Rational(16, 9))
+                .setAutoEnterEnabled(enabled && PlaybackSettings.pip(this));
+            setPictureInPictureParams(builder.build());
+        } catch (Throwable th) {
+        }
+    }
+
+    @Override // android.app.Activity
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (!isPlayerPageVisible() && newConfig.orientation != Configuration.ORIENTATION_PORTRAIT) {
+            setRequestedOrientation(1);
+            return;
+        }
+        if (this.overlay != null) {
+            this.overlay.relayoutForConfiguration();
+        }
+    }
+
+    @Override // android.app.Activity
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration config) {
+        super.onPictureInPictureModeChanged(inPip, config);
+        if (this.overlay != null) {
+            this.overlay.setPipMode(inPip);
+        }
+        this.content.setVisibility(inPip ? 8 : 0);
+        this.tabBar.setVisibility(inPip ? 8 : 0);
+        this.root.setBackgroundColor(inPip ? ViewCompat.MEASURED_STATE_MASK : NativeTheme.background(this));
+        if (inPip || !isFinishing() || this.overlay == null) {
+            return;
+        }
+        this.overlay.close();
+    }
+
+    @Override // android.app.Activity
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            CacheManager.trimInBackground(this, level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+        }
+    }
+
+    @Override // android.app.Activity
+    public void onLowMemory() {
+        super.onLowMemory();
+        CacheManager.trimInBackground(this, true);
+    }
+
+    @Override // android.app.Activity
+    protected void onPause() {
+        super.onPause();
+        if (this.feed == null || isInPictureInPictureMode()) {
+            return;
+        }
+        this.feed.onPauseFeed();
+    }
+
+    @Override // android.app.Activity
+    protected void onStop() {
+        super.onStop();
+        if (this.overlay != null && !isInPictureInPictureMode() && isFinishing()) {
+            this.overlay.close();
+        }
+    }
+
+    @Override // android.app.Activity
+    protected void onResume() {
+        super.onResume();
+        requestHighRefreshRate();
+        updateTabBarStyle();
+        if (this.feed != null && this.overlay == null && !this.playerOpening && !isInPictureInPictureMode() && this.currentView == this.feed) {
+            this.feed.onResumeFeed();
+        }
+        refreshHomeStatusBar();
+        if (!isInPictureInPictureMode()) {
+            refreshPageOrientation();
+        }
+    }
+
+    private boolean gestureNavigation() {
+        try {
+            return Settings.Secure.getInt(getContentResolver(), "navigation_mode", 0) == 2;
+        } catch (Throwable th) {
+            return false;
+        }
+    }
+
+    private void installNetworkMonitor() {
+        try {
+            ConnectivityManager manager = (ConnectivityManager) getSystemService("connectivity");
+            if (manager == null) {
+                return;
+            }
+            this.networkCallback = new ConnectivityManager.NetworkCallback() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity.4
+                @Override // android.net.ConnectivityManager.NetworkCallback
+                public void onAvailable(Network network) {
+                    MainActivity.this.resetNetworkState();
+                }
+
+                @Override // android.net.ConnectivityManager.NetworkCallback
+                public void onLost(Network network) {
+                    MainActivity.this.resetNetworkState();
+                }
+            };
+            manager.registerDefaultNetworkCallback(this.networkCallback);
+        } catch (Throwable th) {
+        }
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void resetNetworkState() {
+        CookieStore.resetNetwork();
+        ImageGlideModule.resetNetwork();
+        try {
+            MediaProxy.get(this).resetNetwork();
+        } catch (Throwable th) {
+        }
+    }
+
+    private void installBackGuard() {
+        if (Build.VERSION.SDK_INT >= 33 && gestureNavigation()) {
+            this.backGuard = new OnBackInvokedCallback() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda1
+                @Override // android.window.OnBackInvokedCallback
+                public final void onBackInvoked() {
+                    this.f$0.lambda$installBackGuard$25();
+                }
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this.backGuard);
+        }
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public /* synthetic */ void lambda$installBackGuard$25() {
+        Log.i("BiBiAgentBack", "guard overlay=" + (this.overlay != null));
+        if (this.profileDialog != null && this.profileDialog.isShowing()) {
+            this.profileDialog.dismiss();
+            return;
+        }
+        if (this.tutorialView != null) {
+            this.tutorialView.handleBack();
+            return;
+        }
+        if (this.myView != null) {
+            closeMyView();
+            return;
+        }
+        if (this.messagesView != null) {
+            if (this.messagesView.handleBack()) {
+                return;
+            }
+            closeMessagesView();
+            return;
+        }
+        if (this.moduleView != null) {
+            closeModuleView();
+            return;
+        }
+        if (this.overlay != null) {
+            this.overlay.handleSystemBack();
+            return;
+        }
+        if (this.feed != null && this.feed.isSearchOpen()) {
+            this.feed.closeSearchFromHost();
+            return;
+        }
+        if (this.currentView instanceof SettingsHomeView && ((SettingsHomeView) this.currentView).handleBack()) {
+            return;
+        }
+        if (returnToPreviousTab()) {
+            return;
+        }
+        if (this.tabBar != null && this.tabBar.isExpanded()) {
+            this.tabBar.collapse();
+        } else {
+            if (isToolbarRootPage()) {
+                return;
+            }
+            finish();
+        }
+    }
+
+    @Override // android.app.Activity
+    public void onBackPressed() {
+        Log.i("BiBiAgentBack", "onBackPressed overlay=" + (this.overlay != null));
+        if (this.profileDialog != null && this.profileDialog.isShowing()) {
+            this.profileDialog.dismiss();
+            return;
+        }
+        if (this.tutorialView != null) {
+            this.tutorialView.handleBack();
+            return;
+        }
+        if (this.myView != null) {
+            closeMyView();
+            return;
+        }
+        if (this.messagesView != null) {
+            if (this.messagesView.handleBack()) {
+                return;
+            }
+            closeMessagesView();
+            return;
+        }
+        if (this.moduleView != null) {
+            closeModuleView();
+            return;
+        }
+        if (this.overlay != null) {
+            this.overlay.handleSystemBack();
+            return;
+        }
+        if (this.feed != null && this.feed.isSearchOpen()) {
+            this.feed.closeSearchFromHost();
+            return;
+        }
+        if (this.currentView instanceof SettingsHomeView && ((SettingsHomeView) this.currentView).handleBack()) {
+            return;
+        }
+        if (returnToPreviousTab()) {
+            return;
+        }
+        if (this.tabBar != null && this.tabBar.isExpanded()) {
+            this.tabBar.collapse();
+        } else {
+            if (isToolbarRootPage()) {
+                return;
+            }
+            super.onBackPressed();
+        }
+    }
+
+    private boolean isToolbarRootPage() {
+        if (this.tutorialView != null) {
+            return false;
+        }
+        if (this.overlay != null || this.myView != null || hasModuleOverlay()) {
+            return false;
+        }
+        if (this.profileDialog != null && this.profileDialog.isShowing()) {
+            return false;
+        }
+        if (this.feed == null || !this.feed.isSearchOpen()) {
+            return (this.tabBar == null || !this.tabBar.isExpanded()) && this.currentView != null;
+        }
+        return false;
+    }
+
+    @Override // android.app.Activity
+    protected void onDestroy() {
+        if (this.screenReceiver != null) {
+            try {
+                unregisterReceiver(this.screenReceiver);
+            } catch (Throwable th) {
+            }
+            this.screenReceiver = null;
+        }
+        if (this.networkCallback != null) {
+            try {
+                ConnectivityManager manager = (ConnectivityManager) getSystemService("connectivity");
+                if (manager != null) {
+                    manager.unregisterNetworkCallback(this.networkCallback);
+                }
+            } catch (Throwable th) {
+            }
+            this.networkCallback = null;
+        }
+        if (this.backGuard != null && Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(this.backGuard);
+            this.backGuard = null;
+        }
+        if (this.profileDialog != null) {
+            this.profileDialog.dismiss();
+            this.profileDialog = null;
+        }
+        if (this.feed != null) {
+            this.feed.destroy();
+        }
+        if (this.dynamic != null) {
+            this.dynamic.destroy();
+        }
+        if (this.fish != null) {
+            this.fish.destroy();
+        }
+        if (this.myView != null) {
+            this.myView.destroy();
+            this.myView = null;
+        }
+        if (this.moduleView != null) {
+            this.moduleView.destroy();
+            this.moduleView = null;
+        }
+        if (this.messagesView != null) {
+            this.messagesView.destroy();
+            this.messagesView = null;
+        }
+        if (this.tutorialView != null) {
+            this.root.removeView(this.tutorialView);
+            this.tutorialView = null;
+        }
+        if (this.overlay != null) {
+            this.overlay.destroy();
+            this.overlay = null;
+        }
+        super.onDestroy();
+    }
+}

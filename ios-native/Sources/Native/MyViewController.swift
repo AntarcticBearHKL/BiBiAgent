@@ -280,7 +280,7 @@ final class MyViewController: UIViewController, UIGestureRecognizerDelegate {
     rows.append(.gridChoices(label: "默认画质", options: options,
                              selected: defaultQualityName(), columns: 3) {
       [weak self] name in
-      defaults.set(name, forKey: "o11a1.defaultQuality")
+      defaults.set(name, forKey: "bibiagent.defaultQuality")
       if let self = self {
         ThemeManager.shared.quality = self.qualityValue(name)
       }
@@ -372,7 +372,7 @@ final class MyViewController: UIViewController, UIGestureRecognizerDelegate {
   }
 
   @objc private func showBlock() {
-    let keywords = UserDefaults.standard.stringArray(forKey: "o11a1.block.keywords") ?? []
+    let keywords = UserDefaults.standard.stringArray(forKey: "bibiagent.block.keywords") ?? []
     var rows: [SettingsSheetRow] = []
     rows.append(.value(label: "关键词",
                        value: keywords.isEmpty ? "无" : keywords.joined(separator: "、")))
@@ -380,7 +380,7 @@ final class MyViewController: UIViewController, UIGestureRecognizerDelegate {
       self?.addBlockRule()
     }))
     rows.append(.action(label: "清空规则", value: "", run: { [weak self] in
-      UserDefaults.standard.removeObject(forKey: "o11a1.block.keywords")
+      UserDefaults.standard.removeObject(forKey: "bibiagent.block.keywords")
       self?.showSheetInfo("屏蔽", "已清空本机关键词规则。")
     }))
     presentSheet(SettingsSheetViewController(title: "屏蔽", rows: rows))
@@ -390,13 +390,13 @@ final class MyViewController: UIViewController, UIGestureRecognizerDelegate {
     let defaults = UserDefaults.standard
     var rows: [SettingsSheetRow] = []
     rows.append(.toggle(label: "智能云屏蔽", detail: nil,
-                        isOn: storedBool("o11a1.cloudBlock", true)) { value in
-      defaults.set(value, forKey: "o11a1.cloudBlock")
+                        isOn: storedBool("bibiagent.cloudBlock", true)) { value in
+      defaults.set(value, forKey: "bibiagent.cloudBlock")
     })
     rows.append(.slider(label: "AI 等级", min: 0, max: 10,
-                        value: storedFloat("o11a1.cloudLevel", 5),
+                        value: storedFloat("bibiagent.cloudLevel", 5),
                         unit: "", step: 1, format: nil) { value in
-      defaults.set(value, forKey: "o11a1.cloudLevel")
+      defaults.set(value, forKey: "bibiagent.cloudLevel")
     })
     rows.append(.action(label: "立即同步", value: "", run: { [weak self] in
       self?.showSheetInfo("智能云屏蔽", "已保存本地设置。")
@@ -439,7 +439,7 @@ final class MyViewController: UIViewController, UIGestureRecognizerDelegate {
   }
 
   private func defaultQualityName() -> String {
-    if let saved = UserDefaults.standard.string(forKey: "o11a1.defaultQuality"),
+    if let saved = UserDefaults.standard.string(forKey: "bibiagent.defaultQuality"),
        !saved.isEmpty, saved != "4K" {
       return saved
     }
@@ -469,9 +469,9 @@ final class MyViewController: UIViewController, UIGestureRecognizerDelegate {
     alert.addAction(UIAlertAction(title: "添加", style: .default) { [weak alert] _ in
       let text = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       guard !text.isEmpty else { return }
-      var list = UserDefaults.standard.stringArray(forKey: "o11a1.block.keywords") ?? []
+      var list = UserDefaults.standard.stringArray(forKey: "bibiagent.block.keywords") ?? []
       if !list.contains(text) { list.append(text) }
-      UserDefaults.standard.set(list, forKey: "o11a1.block.keywords")
+      UserDefaults.standard.set(list, forKey: "bibiagent.block.keywords")
     })
     host.present(alert, animated: true)
   }

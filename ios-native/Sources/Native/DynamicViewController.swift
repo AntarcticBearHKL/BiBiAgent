@@ -770,8 +770,8 @@ final class DynamicPostView: UIView, UIGestureRecognizerDelegate {
       sharedCard.isHidden = true
     }
 
-    likeLabel.text = o11a1Count(Int64(item.likes))
-    commentLabel.text = o11a1Count(Int64(item.comments))
+    likeLabel.text = bibiagentCount(Int64(item.likes))
+    commentLabel.text = bibiagentCount(Int64(item.comments))
     separator.backgroundColor = NativeTheme.commentSeparator
     separator.isHidden = !showsTopSeparator
   }

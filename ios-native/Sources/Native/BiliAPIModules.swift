@@ -64,7 +64,7 @@ extension BiliAPI {
       case .failure(let error): completion(.failure(error))
       case .success(let json):
         let rows = (json["items"] as? [[String: Any]]) ?? []
-        completion(.success((rows.map { VideoItem(json: $0) }, o11a1String(json["next"]))))
+        completion(.success((rows.map { VideoItem(json: $0) }, bibiagentString(json["next"]))))
       }
     }
   }
@@ -75,9 +75,9 @@ extension BiliAPI {
       case .failure(let error): completion(.failure(error))
       case .success(let json):
         var season = SeasonResult()
-        season.title = o11a1String(json["title"])
-        season.cover = o11a1HTTPS(o11a1String(json["cover"]))
-        season.evaluate = o11a1String(json["evaluate"])
+        season.title = bibiagentString(json["title"])
+        season.cover = bibiagentHTTPS(bibiagentString(json["cover"]))
+        season.evaluate = bibiagentString(json["evaluate"])
         let rows = (json["episodes"] as? [[String: Any]]) ?? []
         season.episodes = rows.enumerated().map { index, row -> VideoItem in
           var item = VideoItem(json: row)
@@ -91,14 +91,14 @@ extension BiliAPI {
   }
 
   func playPgc(epId: Int64, bvid: String, cid: Int64, qn: Int, completion: @escaping (Result<PlaySource, Error>) -> Void) {
-    let started = O11A1Trace.now
-    O11A1Trace.mark("api", "playPgc START ep=\(epId) qn=\(qn)")
+    let started = BiBiAgentTrace.now
+    BiBiAgentTrace.mark("api", "playPgc START ep=\(epId) qn=\(qn)")
     run({ self.client.playPgc(epId: epId, bvid: bvid, cid: cid, qn: qn) }) { result in
       switch result {
       case .failure(let error):
-        O11A1Trace.mark("api", "playPgc FAIL ep=\(epId) \(O11A1Trace.since(started)) \(error.localizedDescription)")
+        BiBiAgentTrace.mark("api", "playPgc FAIL ep=\(epId) \(BiBiAgentTrace.since(started)) \(error.localizedDescription)")
       case .success(let json):
-        O11A1Trace.mark("api", "playPgc OK ep=\(epId) \(O11A1Trace.since(started)) quality=\(o11a1String(json["qualityLabel"]))")
+        BiBiAgentTrace.mark("api", "playPgc OK ep=\(epId) \(BiBiAgentTrace.since(started)) quality=\(bibiagentString(json["qualityLabel"]))")
       }
       self.finishPlay(result, cacheKey: nil, completion)
     }
@@ -110,10 +110,10 @@ extension BiliAPI {
       case .failure(let error): completion(.failure(error))
       case .success(let json):
         var source = LiveSource()
-        source.url = o11a1String(json["url"]).isEmpty ? o11a1String(json["remote"]) : o11a1String(json["url"])
-        source.title = o11a1String(json["title"])
-        source.owner = o11a1String(json["owner"])
-        source.format = o11a1String(json["format"])
+        source.url = bibiagentString(json["url"]).isEmpty ? bibiagentString(json["remote"]) : bibiagentString(json["url"])
+        source.title = bibiagentString(json["title"])
+        source.owner = bibiagentString(json["owner"])
+        source.format = bibiagentString(json["format"])
         if source.url.isEmpty {
           completion(.failure(NativeError.message("没有可用的直播地址")))
         } else {
@@ -132,9 +132,9 @@ extension BiliAPI {
         let rows = (json["items"] as? [[String: Any]]) ?? []
         let items = rows.map { row -> LiveMessage in
           var item = LiveMessage()
-          item.user = o11a1String(row["user"])
-          item.text = o11a1String(row["text"])
-          item.time = o11a1String(row["time"])
+          item.user = bibiagentString(row["user"])
+          item.text = bibiagentString(row["text"])
+          item.time = bibiagentString(row["time"])
           if item.user.isEmpty { item.user = "观众" }
           return item
         }.filter { !$0.text.isEmpty }
@@ -151,7 +151,7 @@ extension BiliAPI {
       case .success(let json):
         let rows = (json["items"] as? [[String: Any]]) ?? []
         let values = rows.compactMap { row -> String? in
-          let keyword = o11a1String(row["keyword"])
+          let keyword = bibiagentString(row["keyword"])
           return keyword.isEmpty ? nil : keyword
         }
         completion(.success(values))
@@ -167,23 +167,23 @@ extension BiliAPI {
       case .success(let json):
         var info = MemberInfo()
         info.vip = (json["vip"] as? Bool) ?? false
-        info.vipType = o11a1Int(json["vipType"])
-        info.vipDue = o11a1Int64(json["vipDue"])
+        info.vipType = bibiagentInt(json["vipType"])
+        info.vipDue = bibiagentInt64(json["vipDue"])
         let tasks = (json["tasks"] as? [[String: Any]]) ?? []
         info.tasks = tasks.map { row -> MemberTask in
           var task = MemberTask()
-          task.label = o11a1String(row["label"])
-          task.detail = o11a1String(row["detail"])
+          task.label = bibiagentString(row["label"])
+          task.detail = bibiagentString(row["detail"])
           task.done = (row["done"] as? Bool) ?? false
-          task.reward = o11a1Int(row["reward"])
+          task.reward = bibiagentInt(row["reward"])
           return task
         }
         let logs = (json["log"] as? [[String: Any]]) ?? []
         info.log = logs.map { row -> MemberLog in
           var entry = MemberLog()
-          entry.delta = o11a1Int(row["delta"])
-          entry.reason = o11a1String(row["reason"])
-          entry.time = o11a1String(row["time"])
+          entry.delta = bibiagentInt(row["delta"])
+          entry.reason = bibiagentString(row["reason"])
+          entry.time = bibiagentString(row["time"])
           return entry
         }
         completion(.success(info))
@@ -198,9 +198,9 @@ extension BiliAPI {
       case .failure(let error):
         completion(.failure(error))
       case .success(let json):
-        let token = o11a1String(json["token"])
-        let host = o11a1String(json["host"])
-        let port = o11a1Int(json["wssPort"])
+        let token = bibiagentString(json["token"])
+        let host = bibiagentString(json["host"])
+        let port = bibiagentInt(json["wssPort"])
         if token.isEmpty || host.isEmpty {
           completion(.failure(NativeError.message("直播弹幕信息为空")))
         } else {
@@ -214,16 +214,16 @@ extension BiliAPI {
     run({ self.client.danmaku(cid: cid) }) { result in
       switch result {
       case .failure(let error):
-        O11A1Trace.mark("danmaku", "api fail cid=\(cid) \(error.localizedDescription)")
+        BiBiAgentTrace.mark("danmaku", "api fail cid=\(cid) \(error.localizedDescription)")
         completion(.failure(error))
       case .success(let json):
         let rows = (json["items"] as? [[String: Any]]) ?? []
         let items = rows.map { row -> DanmakuItem in
           var item = DanmakuItem()
           item.time = (row["t"] as? NSNumber)?.doubleValue ?? 0
-          item.text = o11a1String(row["text"])
-          item.color = UInt32(max(0, o11a1Int(row["color"])))
-          item.mode = o11a1Int(row["mode"])
+          item.text = bibiagentString(row["text"])
+          item.color = UInt32(max(0, bibiagentInt(row["color"])))
+          item.mode = bibiagentInt(row["mode"])
           return item
         }.filter { !$0.text.isEmpty }
         completion(.success(items))
@@ -243,7 +243,7 @@ extension BiliAPI {
       switch result {
       case .failure(let error): completion(.failure(error))
       case .success(let json):
-        let text = o11a1String(json["text"])
+        let text = bibiagentString(json["text"])
         if text.isEmpty { completion(.failure(NativeError.message("AI 返回了空内容"))) }
         else { completion(.success(text)) }
       }

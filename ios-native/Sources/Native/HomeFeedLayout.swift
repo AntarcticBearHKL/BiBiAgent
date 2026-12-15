@@ -7,7 +7,7 @@ enum HomeFeedLayout {
     case immersive = 2
   }
 
-  static let changed = Notification.Name("O11A1HomeFeedLayoutChanged")
+  static let changed = Notification.Name("BiBiAgentHomeFeedLayoutChanged")
   private static let modeKey = "home_feed_mode"
   private static let legacyGridKey = "home_feed_grid"
 

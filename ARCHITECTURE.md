@@ -9,7 +9,7 @@ iOS                                  Android
 │ Feed / Player / Search   │         │ FeedView / PlayerOverlay │
 ├──────────────────────────┤         ├──────────────────────────┤
 │ BiliAPI (async wrapper)  │         │ BiliApi / BiliExtras      │
-│ O11A1BiliClient          │         │ CookieStore               │
+│ BiBiAgentBiliClient          │         │ CookieStore               │
 ├──────────────────────────┤         ├──────────────────────────┤
 │ VideoEngine (AVPlayer)   │         │ VideoEngine (ExoPlayer)   │
 │ AVKit PiP                │         │ System PiP               │
@@ -21,7 +21,7 @@ the Bilibili clients and native players directly.
 
 ## iOS
 
-- `O11A1App.swift` — `AppDelegate`, window, audio session.
+- `BiBiAgentApp.swift` — `AppDelegate`, window, audio session.
 - `RootViewController.swift` — tab container and player presentation.
 - `FeedViewController.swift` — vertical paging feed, preview autoplay, toolbar
   hide/show, left-swipe search gesture.
@@ -30,14 +30,14 @@ the Bilibili clients and native players directly.
   wheel, long-press 2x, comments.
 - `VideoEngine.swift` — `AVPlayer`, progressive media, KVO progress, looping,
   AVKit PiP.
-- `BiliAPI.swift` — async facade over `O11A1BiliClient`.
+- `BiliAPI.swift` — async facade over `BiBiAgentBiliClient`.
 - `LoginViewController.swift` — native QR login using CoreImage.
 - `SearchViewController.swift`, `VideoListViewController.swift`,
   `SettingsViewController.swift`, `CommentsViewController.swift`.
 - `Theme.swift` / `ThemeManager.swift` — pure white/black palette and dynamic
   colours.
 
-Media URLs are requested through `O11A1BiliClient.playLow` (360P preview) and
+Media URLs are requested through `BiBiAgentBiliClient.playLow` (360P preview) and
 `playQuality` (720P/1080P progressive). `AVURLAssetHTTPHeaderFieldsKey` carries
 the Bilibili Referer/Origin/User-Agent/Cookie headers. No proxy is used.
 

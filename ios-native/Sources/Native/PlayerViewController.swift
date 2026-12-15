@@ -274,7 +274,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
     }
     upgrade.onError = { [weak self] message in
       guard let self = self, self.engine === self.upgradeEngine else { return }
-      O11A1Trace.mark("player", "upgrade failed \(message)")
+      BiBiAgentTrace.mark("player", "upgrade failed \(message)")
     }
     upgrade.onPipClose = { [weak self] in self?.closeFromPip() }
     upgrade.onPipRestore = { [weak self] in
@@ -651,7 +651,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
     }
     engine.onReady = { [weak self] in
       guard let self = self else { return }
-      O11A1Trace.mark("player", "engine onReady handoff=\(self.pendingHandoffStart != nil)")
+      BiBiAgentTrace.mark("player", "engine onReady handoff=\(self.pendingHandoffStart != nil)")
       if let start = self.pendingHandoffStart {
         self.pendingHandoffStart = nil
         self.engine.seek(to: start, resume: false) { [weak self] in
@@ -719,7 +719,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
         let qn = self.pendingFastUpgradeQn
         self.pendingFastUpgradeQn = 0
         if qn > self.currentQuality {
-          O11A1Trace.mark(
+          BiBiAgentTrace.mark(
             "player", "fast start ready, upgrade qn=\(qn)")
           self.loadQuality(qn, upgrade: true)
         }
@@ -804,7 +804,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
     // it after the video is already laid out (or defers it for immersive).
     speedFeedback.prepare()
     beginDanmakuLog()
-    O11A1Trace.mark(
+    BiBiAgentTrace.mark(
       "player",
       "handoff engine=\(previewHandoff?.engine != nil) source=\(!(previewHandoff?.url.isEmpty ?? true)) cid=\(previewHandoff?.cid ?? 0)")
     if previewHandoff?.engine != nil {
@@ -874,7 +874,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
       // progressive stream on this same engine instead.
       if adopted.player.currentItem == nil ||
            adopted.player.currentItem?.status != .readyToPlay {
-        O11A1Trace.mark("player", "handoff not ready; fast start")
+        BiBiAgentTrace.mark("player", "handoff not ready; fast start")
         loadInitialQuality(max(
           handoff.quality, ThemeManager.shared.quality))
       } else {
@@ -1030,7 +1030,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
     let selected = currentQuality
     for qn in normalizedQualityOptions() {
       let button = UIButton(type: .system)
-      button.setTitle(o11a1QualityLabel(qn), for: .normal)
+      button.setTitle(bibiagentQualityLabel(qn), for: .normal)
       button.titleLabel?.font = NativeTheme.font(11.5, weight: .semibold)
       button.tag = qn
       button.contentEdgeInsets = UIEdgeInsets(
@@ -1310,9 +1310,9 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
     let finishFromInfo: (Result<[String: Any], Error>) -> Void = { result in
       switch result {
       case .success(let info):
-        let direct = o11a1Int64(info["cid"])
+        let direct = bibiagentInt64(info["cid"])
         let pages = info["pages"] as? [[String: Any]] ?? []
-        let pageCid = pages.first.map { o11a1Int64($0["cid"]) } ?? 0
+        let pageCid = pages.first.map { bibiagentInt64($0["cid"]) } ?? 0
         complete(direct > 0 ? direct : pageCid)
       case .failure:
         complete(0)
@@ -2657,8 +2657,8 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
     currentQuality = qn
     loadToken += 1
     let token = loadToken
-    let requestStarted = O11A1Trace.now
-    O11A1Trace.mark(
+    let requestStarted = BiBiAgentTrace.now
+    BiBiAgentTrace.mark(
       "player",
       "loadQuality qn=\(qn) upgrade=\(upgrade) bvid=\(item.bvid) cid=\(item.cid) ep=\(item.epId)")
     if !upgrade && !upgradeAdopted {
@@ -2722,12 +2722,12 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
           self.availableQualities = source.availableQn
           self.refreshQualityToolbar()
         }
-        O11A1Trace.mark(
+        BiBiAgentTrace.mark(
           "player",
-          "source qn=\(qn) upgrade=\(upgrade) label=\(source.qualityLabel) host=\(URL(string: source.url)?.host ?? "?") \(O11A1Trace.since(requestStarted))")
+          "source qn=\(qn) upgrade=\(upgrade) label=\(source.qualityLabel) host=\(URL(string: source.url)?.host ?? "?") \(BiBiAgentTrace.since(requestStarted))")
         if upgrade {
           if source.quality > 0, source.quality <= playingQuality {
-            O11A1Trace.mark(
+            BiBiAgentTrace.mark(
               "player",
               "skip upgrade quality=\(source.quality) current=\(playingQuality)")
           } else {
@@ -2735,7 +2735,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
           }
         } else {
           let startAt = self.resumePosition()
-          O11A1Trace.mark("player", "startAt \(String(format: "%.1f", startAt))")
+          BiBiAgentTrace.mark("player", "startAt \(String(format: "%.1f", startAt))")
           self.resolutionRetryUsed = false
           self.engine.load(
             url: source.url,
@@ -2756,9 +2756,9 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
         }
         self.adoptPlaybackCid(source.cid)
       case .failure(let error):
-        O11A1Trace.mark(
+        BiBiAgentTrace.mark(
           "player",
-          "source FAIL qn=\(qn) upgrade=\(upgrade) \(O11A1Trace.since(requestStarted)) \(error.localizedDescription)")
+          "source FAIL qn=\(qn) upgrade=\(upgrade) \(BiBiAgentTrace.since(requestStarted)) \(error.localizedDescription)")
         if upgrade {
           if let next = PlaybackSettings.nextQualityBelow(qn) {
             self.loadQuality(next, upgrade: true)
@@ -2821,7 +2821,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
     }
     mediaRefreshCount += 1
     let progressive = mediaRefreshCount >= 2
-    O11A1Trace.mark(
+    BiBiAgentTrace.mark(
       "player",
       "media retry \(mediaRefreshCount) progressive=\(progressive) qn=\(currentQuality)")
     let completion: (Result<PlaySource, Error>) -> Void = { [weak self] result in
@@ -2829,7 +2829,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
       switch result {
       case .success(let source):
         let at = resumeAt > 1 ? resumeAt : self.resumePosition()
-        O11A1Trace.mark(
+        BiBiAgentTrace.mark(
           "player",
           "media retry got host=\(URL(string: source.url)?.host ?? "?") at=\(String(format: "%.1f", at))")
         self.loadingView.hide()
@@ -3009,10 +3009,10 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
       guard let self = self else { return }
       switch result {
       case .success(let info):
-        NSLog("[O11A1] live token ok host=%@ port=%d", info.1, info.2)
+        NSLog("[BiBiAgent] live token ok host=%@ port=%d", info.1, info.2)
         self.liveSocket.connect(roomId: self.item.roomId, token: info.0, host: info.1, port: info.2)
       case .failure(let error):
-        NSLog("[O11A1] live token failed %@", error.localizedDescription)
+        NSLog("[BiBiAgent] live token failed %@", error.localizedDescription)
         var message = LiveMessage()
         message.user = "提示"
         message.text = "弹幕暂时不可用"
@@ -3103,7 +3103,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
   private func adoptPlaybackCid(_ cid: Int64) {
     guard item.roomId == 0, cid > 0 else { return }
     if item.cid != cid {
-      O11A1Trace.mark(
+      BiBiAgentTrace.mark(
         "player", "cid \(item.cid) -> \(cid) bvid=\(item.bvid)")
       appendDanmakuLog("已确认 CID=\(cid)")
       item.cid = cid
@@ -3540,7 +3540,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
       appendDanmakuLog("直播模式，不加载视频弹幕")
       danmakuOverlay.isHidden = true
     }
-    O11A1Trace.mark(
+    BiBiAgentTrace.mark(
       "player", "replace bvid=\(value.bvid) cid=\(value.cid) room=\(value.roomId)")
     currentQuality = ThemeManager.shared.quality
     contentController?.update(
@@ -3800,7 +3800,7 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
           self.loadingView.hide()
           self.scrubLoadingShown = false
         }
-        O11A1Trace.mark(
+        BiBiAgentTrace.mark(
           "player", "scrub landed resume=\(shouldResume) at=\(Int(duration * value))s")
       }
     }

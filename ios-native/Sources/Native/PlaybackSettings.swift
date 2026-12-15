@@ -15,12 +15,12 @@ enum PlaybackLoopMode: String, CaseIterable {
   }
 
   static var stored: PlaybackLoopMode {
-    let raw = UserDefaults.standard.string(forKey: "o11a1.loopMode") ?? ""
+    let raw = UserDefaults.standard.string(forKey: "bibiagent.loopMode") ?? ""
     return PlaybackLoopMode(rawValue: raw) ?? .off
   }
 
   func store() {
-    UserDefaults.standard.set(rawValue, forKey: "o11a1.loopMode")
+    UserDefaults.standard.set(rawValue, forKey: "bibiagent.loopMode")
   }
 
   static func from(title: String) -> PlaybackLoopMode {
@@ -96,7 +96,7 @@ enum PlaybackSettings {
   }
 
   static func defaultQualityName() -> String {
-    if let saved = UserDefaults.standard.string(forKey: "o11a1.defaultQuality"),
+    if let saved = UserDefaults.standard.string(forKey: "bibiagent.defaultQuality"),
        !saved.isEmpty, saved != "4K" {
       return saved
     }
@@ -109,8 +109,8 @@ enum PlaybackSettings {
 /// Global switch for the autoplaying preview inside the single-column feed.
 /// Kept outside the player so the setting applies before any player exists.
 enum FeedPreviewSettings {
-  static let changed = Notification.Name("o11a1.feedPreview.changed")
-  private static let key = "o11a1.feed.previewEnabled"
+  static let changed = Notification.Name("bibiagent.feedPreview.changed")
+  private static let key = "bibiagent.feed.previewEnabled"
 
   static var enabled: Bool {
     get {
@@ -128,8 +128,8 @@ enum FeedPreviewSettings {
 /// sideways but viewed in portrait stays portrait, and a phone held upright but
 /// viewed sideways turns landscape.
 enum SideLyingMode {
-  static let changed = Notification.Name("o11a1.sideLying.changed")
-  private static let key = "o11a1.sideLying"
+  static let changed = Notification.Name("bibiagent.sideLying.changed")
+  private static let key = "bibiagent.sideLying"
 
   static var enabled: Bool {
     get { UserDefaults.standard.bool(forKey: key) }
@@ -142,9 +142,9 @@ enum SideLyingMode {
 
 /// Optional constant-speed cruise after a fast upward feed flick.
 enum FrictionlessSettings {
-  static let changed = Notification.Name("o11a1.frictionless.changed")
-  private static let key = "o11a1.frictionlessFeed"
-  private static let speedKey = "o11a1.frictionlessSpeed"
+  static let changed = Notification.Name("bibiagent.frictionless.changed")
+  private static let key = "bibiagent.frictionlessFeed"
+  private static let speedKey = "bibiagent.frictionlessSpeed"
   /// The original 300 pt/s speed is now the 2x point, so 1x is 150 pt/s.
   static let baseCruiseSpeed: CGFloat = 150
   static let triggerVelocity: CGFloat = 900
@@ -219,9 +219,9 @@ enum FeedTimeFilter: String, CaseIterable {
 }
 
 enum FeedFilterSettings {
-  static let changed = Notification.Name("o11a1.feedFilter.changed")
-  private static let watchedKey = "o11a1.feedFilterWatched"
-  private static let timeKey = "o11a1.feedFilterTime"
+  static let changed = Notification.Name("bibiagent.feedFilter.changed")
+  private static let watchedKey = "bibiagent.feedFilterWatched"
+  private static let timeKey = "bibiagent.feedFilterTime"
 
   static var filterWatched: Bool {
     get { UserDefaults.standard.bool(forKey: watchedKey) }

@@ -3,18 +3,18 @@ import Foundation
 final class BiliAPI {
   static let shared = BiliAPI()
 
-  let client = O11A1BiliClient()
-  private let queue = DispatchQueue(label: "o11a1.api", qos: .userInitiated, attributes: .concurrent)
-  private let playCache = O11A1TTLCache<String, PlaySource>(ttl: 1800, limit: 96)
-  private let infoCache = O11A1TTLCache<String, [String: Any]>(ttl: 600, limit: 64)
-  private let relatedCache = O11A1TTLCache<String, [VideoItem]>(ttl: 300, limit: 32)
-  private let commentsCache = O11A1TTLCache<String, [CommentItem]>(ttl: 120, limit: 24)
-  private let feedCache = O11A1TTLCache<String, FeedResult>(ttl: 180, limit: 16)
+  let client = BiBiAgentBiliClient()
+  private let queue = DispatchQueue(label: "bibiagent.api", qos: .userInitiated, attributes: .concurrent)
+  private let playCache = BiBiAgentTTLCache<String, PlaySource>(ttl: 1800, limit: 96)
+  private let infoCache = BiBiAgentTTLCache<String, [String: Any]>(ttl: 600, limit: 64)
+  private let relatedCache = BiBiAgentTTLCache<String, [VideoItem]>(ttl: 300, limit: 32)
+  private let commentsCache = BiBiAgentTTLCache<String, [CommentItem]>(ttl: 120, limit: 24)
+  private let feedCache = BiBiAgentTTLCache<String, FeedResult>(ttl: 180, limit: 16)
   private let prefetchLock = NSLock()
   private var prefetching = Set<String>()
   private var prefetchQueued = 0
   private let prefetchQueue = DispatchQueue(
-    label: "o11a1.play.prefetch", qos: .utility)
+    label: "bibiagent.play.prefetch", qos: .utility)
   private let flightLock = NSLock()
   private var inFlight: [String: [(Result<PlaySource, Error>) -> Void]] = [:]
 
@@ -35,7 +35,7 @@ final class BiliAPI {
       }
       let ok = (json["ok"] as? Bool) ?? ((json["ok"] as? NSNumber)?.boolValue ?? false)
       if !ok {
-        let message = o11a1String(json["error"])
+        let message = bibiagentString(json["error"])
         DispatchQueue.main.async {
           completion(.failure(NativeError.message(message.isEmpty ? "请求失败" : message)))
         }
@@ -60,8 +60,8 @@ final class BiliAPI {
       case .success(let json):
         var feed = FeedResult()
         feed.items = nativeItems(json)
-        feed.page = o11a1Int(json["page"])
-        feed.fresh = o11a1Int(json["fresh"])
+        feed.page = bibiagentInt(json["page"])
+        feed.fresh = bibiagentInt(json["fresh"])
         self.feedCache.set(key, feed)
         completion(.success(feed))
       }
@@ -94,7 +94,7 @@ final class BiliAPI {
       case .success(let json):
         var feed = FeedResult()
         feed.items = nativeItems(json)
-        feed.page = o11a1Int(json["page"])
+        feed.page = bibiagentInt(json["page"])
         completion(.success(feed))
       }
     }
@@ -119,21 +119,21 @@ final class BiliAPI {
         let rows = (json["items"] as? [[String: Any]]) ?? []
         var entries: [SearchEntry] = []
         for row in rows {
-          switch o11a1String(row["kind"]) {
+          switch bibiagentString(row["kind"]) {
           case "user":
-            let mid = o11a1Int64(row["mid"])
+            let mid = bibiagentInt64(row["mid"])
             guard mid > 0 else { continue }
             entries.append(.user(SearchUser(
               mid: mid,
-              name: o11a1String(row["title"]),
-              face: o11a1String(row["cover"]),
-              fans: o11a1String(row["subtitle"]))))
+              name: bibiagentString(row["title"]),
+              face: bibiagentString(row["cover"]),
+              fans: bibiagentString(row["subtitle"]))))
           case "bangumi":
             entries.append(.bangumi(SearchBangumi(
-              seasonId: o11a1Int64(row["seasonId"]),
-              title: o11a1String(row["title"]),
-              cover: o11a1String(row["cover"]),
-              subtitle: o11a1String(row["subtitle"]))))
+              seasonId: bibiagentInt64(row["seasonId"]),
+              title: bibiagentString(row["title"]),
+              cover: bibiagentString(row["cover"]),
+              subtitle: bibiagentString(row["subtitle"]))))
           default:
             entries.append(.video(VideoItem(json: row)))
           }
@@ -148,7 +148,7 @@ final class BiliAPI {
       let data = self.client.suggest(term: term)
       let json = nativeJSON(data) ?? [:]
       let rows = (json["items"] as? [[String: Any]]) ?? []
-      let values = rows.compactMap { o11a1String($0["value"]) }.filter { !$0.isEmpty }
+      let values = rows.compactMap { bibiagentString($0["value"]) }.filter { !$0.isEmpty }
       DispatchQueue.main.async { completion(values) }
     }
   }
@@ -172,7 +172,7 @@ final class BiliAPI {
   func playQuality(_ item: VideoItem, qn: Int, completion: @escaping (Result<PlaySource, Error>) -> Void) {
     let key = playKey(item, qn: qn)
     if let cached = playCache.get(key) {
-      O11A1Trace.mark("api", "playQuality HIT \(key) quality=\(cached.qualityLabel)")
+      BiBiAgentTrace.mark("api", "playQuality HIT \(key) quality=\(cached.qualityLabel)")
       DispatchQueue.main.async { completion(.success(cached)) }
       return
     }
@@ -187,14 +187,14 @@ final class BiliAPI {
     }
     inFlight[key] = [completion]
     flightLock.unlock()
-    let started = O11A1Trace.now
-    O11A1Trace.mark("api", "playQuality START \(key)")
+    let started = BiBiAgentTrace.now
+    BiBiAgentTrace.mark("api", "playQuality START \(key)")
     run({ self.client.playQuality(bvid: item.bvid, cid: item.cid, qn: qn) }) { result in
       switch result {
       case .failure(let error):
-        O11A1Trace.mark("api", "playQuality FAIL \(key) \(O11A1Trace.since(started)) \(error.localizedDescription)")
+        BiBiAgentTrace.mark("api", "playQuality FAIL \(key) \(BiBiAgentTrace.since(started)) \(error.localizedDescription)")
       case .success(let json):
-        O11A1Trace.mark("api", "playQuality OK \(key) \(O11A1Trace.since(started)) quality=\(o11a1String(json["qualityLabel"]))")
+        BiBiAgentTrace.mark("api", "playQuality OK \(key) \(BiBiAgentTrace.since(started)) quality=\(bibiagentString(json["qualityLabel"]))")
       }
       self.finishPlay(
         result, cacheKey: key, fallbackCid: item.cid
@@ -257,19 +257,19 @@ final class BiliAPI {
       completion(.failure(error))
     case .success(let json):
       var source = PlaySource()
-      source.url = o11a1String(json["url"]).isEmpty ? o11a1String(json["remote"]) : o11a1String(json["url"])
-      source.backup = o11a1String(json["backup"]).isEmpty ? o11a1String(json["backupRemote"]) : o11a1String(json["backup"])
+      source.url = bibiagentString(json["url"]).isEmpty ? bibiagentString(json["remote"]) : bibiagentString(json["url"])
+      source.backup = bibiagentString(json["backup"]).isEmpty ? bibiagentString(json["backupRemote"]) : bibiagentString(json["backup"])
       source.backups = (json["backups"] as? [String]) ?? []
-      source.audio = o11a1String(json["audio"])
-      source.audioBackup = o11a1String(json["audioBackup"])
+      source.audio = bibiagentString(json["audio"])
+      source.audioBackup = bibiagentString(json["audioBackup"])
       source.audioBackups = (json["audioBackups"] as? [String]) ?? []
-      source.quality = o11a1Int(json["quality"])
-      source.qualityLabel = o11a1String(json["qualityLabel"])
-      source.bitrate = Double(o11a1Int(json["bitrate"]))
-      let resolvedCid = o11a1Int64(json["cid"])
+      source.quality = bibiagentInt(json["quality"])
+      source.qualityLabel = bibiagentString(json["qualityLabel"])
+      source.bitrate = Double(bibiagentInt(json["bitrate"]))
+      let resolvedCid = bibiagentInt64(json["cid"])
       source.cid = resolvedCid > 0 ? resolvedCid : fallbackCid
       source.availableQn = (json["availableQn"] as? [Any])?
-        .map { o11a1Int($0) }
+        .map { bibiagentInt($0) }
         .filter { $0 > 0 } ?? []
       if source.url.isEmpty {
         completion(.failure(NativeError.message("没有可播放地址")))
@@ -294,7 +294,7 @@ final class BiliAPI {
   private func preferFastMirror(_ source: inout PlaySource) {
     var candidates: [String] = []
     func add(_ raw: String) {
-      let value = o11a1HTTPS(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+      let value = bibiagentHTTPS(raw.trimmingCharacters(in: .whitespacesAndNewlines))
       guard !value.isEmpty, !candidates.contains(value) else { return }
       candidates.append(value)
     }
@@ -318,7 +318,7 @@ final class BiliAPI {
     source.backup = source.backups.first ?? ""
     let host = URL(string: ranked[0])?.host?.lowercased() ?? ""
     if previousHost != host || source.backups.count > 1 {
-      O11A1Trace.mark(
+      BiBiAgentTrace.mark(
         "mirror",
         "primary=\(host) fallbacks=\(source.backups.count) from=\(previousHost)")
     }
@@ -339,7 +339,7 @@ final class BiliAPI {
   private func rankMirrors(_ raw: [String]) -> [String] {
     var candidates: [String] = []
     for value in raw {
-      let url = o11a1HTTPS(value.trimmingCharacters(in: .whitespacesAndNewlines))
+      let url = bibiagentHTTPS(value.trimmingCharacters(in: .whitespacesAndNewlines))
       guard !url.isEmpty, !candidates.contains(url) else { continue }
       candidates.append(url)
     }
@@ -374,7 +374,7 @@ final class BiliAPI {
     qn: Int,
     completion: @escaping (Result<PlaySource, Error>) -> Void
   ) {
-    O11A1Trace.mark("api", "progressive fallback bvid=\(item.bvid) qn=\(qn)")
+    BiBiAgentTrace.mark("api", "progressive fallback bvid=\(item.bvid) qn=\(qn)")
     run({
       self.client.playProgressiveQuality(
         bvid: item.bvid, cid: item.cid, qn: qn)
@@ -390,7 +390,7 @@ final class BiliAPI {
     qn: Int,
     completion: @escaping (Result<PlaySource, Error>) -> Void
   ) {
-    O11A1Trace.mark("api", "pgc progressive fallback ep=\(epId) qn=\(qn)")
+    BiBiAgentTrace.mark("api", "pgc progressive fallback ep=\(epId) qn=\(qn)")
     run({
       self.client.playPgcProgressive(
         epId: epId, bvid: bvid, cid: cid, qn: qn)
@@ -405,8 +405,8 @@ final class BiliAPI {
       case .failure(let error):
         completion(.failure(error))
       case .success(let json):
-        let url = o11a1String(json["url"])
-        let key = o11a1String(json["key"])
+        let url = bibiagentString(json["url"])
+        let key = bibiagentString(json["key"])
         if url.isEmpty || key.isEmpty {
           completion(.failure(NativeError.message("二维码生成失败")))
         } else {
@@ -485,7 +485,7 @@ final class BiliAPI {
         completion(fallback)
         return
       }
-      let content = o11a1String(json["content"])
+      let content = bibiagentString(json["content"])
         .trimmingCharacters(in: .whitespacesAndNewlines)
       completion(content.isEmpty ? fallback : content)
     }
@@ -551,13 +551,13 @@ final class BiliAPI {
       var info = AccountInfo()
       if case .success(let json) = result {
         info.loggedIn = (json["loggedIn"] as? Bool) ?? false
-        info.name = o11a1String(json["name"])
-        info.face = o11a1HTTPS(o11a1String(json["face"]))
-        info.mid = o11a1Int64(json["mid"])
-        info.level = o11a1Int(json["level"])
+        info.name = bibiagentString(json["name"])
+        info.face = bibiagentHTTPS(bibiagentString(json["face"]))
+        info.mid = bibiagentInt64(json["mid"])
+        info.level = bibiagentInt(json["level"])
         info.vip = (json["vip"] as? Bool) ?? false
-        info.sign = o11a1String(json["sign"])
-        info.follower = o11a1Int64(json["follower"])
+        info.sign = bibiagentString(json["sign"])
+        info.follower = bibiagentInt64(json["follower"])
       }
       completion(info)
     }
@@ -592,7 +592,7 @@ final class BiliAPI {
         completion(.failure(error))
       case .success(let json):
         let rows = (json["items"] as? [[String: Any]]) ?? []
-        let nextOffset = o11a1String(json["offset"])
+        let nextOffset = bibiagentString(json["offset"])
         let hasMore = (json["hasMore"] as? Bool) ?? !nextOffset.isEmpty
         completion(.success((
           rows.map { DynamicItem(json: $0) }, hasMore, nextOffset)))
@@ -661,15 +661,15 @@ final class BiliAPI {
       case .success(let json):
         var up = UpProfilePage()
         up.items = nativeItems(json)
-        up.name = o11a1String(json["name"])
-        up.face = o11a1HTTPS(o11a1String(json["face"]))
-        up.sign = o11a1String(json["sign"])
-        up.follower = o11a1Int64(json["follower"])
+        up.name = bibiagentString(json["name"])
+        up.face = bibiagentHTTPS(bibiagentString(json["face"]))
+        up.sign = bibiagentString(json["sign"])
+        up.follower = bibiagentInt64(json["follower"])
         up.followed = (json["followed"] as? Bool)
           ?? ((json["followed"] as? NSNumber)?.boolValue ?? false)
         up.hasMore = (json["hasMore"] as? Bool)
           ?? ((json["hasMore"] as? NSNumber)?.boolValue ?? false)
-        up.page = o11a1Int(json["page"])
+        up.page = bibiagentInt(json["page"])
         completion(.success(up))
       }
     }
@@ -724,11 +724,11 @@ final class BiliAPI {
     let rows = (json["items"] as? [[String: Any]]) ?? []
     return rows.map { row -> CommentItem in
       var item = CommentItem()
-      item.rpid = o11a1Int64(row["rpid"])
-      item.name = o11a1String(row["user"])
-      item.face = o11a1HTTPS(o11a1String(row["avatar"]))
-      item.message = o11a1String(row["message"])
-      item.location = o11a1String(row["location"])
+      item.rpid = bibiagentInt64(row["rpid"])
+      item.name = bibiagentString(row["user"])
+      item.face = bibiagentHTTPS(bibiagentString(row["avatar"]))
+      item.message = bibiagentString(row["message"])
+      item.location = bibiagentString(row["location"])
       if let map = row["emotes"] as? [String: Any] {
         for (key, value) in map {
           if let url = value as? String, !url.isEmpty {
@@ -736,9 +736,9 @@ final class BiliAPI {
           }
         }
       }
-      item.likes = o11a1Int(row["like"])
-      item.time = o11a1Int(row["time"])
-      item.replies = o11a1Int(row["rcount"])
+      item.likes = bibiagentInt(row["like"])
+      item.time = bibiagentInt(row["time"])
+      item.replies = bibiagentInt(row["rcount"])
       if let images = row["images"] as? [String] {
         let ratios = row["imageRatios"] as? [Any] ?? []
         var validImages: [String] = []
@@ -748,7 +748,7 @@ final class BiliAPI {
           var value = 0.0
           if index < ratios.count {
             value = (ratios[index] as? NSNumber)?.doubleValue
-              ?? Double(o11a1String(ratios[index])) ?? 0
+              ?? Double(bibiagentString(ratios[index])) ?? 0
           }
           validRatios.append(value.isFinite && value > 0.05
             ? max(0.2, min(5.0, value)) : 4.0 / 3.0)
@@ -795,10 +795,10 @@ final class BiliAPI {
       case .success(let json):
         let rows = (json["folders"] as? [[String: Any]]) ?? []
         let folders = rows.map { row -> FavoriteFolder in
-          FavoriteFolder(id: o11a1Int64(row["id"]),
-                         title: o11a1String(row["title"]),
-                         count: o11a1Int(row["count"]),
-                         faved: o11a1Bool(row["faved"]))
+          FavoriteFolder(id: bibiagentInt64(row["id"]),
+                         title: bibiagentString(row["title"]),
+                         count: bibiagentInt(row["count"]),
+                         faved: bibiagentBool(row["faved"]))
         }
         completion(.success(folders))
       }
@@ -812,9 +812,9 @@ final class BiliAPI {
       case .failure(let error): completion(.failure(error))
       case .success(let json):
         completion(.success(FavoriteFolder(
-          id: o11a1Int64(json["id"]),
-          title: o11a1String(json["title"]),
-          count: o11a1Int(json["count"]))))
+          id: bibiagentInt64(json["id"]),
+          title: bibiagentString(json["title"]),
+          count: bibiagentInt(json["count"]))))
       }
     }
   }
@@ -837,7 +837,7 @@ final class BiliAPI {
       case .failure:
         completion(nil)
       case .success(let json):
-        completion(o11a1Bool(json["followed"]))
+        completion(bibiagentBool(json["followed"]))
       }
     }
   }

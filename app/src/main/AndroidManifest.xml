@@ -18,14 +18,14 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
-        android:theme="@style/Theme.O11A1">
+        android:theme="@style/Theme.BiBiAgent">
 
         <activity
             android:name=".MainActivity"
             android:alwaysRetainTaskState="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
-            android:theme="@style/Theme.O11A1.Home"
+            android:theme="@style/Theme.BiBiAgent.Home"
             android:resizeableActivity="true"
             android:screenOrientation="unspecified"
             android:supportsPictureInPicture="true"

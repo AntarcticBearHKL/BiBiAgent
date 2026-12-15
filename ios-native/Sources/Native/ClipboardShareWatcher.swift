@@ -291,7 +291,7 @@ final class ShortShareResolver: NSObject, URLSessionDataDelegate {
     request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                      forHTTPHeaderField: "Accept")
     request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-    request.setValue(O11A1BiliClient.desktopUserAgent,
+    request.setValue(BiBiAgentBiliClient.desktopUserAgent,
                      forHTTPHeaderField: "User-Agent")
     session.dataTask(with: request).resume()
   }

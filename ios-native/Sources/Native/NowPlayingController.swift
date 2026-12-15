@@ -29,7 +29,7 @@ final class NowPlayingController {
     artwork = nil
     startTimer()
     update(force: true)
-    O11A1Trace.mark(
+    BiBiAgentTrace.mark(
       "nowplaying", "activate bvid=\(player.item.bvid) title=\(player.item.title)")
   }
 
@@ -39,7 +39,7 @@ final class NowPlayingController {
     timer?.invalidate()
     timer = nil
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-    O11A1Trace.mark("nowplaying", "deactivate")
+    BiBiAgentTrace.mark("nowplaying", "deactivate")
   }
 
   /// A CADisplayLink stops when the app is backgrounded, but the lock screen
@@ -63,9 +63,9 @@ final class NowPlayingController {
 
     let item = player.item
     var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-    info[MPMediaItemPropertyTitle] = item.title.isEmpty ? "O11A1" : item.title
+    info[MPMediaItemPropertyTitle] = item.title.isEmpty ? "???" : item.title
     info[MPMediaItemPropertyArtist] = item.owner
-    info[MPMediaItemPropertyAlbumTitle] = "O11A1"
+    info[MPMediaItemPropertyAlbumTitle] = "???"
     info[MPMediaItemPropertyPlaybackDuration] = max(0, player.nowPlayingDuration)
     info[MPNowPlayingInfoPropertyElapsedPlaybackTime] =
       max(0, player.nowPlayingTime)
@@ -82,7 +82,7 @@ final class NowPlayingController {
 
     if now - lastTrace >= 5 {
       lastTrace = now
-      O11A1Trace.mark(
+      BiBiAgentTrace.mark(
         "nowplaying",
         "tick t=\(String(format: "%.1f", player.nowPlayingTime)) " +
         "playing=\(player.nowPlayingIsPlaying ? 1 : 0)")
@@ -100,7 +100,7 @@ final class NowPlayingController {
       try session.setCategory(.playback, mode: .moviePlayback, options: [])
       try session.setActive(true)
     } catch {
-      NSLog("[O11A1] now playing audio session failed \(error)")
+      NSLog("[BiBiAgent] now playing audio session failed \(error)")
     }
   }
 
@@ -127,7 +127,7 @@ final class NowPlayingController {
         return .noActionableNowPlayingItem
       }
       player.remotePlay()
-      O11A1Trace.mark("nowplaying", "remote play")
+      BiBiAgentTrace.mark("nowplaying", "remote play")
       return .success
     }
     center.pauseCommand.addTarget { [weak self] _ in
@@ -135,7 +135,7 @@ final class NowPlayingController {
         return .noActionableNowPlayingItem
       }
       player.remotePause()
-      O11A1Trace.mark("nowplaying", "remote pause")
+      BiBiAgentTrace.mark("nowplaying", "remote pause")
       return .success
     }
     center.togglePlayPauseCommand.addTarget { [weak self] _ in
@@ -143,7 +143,7 @@ final class NowPlayingController {
         return .noActionableNowPlayingItem
       }
       player.remoteToggle()
-      O11A1Trace.mark("nowplaying", "remote toggle")
+      BiBiAgentTrace.mark("nowplaying", "remote toggle")
       return .success
     }
     center.changePlaybackPositionCommand.addTarget { [weak self] event in
@@ -152,7 +152,7 @@ final class NowPlayingController {
         return .commandFailed
       }
       player.remoteSeek(to: event.positionTime)
-      O11A1Trace.mark(
+      BiBiAgentTrace.mark(
         "nowplaying", "remote seek \(String(format: "%.1f", event.positionTime))")
       return .success
     }
