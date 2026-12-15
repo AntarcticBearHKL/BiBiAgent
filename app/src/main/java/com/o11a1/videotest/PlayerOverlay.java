@@ -1619,6 +1619,7 @@ final class PlayerOverlay extends FrameLayout {
                 this.openingAnimator = null;
             }
             this.openingTransition = false;
+            setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
         }
         layoutStage();
         startOpeningTransition();
@@ -1662,6 +1663,7 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         this.openingTransition = true;
+        setBackgroundColor(0);
         params.topMargin = sourceTop;
         params.height = sourceHeight;
         this.videoStage.setLayoutParams(params);
@@ -1694,6 +1696,7 @@ final class PlayerOverlay extends FrameLayout {
                 }
                 PlayerOverlay.this.layoutStage();
                 PlayerOverlay.this.contentHost.setAlpha(1.0f);
+                PlayerOverlay.this.setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
                 PlayerOverlay.this.bringChildToFront(PlayerOverlay.this.contentHost);
                 PlayerOverlay.this.bringChildToFront(PlayerOverlay.this.bottomPanel);
                 PlayerOverlay.this.bringChildToFront(PlayerOverlay.this.seekBubble);
@@ -4486,6 +4489,7 @@ final class PlayerOverlay extends FrameLayout {
             this.openingAnimator = null;
         }
         this.openingTransition = false;
+        setBackgroundColor(0);
         animate().cancel();
         setTranslationX(0.0f);
         setTranslationY(0.0f);

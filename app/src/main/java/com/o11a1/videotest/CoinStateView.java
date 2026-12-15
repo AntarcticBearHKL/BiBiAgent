@@ -1,7 +1,6 @@
 package com.o11a1.videotest;
 
 import android.content.Context;
-import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
@@ -16,13 +15,17 @@ final class CoinStateView extends FrameLayout {
     private int side;
 
     CoinStateView(Context context) {
+        this(context, true);
+    }
+
+    CoinStateView(Context context, boolean outlined) {
         super(context);
         this.coins = 0;
         setClipChildren(false);
         setClipToPadding(false);
         this.side = NativeTheme.dp(context, 18.0f);
-        this.backCoin = new OutlinedIconView(context);
-        this.frontCoin = new OutlinedIconView(context);
+        this.backCoin = outlined ? new OutlinedIconView(context) : new ImageView(context);
+        this.frontCoin = outlined ? new OutlinedIconView(context) : new ImageView(context);
         float density = context.getResources().getDisplayMetrics().density;
         ImageView[] imageViewArr = {this.backCoin, this.frontCoin};
         for (int i = 0; i < 2; i++) {
@@ -47,19 +50,6 @@ final class CoinStateView extends FrameLayout {
         }
         this.neutralColor = color;
         updateTint(this.coins > 0);
-    }
-
-    void setBackingColor(int color) {
-        for (ImageView coin : new ImageView[]{this.backCoin, this.frontCoin}) {
-            if (color == 0) {
-                coin.setBackground(null);
-            } else {
-                GradientDrawable oval = new GradientDrawable();
-                oval.setShape(GradientDrawable.OVAL);
-                oval.setColor(color);
-                coin.setBackground(oval);
-            }
-        }
     }
 
     void setIconSizeDp(float value) {

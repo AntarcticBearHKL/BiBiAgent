@@ -2048,6 +2048,11 @@ final class ImmersiveFeedView extends FrameLayout {
             this.liveBackdrop.setSourceView(view);
             this.liveBackdrop.setCaptureEnabled(true);
             this.liveBackdrop.restartCapture();
+            if (this.liveBackdrop.frame() != null) {
+                this.cover.setVisibility(8);
+                this.backdrop.setVisibility(8);
+                this.backdropScrim.setVisibility(8);
+            }
         }
 
         void showLoading() {
@@ -2108,6 +2113,7 @@ final class ImmersiveFeedView extends FrameLayout {
             this.railOwner.setVisibility((item.owner == null || item.owner.isEmpty()) ? 8 : 0);
             this.cover.setImageDrawable(null);
             this.backdrop.setImageDrawable(null);
+            this.liveBackdrop.clearFrame();
             this.cover.setVisibility(0);
             this.backdrop.setVisibility(0);
             this.backdropScrim.setVisibility(0);

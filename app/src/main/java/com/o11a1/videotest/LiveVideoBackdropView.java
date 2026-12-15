@@ -29,6 +29,7 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
     private boolean copyPending;
     private final Paint dimPaint;
     private Bitmap frame;
+    private boolean frameFresh;
     private final Choreographer.FrameCallback frameCallback;
     private long lastCaptureAt;
     private long copyStartedAt;
@@ -104,9 +105,15 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
         this.surfaceView = null;
         this.textureView = findTexture(view);
         this.frameReadyNotified = false;
-        if (this.frame != null && !this.frame.isRecycled()) {
-        }
+        this.frameFresh = false;
+        this.copyPending = false;
+        invalidate();
+    }
+
+    void clearFrame() {
         this.frame = null;
+        this.frameFresh = false;
+        this.frameReadyNotified = false;
         this.copyPending = false;
         invalidate();
     }
@@ -190,6 +197,7 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
             }
             try {
                 if (tv.getBitmap(this.frame) != null) {
+                    this.frameFresh = true;
                     invalidate();
                 }
             } catch (Throwable ignored) {
@@ -238,6 +246,7 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
     public /* synthetic */ void lambda$capture$0(int result) {
         this.copyPending = false;
         if (result == 0) {
+            this.frameFresh = true;
             invalidate();
         }
     }
@@ -304,7 +313,7 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
         }
 
         Rect src = new Rect(0, 0, bitmap.getWidth(), bitmap.getHeight());
-        if (!this.frameReadyNotified && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
+        if (!this.frameReadyNotified && this.frameFresh && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
             int alpha = bitmap.getPixel(bitmap.getWidth() / 2, bitmap.getHeight() / 2) >>> 24;
             if (alpha > 0) {
                 this.frameReadyNotified = true;
