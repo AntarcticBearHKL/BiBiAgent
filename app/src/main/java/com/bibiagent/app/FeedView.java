@@ -1073,16 +1073,22 @@ final class FeedView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void closeSearchFromButton() {
-        closeSearch(true);
+        closeSearch(true, -1);
     }
 
     private void closeSearch(boolean animate) {
+        closeSearch(animate, -1);
+    }
+
+    private void closeSearch(boolean animate, int swipeEdge) {
         if (this.searchView == null) {
             return;
         }
         this.searchOpen = false;
         this.host.onSearchVisibility(false);
-        float target = -getWidth();
+        float width = getWidth();
+        float target = swipeEdge == android.window.BackEvent.EDGE_LEFT ? width : -width;
+        Log.i("BiBiAgentBack", "closeSearch edge=" + swipeEdge + " target=" + target);
         if (animate) {
             this.searchView.animate().translationX(target).setDuration(220L).withEndAction(new Runnable() {
         final FeedView f$0 = FeedView.this; // from class: com.bibiagent.app.FeedView$$ExternalSyntheticLambda19
@@ -1490,7 +1496,11 @@ final class FeedView extends FrameLayout {
     }
 
     void closeSearchFromHost() {
-        closeSearch(true);
+        closeSearch(true, -1);
+    }
+
+    void closeSearchFromHost(int swipeEdge) {
+        closeSearch(true, swipeEdge);
     }
 
     /* JADX INFO: Access modifiers changed from: private */

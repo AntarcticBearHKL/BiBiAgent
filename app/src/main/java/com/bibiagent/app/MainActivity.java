@@ -32,6 +32,8 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.Toast;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedCallback;
 import androidx.core.view.ViewCompat;
 import androidx.media3.extractor.metadata.dvbsi.AppInfoTableDecoder;
@@ -44,6 +46,7 @@ import java.util.function.LongConsumer;
 public final class MainActivity extends Activity implements FeedView.Host, MyView.Host, SettingsHomeView.Host, SideLyingMode.Listener {
     private BiliApi api;
     private OnBackInvokedCallback backGuard;
+    private int lastBackSwipeEdge = -1;
     private FrameLayout content;
     private CookieStore cookies;
     private View currentView;
@@ -2248,7 +2251,25 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void installBackGuard() {
-        if (Build.VERSION.SDK_INT >= 33 && gestureNavigation()) {
+        if (Build.VERSION.SDK_INT >= 34 && gestureNavigation()) {
+            this.backGuard = new OnBackAnimationCallback() {
+                @Override // android.window.OnBackAnimationCallback
+                public void onBackStarted(BackEvent backEvent) {
+                    MainActivity.this.lastBackSwipeEdge = backEvent != null ? backEvent.getSwipeEdge() : -1;
+                }
+
+                @Override // android.window.OnBackAnimationCallback
+                public void onBackCancelled() {
+                    MainActivity.this.lastBackSwipeEdge = -1;
+                }
+
+                @Override // android.window.OnBackInvokedCallback
+                public void onBackInvoked() {
+                    MainActivity.this.lambda$installBackGuard$25();
+                }
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this.backGuard);
+        } else if (Build.VERSION.SDK_INT >= 33 && gestureNavigation()) {
             this.backGuard = new OnBackInvokedCallback() {
         final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda1
                 @Override // android.window.OnBackInvokedCallback
@@ -2262,7 +2283,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$installBackGuard$25() {
-        Log.i("BiBiAgentBack", "guard overlay=" + (this.overlay != null));
+        Log.i("BiBiAgentBack", "guard overlay=" + (this.overlay != null) + " edge=" + this.lastBackSwipeEdge);
+        int swipeEdge = this.lastBackSwipeEdge;
+        this.lastBackSwipeEdge = -1;
         if (this.loginGateView != null) {
             return;
         }
@@ -2294,7 +2317,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             return;
         }
         if (this.feed != null && this.feed.isSearchOpen()) {
-            this.feed.closeSearchFromHost();
+            this.feed.closeSearchFromHost(swipeEdge);
             return;
         }
         if (this.currentView instanceof SettingsHomeView && ((SettingsHomeView) this.currentView).handleBack()) {
@@ -2316,6 +2339,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     @Override // android.app.Activity
     public void onBackPressed() {
         Log.i("BiBiAgentBack", "onBackPressed overlay=" + (this.overlay != null));
+        int swipeEdge = this.lastBackSwipeEdge;
+        this.lastBackSwipeEdge = -1;
         if (this.loginGateView != null) {
             return;
         }
@@ -2347,7 +2372,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             return;
         }
         if (this.feed != null && this.feed.isSearchOpen()) {
-            this.feed.closeSearchFromHost();
+            this.feed.closeSearchFromHost(swipeEdge);
             return;
         }
         if (this.currentView instanceof SettingsHomeView && ((SettingsHomeView) this.currentView).handleBack()) {
