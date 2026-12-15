@@ -608,16 +608,16 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 showTab(2);
                 break;
             case "favorites":
-                openHomeModuleView(ModuleView.Type.FAVORITES, "收藏", R.drawable.ic_nav_favorite);
+                openHomeModuleView(ModuleView.Type.FAVORITES, "收藏夹", R.drawable.ic_nav_favorite);
                 break;
             case "messages":
                 openMessagesView();
                 break;
             case "history":
-                openHomeModuleView(ModuleView.Type.HISTORY, "历史", R.drawable.ic_nav_history);
+                openHomeModuleView(ModuleView.Type.HISTORY, "播放历史", R.drawable.ic_nav_history);
                 break;
             case "watch_later":
-                openHomeModuleView(ModuleView.Type.WATCH_LATER, "稍后", R.drawable.ic_nav_watch_later);
+                openHomeModuleView(ModuleView.Type.WATCH_LATER, "稍后再看", R.drawable.ic_nav_watch_later);
                 break;
             case "search":
                 openHomeSearchFromToolbar();

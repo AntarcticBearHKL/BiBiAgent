@@ -1555,6 +1555,60 @@ final class BiBiAgentBiliClient {
     ])
   }
 
+  func watchLater(page: Int) -> Data {
+    guard cookies.hasSession() else { return needLogin("登录后查看稍后再看") }
+    guard let payload = json(base: Self.apiBase, path: "/x/v2/history/toview") else {
+      return bibiagentError("稍后再看接口不可用")
+    }
+    let code = bibiagentInt(payload["code"])
+    if code == -101 { return needLogin("登录后查看稍后再看") }
+    if code != 0 {
+      return apiFailure(code, bibiagentString(payload["message"]))
+    }
+    let data = payload["data"] as? [String: Any]
+    let list = data?["list"] as? [[String: Any]] ?? []
+    var items: [[String: Any]] = []
+    for item in list {
+      let owner = item["owner"] as? [String: Any]
+      let stat = item["stat"] as? [String: Any]
+      let durationSec = bibiagentInt(item["duration"])
+      let progress = bibiagentInt(item["progress"])
+      let ownerName = bibiagentStripHTML(bibiagentString(owner?["name"]))
+      let meta: String
+      if durationSec > 0 {
+        meta = progress > 0
+          ? "\(ownerName) · 看到 \(bibiagentDuration(progress)) / \(bibiagentDuration(durationSec))"
+          : "\(ownerName) · 时长 \(bibiagentDuration(durationSec))"
+      } else {
+        meta = ownerName
+      }
+      items.append([
+        "bvid": bibiagentString(item["bvid"]),
+        "aid": bibiagentInt64(item["aid"]),
+        "cid": bibiagentInt64(item["cid"]),
+        "mid": bibiagentInt64(owner?["mid"]),
+        "title": bibiagentStripHTML(bibiagentString(item["title"])),
+        "pic": bibiagentHTTPS(bibiagentString(item["pic"])),
+        "owner": ownerName,
+        "duration": bibiagentDuration(durationSec),
+        "durationSec": durationSec,
+        "progress": progress,
+        "play": bibiagentInt64(stat?["view"]),
+        "playText": "",
+        "meta": meta
+      ])
+    }
+    return bibiagentData([
+      "ok": true,
+      "loggedIn": true,
+      "items": items,
+      "page": max(1, page),
+      "title": "稍后再看",
+      "hasMore": false,
+      "note": items.isEmpty ? "暂无稍后再看" : ""
+    ])
+  }
+
   func history(page: Int, cursor: String) -> Data {
     guard cookies.hasSession() else { return needLogin("登录后查看历史") }
     var query: [String: String] = ["ps": "20", "type": "archive"]

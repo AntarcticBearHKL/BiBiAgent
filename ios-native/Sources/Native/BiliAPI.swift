@@ -626,6 +626,15 @@ final class BiliAPI {
     }
   }
 
+  func watchLater(page: Int, completion: @escaping (Result<[VideoItem], Error>) -> Void) {
+    run({ self.client.watchLater(page: page) }) { result in
+      switch result {
+      case .failure(let error): completion(.failure(error))
+      case .success(let json): completion(.success(nativeItems(json)))
+      }
+    }
+  }
+
   func history(page: Int, completion: @escaping (Result<[VideoItem], Error>) -> Void) {
     run({ self.client.history(page: page, cursor: "") }) { result in
       switch result {

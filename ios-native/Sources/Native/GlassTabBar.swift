@@ -15,14 +15,13 @@ final class GlassTabBar: UIView, UIGestureRecognizerDelegate {
   private var separators: [UIView] = []
   private var forcedDark = false
 
-  private let entryTitles = ["推荐", "动态", "养鱼", "收藏", "直播", "番剧", "消息", "历史", "搜索", "设置"]
+  private let entryTitles = ["视频流", "动态", "Agent", "收藏夹", "稍后再看", "播放历史", "搜索", "消息", "设置"]
   private let entrySymbols = ["house.fill", "waveform", "fish.fill", "star.fill",
-                              "play.rectangle.fill", "rectangle.split.3x1",
-                              "text.bubble.fill", "clock.arrow.circlepath",
-                              "magnifyingglass",
+                              "clock.fill", "clock.arrow.circlepath",
+                              "magnifyingglass", "text.bubble.fill",
                               "gearshape.fill"]
-  private let entryIDs = ["recommend", "dynamic", "fish", "favorites", "live",
-                          "bangumi", "messages", "history", "search", "settings"]
+  private let entryIDs = ["recommend", "dynamic", "fish", "favorites", "watch_later",
+                          "history", "search", "messages", "settings"]
   private(set) var selectedID = "recommend"
   private var activeExtraID = "settings"
   private let macaronSoft: [UIColor] = [
@@ -164,6 +163,7 @@ final class GlassTabBar: UIView, UIGestureRecognizerDelegate {
     case "messages": return 7
     case "history": return 8
     case "search": return 9
+    case "watch_later": return 4
     default: return 0
     }
   }
@@ -678,13 +678,10 @@ private final class TabItemView: UIControl {
     guard bounds.width > 1, bounds.height > 1 else { return }
     let m = max(0, min(1, morph))
     let iconSize: CGFloat = 25
-    let gap: CGFloat = 9
-    label.font = NativeTheme.font(16, weight: active ? .bold : .medium)
-    let textWidth = max(1, label.intrinsicContentSize.width)
-    let groupWidth = iconSize + gap + textWidth
-    let groupX = max(0, (bounds.width - groupWidth) / 2)
+    let rowStart: CGFloat = 18
+    let rowGap: CGFloat = 16
     let compactIcon = CGPoint(x: bounds.midX, y: bounds.midY - 8)
-    let rowIcon = CGPoint(x: groupX + iconSize / 2, y: bounds.midY)
+    let rowIcon = CGPoint(x: rowStart + iconSize / 2, y: bounds.midY)
     iconView.bounds = CGRect(x: 0, y: 0, width: iconSize, height: iconSize)
     iconView.center = CGPoint(
       x: compactIcon.x + (rowIcon.x - compactIcon.x) * m,
@@ -696,13 +693,15 @@ private final class TabItemView: UIControl {
     label.textColor = active ? deepColor : inactiveColor
     iconView.tintColor = active ? deepColor : inactiveColor
 
-    // Collapsed: icon above a small title. Expanded: icon and title on one row.
+    // Collapsed: icon above a centered title. Expanded: icons share one
+    // vertically centered column and the labels are left aligned.
     let compactLabel = CGRect(x: 1, y: bounds.midY + 4,
                               width: max(1, bounds.width - 2), height: 14)
-    let rowLabel = CGRect(x: groupX + iconSize + gap,
+    let rowTextLeft = rowStart + iconSize + rowGap
+    let rowLabel = CGRect(x: rowTextLeft,
                           y: bounds.midY - 11,
-                          width: textWidth, height: 22)
-    label.textAlignment = .center
+                          width: max(1, bounds.width - rowTextLeft - 12), height: 22)
+    label.textAlignment = m > 0.5 ? .left : .center
     label.frame = CGRect(
       x: compactLabel.minX + (rowLabel.minX - compactLabel.minX) * m,
       y: compactLabel.minY + (rowLabel.minY - compactLabel.minY) * m,

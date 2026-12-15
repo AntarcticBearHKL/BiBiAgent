@@ -263,7 +263,7 @@ final class TutorialView extends FrameLayout {
         bar.setGravity(17);
         bar.setPadding(NativeTheme.dp(this.context, 12.0f), 0, NativeTheme.dp(this.context, 12.0f), 0);
         bar.setBackground(NativeTheme.rounded(NativeTheme.isDark(this.context) ? 0x22FFFFFF : 0x0D000000, NativeTheme.dp(this.context, 18.0f)));
-        String[] labels = {"推荐", "动态", "Agent", "设置"};
+        String[] labels = {"视频流", "动态", "Agent", "设置"};
         for (String label : labels) {
             TextView item = new TextView(this.context);
             item.setText(label);

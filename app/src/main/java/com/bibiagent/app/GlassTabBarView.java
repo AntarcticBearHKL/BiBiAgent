@@ -69,11 +69,11 @@ final class GlassTabBarView extends FrameLayout {
 
     GlassTabBarView(Context context) {
         super(context);
-        this.entryTitles = new String[]{"推荐", "动态", "Agent", "收藏", "消息", "稍后", "历史", "搜索", "设置"};
-        this.entryIds = new String[]{"recommend", "dynamic", "fish", "favorites", "messages", "watch_later", "history", "search", "settings"};
-        this.entryIcons = new int[]{R.drawable.ic_nav_home, R.drawable.ic_nav_dynamic, R.drawable.ic_nav_agent, R.drawable.ic_nav_favorite, R.drawable.ic_nav_messages, R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history, R.drawable.ic_nav_search, R.drawable.ic_nav_settings};
-        this.macaronSoft = new int[]{-603691, -3281955, -2369548, -267834, -863259, -2234156, -2234156, -1645318, -4004122};
-        this.macaronDeep = new int[]{-4825736, -11629714, -9476955, -6194126, -6137216, -10649774, -10649774, -10593624, -12219252};
+        this.entryTitles = new String[]{"视频流", "动态", "Agent", "收藏夹", "稍后再看", "播放历史", "搜索", "消息", "设置"};
+        this.entryIds = new String[]{"recommend", "dynamic", "fish", "favorites", "watch_later", "history", "search", "messages", "settings"};
+        this.entryIcons = new int[]{R.drawable.ic_nav_home, R.drawable.ic_nav_dynamic, R.drawable.ic_nav_agent, R.drawable.ic_nav_favorite, R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history, R.drawable.ic_nav_search, R.drawable.ic_nav_messages, R.drawable.ic_nav_settings};
+        this.macaronSoft = new int[]{-603691, -3281955, -2369548, -267834, -2234156, -2234156, -1645318, -863259, -4004122};
+        this.macaronDeep = new int[]{-4825736, -11629714, -9476955, -6194126, -10649774, -10649774, -10593624, -6137216, -12219252};
         this.separators = new View[this.entryTitles.length - 1];
         this.items = new TabItem[this.entryTitles.length];
         this.compactSlots = new int[this.entryTitles.length];
@@ -700,7 +700,7 @@ final class GlassTabBarView extends FrameLayout {
             setClickable(true);
             setFocusable(true);
             this.textPaint.setTypeface(NativeTheme.titleTypeface());
-            this.textPaint.setTextAlign(Paint.Align.CENTER);
+            this.textPaint.setTextAlign(Paint.Align.LEFT);
             setWillNotDraw(false);
         }
 
@@ -766,20 +766,12 @@ final class GlassTabBarView extends FrameLayout {
             float m = Math.max(0.0f, Math.min(1.0f, this.morph));
             float density = getResources().getDisplayMetrics().density;
             float iconSize = 25.0f * density;
-            float gap = 9.0f * density;
-            float textSize = ((5.5f * m) + 10.5f) * getResources().getDisplayMetrics().scaledDensity;
-            this.textPaint.setTextSize(textSize);
-            float textWidth = this.textPaint.measureText(this.title);
-            float iconCenterX = width / 2.0f;
-            float iconCenterY = (height / 2.0f) - (8.0f * density);
-            if (m > 0.0f) {
-                float groupWidth = iconSize + gap + textWidth;
-                float groupX = Math.max(0.0f, (width - groupWidth) / 2.0f);
-                float rowIconX = (iconSize / 2.0f) + groupX;
-                float rowIconY = height / 2.0f;
-                iconCenterX += (rowIconX - iconCenterX) * m;
-                iconCenterY += (rowIconY - iconCenterY) * m;
-            }
+            float compactIconX = width / 2.0f;
+            float compactIconY = (height / 2.0f) - (8.0f * density);
+            float rowIconX = (18.0f * density) + (iconSize / 2.0f);
+            float rowIconY = height / 2.0f;
+            float iconCenterX = compactIconX + ((rowIconX - compactIconX) * m);
+            float iconCenterY = compactIconY + ((rowIconY - compactIconY) * m);
             if (this.iconDrawable != null) {
                 int half = Math.round(iconSize / 2.0f);
                 int cx = Math.round(iconCenterX);
@@ -800,28 +792,20 @@ final class GlassTabBarView extends FrameLayout {
             }
             float m = Math.max(0.0f, Math.min(1.0f, this.morph));
             float density = getResources().getDisplayMetrics().density;
-            float iconSize = 25.0f * density;
-            float gap = 9.0f * density;
             float textSize = ((5.5f * m) + 10.5f) * getResources().getDisplayMetrics().scaledDensity;
             this.textPaint.setTextSize(textSize);
             float textWidth = this.textPaint.measureText(this.title);
-            float compactTextX = width / 2.0f;
-            float compactTextY = (height / 2.0f) + (11.0f * density);
-            float rowTextX = compactTextX;
-            if (m > 0.0f) {
-                float groupWidth = iconSize + gap + textWidth;
-                float groupX = Math.max(0.0f, (width - groupWidth) / 2.0f);
-                rowTextX = groupX + iconSize + gap + (textWidth / 2.0f);
-            }
-            float groupX2 = rowTextX - compactTextX;
-            float textX = (groupX2 * m) + compactTextX;
-            float textY = (((height / 2.0f) - compactTextY) * m) + compactTextY;
+            float compactTextLeft = (width - textWidth) / 2.0f;
+            float compactTextCenterY = (height / 2.0f) + (11.0f * density);
+            float rowTextLeft = (18.0f * density) + (25.0f * density) + (16.0f * density);
+            float textLeft = compactTextLeft + ((rowTextLeft - compactTextLeft) * m);
+            float textCenterY = compactTextCenterY + (((height / 2.0f) - compactTextCenterY) * m);
             Paint.FontMetrics metrics = this.textPaint.getFontMetrics();
-            float baseline = textY - ((metrics.ascent + metrics.descent) / 2.0f);
+            float baseline = textCenterY - ((metrics.ascent + metrics.descent) / 2.0f);
             int color = this.textPaint.getColor();
             int baseAlpha = Color.alpha(color);
             this.textPaint.setAlpha(Math.round(baseAlpha * parentAlpha));
-            canvas.drawText(this.title, textX, baseline, this.textPaint);
+            canvas.drawText(this.title, textLeft, baseline, this.textPaint);
             this.textPaint.setAlpha(baseAlpha);
         }
     }

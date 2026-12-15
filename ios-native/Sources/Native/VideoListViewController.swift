@@ -5,6 +5,7 @@ final class VideoListViewController: UIViewController, UITableViewDataSource, UI
     case following
     case dynamic
     case favorites
+    case watchLater
     case history
     case ranking
     case space(mid: Int64)
@@ -111,6 +112,8 @@ final class VideoListViewController: UIViewController, UITableViewDataSource, UI
       BiliAPI.shared.dynamicFeed(page: page, completion: done)
     case .favorites:
       BiliAPI.shared.favorites(page: page, completion: done)
+    case .watchLater:
+      BiliAPI.shared.watchLater(page: page, completion: done)
     case .history:
       BiliAPI.shared.history(page: page, completion: done)
     case .ranking:

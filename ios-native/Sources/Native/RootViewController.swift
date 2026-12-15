@@ -568,7 +568,11 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
   private func makeModule(_ id: String) -> UIViewController {
     switch id {
     case "favorites":
-      let list = VideoListViewController(mode: .favorites, title: "收藏")
+      let list = VideoListViewController(mode: .favorites, title: "收藏夹")
+      list.onOpen = { [weak self] item, cell in self?.openPlayer(item, from: cell) }
+      return list
+    case "watch_later":
+      let list = VideoListViewController(mode: .watchLater, title: "稍后再看")
       list.onOpen = { [weak self] item, cell in self?.openPlayer(item, from: cell) }
       return list
     case "live":
@@ -596,7 +600,7 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
       }
       return list
     case "history":
-      let list = ModuleListViewController(mode: .history, targetId: 0, title: "历史")
+      let list = ModuleListViewController(mode: .history, targetId: 0, title: "播放历史")
       list.embedded = true
       list.onSelect = { [weak self] item in
         self?.openPlayer(item, from: nil)
