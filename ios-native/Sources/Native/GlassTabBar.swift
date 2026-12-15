@@ -287,8 +287,22 @@ final class GlassTabBar: UIView, UIGestureRecognizerDelegate {
     let width = contentClip.bounds.width > 1 ? contentClip.bounds.width : bounds.width
     guard width > 1 else { return }
     let quarter = width / 4
+    let measureFont = NativeTheme.font(16, weight: .bold)
+    var maxLabelWidth: CGFloat = 0
+    for title in entryTitles {
+      let w = (title as NSString).size(withAttributes: [.font: measureFont]).width
+      maxLabelWidth = max(maxLabelWidth, w)
+    }
+    let iconSize: CGFloat = 25
+    let rowGap: CGFloat = 16
+    let groupWidth = iconSize + rowGap + maxLabelWidth
+    let groupLeft = max(18, (width - groupWidth) / 2)
+    let rowIconCenterX = groupLeft + iconSize / 2
+    let rowTextLeft = groupLeft + iconSize + rowGap
 
     for (index, item) in items.enumerated() {
+      item.rowIconCenterX = rowIconCenterX
+      item.rowTextLeft = rowTextLeft
       let slot = index < entryIDs.count ? compactSlot(for: entryIDs[index]) : nil
       let targetRowY = CGFloat(index) * listRowHeight
       let compactX: CGFloat
@@ -622,6 +636,8 @@ private final class TabItemView: UIControl {
   private var softColor = UIColor.systemPink
   private var deepColor = UIColor.systemPink
   private var menuRow = false
+  var rowIconCenterX: CGFloat = 30.5
+  var rowTextLeft: CGFloat = 59
   var forcedDark = false {
     didSet { setNeedsLayout() }
   }
@@ -678,10 +694,8 @@ private final class TabItemView: UIControl {
     guard bounds.width > 1, bounds.height > 1 else { return }
     let m = max(0, min(1, morph))
     let iconSize: CGFloat = 25
-    let rowStart: CGFloat = 18
-    let rowGap: CGFloat = 16
     let compactIcon = CGPoint(x: bounds.midX, y: bounds.midY - 8)
-    let rowIcon = CGPoint(x: rowStart + iconSize / 2, y: bounds.midY)
+    let rowIcon = CGPoint(x: rowIconCenterX, y: bounds.midY)
     iconView.bounds = CGRect(x: 0, y: 0, width: iconSize, height: iconSize)
     iconView.center = CGPoint(
       x: compactIcon.x + (rowIcon.x - compactIcon.x) * m,
@@ -697,7 +711,6 @@ private final class TabItemView: UIControl {
     // vertically centered column and the labels are left aligned.
     let compactLabel = CGRect(x: 1, y: bounds.midY + 4,
                               width: max(1, bounds.width - 2), height: 14)
-    let rowTextLeft = rowStart + iconSize + rowGap
     let rowLabel = CGRect(x: rowTextLeft,
                           y: bounds.midY - 11,
                           width: max(1, bounds.width - rowTextLeft - 12), height: 22)

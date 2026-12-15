@@ -502,9 +502,24 @@ final class GlassTabBarView extends FrameLayout {
         }
         float quarter = width / 4.0f;
         float p = this.expansion;
+        float density = getResources().getDisplayMetrics().density;
+        float iconSize = 25.0f * density;
+        float rowGap = 16.0f * density;
+        Paint measurePaint = new Paint(1);
+        measurePaint.setTextSize(16.0f * getResources().getDisplayMetrics().scaledDensity);
+        measurePaint.setTypeface(NativeTheme.boldTypeface());
+        float maxLabelWidth = 0.0f;
+        for (String title : this.entryTitles) {
+            maxLabelWidth = Math.max(maxLabelWidth, measurePaint.measureText(title));
+        }
+        float groupWidth = iconSize + rowGap + maxLabelWidth;
+        float groupLeft = Math.max(18.0f * density, (width - groupWidth) / 2.0f);
+        float rowIconCenterX = groupLeft + (iconSize / 2.0f);
+        float rowTextLeft = groupLeft + iconSize + rowGap;
         int i = 0;
         while (i < this.items.length) {
             TabItem item = this.items[i];
+            item.setRowAnchors(rowIconCenterX, rowTextLeft);
             int slot = this.compactSlots[i];
             if (slot >= 0) {
                 compactX = slot * quarter;
@@ -686,6 +701,8 @@ final class GlassTabBarView extends FrameLayout {
         private boolean forcedDark;
         private Drawable iconDrawable;
         private float morph;
+        private float rowIconCenterX;
+        private float rowTextLeft;
         private int soft;
         private final Paint textPaint;
         private String title;
@@ -741,6 +758,15 @@ final class GlassTabBarView extends FrameLayout {
             }
         }
 
+        void setRowAnchors(float iconCenterX, float textLeft) {
+            if (Math.abs(this.rowIconCenterX - iconCenterX) > 0.01f
+                    || Math.abs(this.rowTextLeft - textLeft) > 0.01f) {
+                this.rowIconCenterX = iconCenterX;
+                this.rowTextLeft = textLeft;
+                invalidate();
+            }
+        }
+
         private void updateStyle() {
             boolean dark = this.forcedDark || NativeTheme.isDark(getContext());
             int inactive = dark ? this.soft : this.deep;
@@ -768,7 +794,7 @@ final class GlassTabBarView extends FrameLayout {
             float iconSize = 25.0f * density;
             float compactIconX = width / 2.0f;
             float compactIconY = (height / 2.0f) - (8.0f * density);
-            float rowIconX = (18.0f * density) + (iconSize / 2.0f);
+            float rowIconX = this.rowIconCenterX;
             float rowIconY = height / 2.0f;
             float iconCenterX = compactIconX + ((rowIconX - compactIconX) * m);
             float iconCenterY = compactIconY + ((rowIconY - compactIconY) * m);
@@ -797,7 +823,7 @@ final class GlassTabBarView extends FrameLayout {
             float textWidth = this.textPaint.measureText(this.title);
             float compactTextLeft = (width - textWidth) / 2.0f;
             float compactTextCenterY = (height / 2.0f) + (11.0f * density);
-            float rowTextLeft = (18.0f * density) + (25.0f * density) + (16.0f * density);
+            float rowTextLeft = this.rowTextLeft;
             float textLeft = compactTextLeft + ((rowTextLeft - compactTextLeft) * m);
             float textCenterY = compactTextCenterY + (((height / 2.0f) - compactTextCenterY) * m);
             Paint.FontMetrics metrics = this.textPaint.getFontMetrics();
