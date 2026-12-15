@@ -444,8 +444,27 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
   }
 
   private func selectEntry(_ id: String) {
+    if id == "search" {
+      openHomeSearchFromToolbar()
+      return
+    }
     tabBar.selectEntry(id, notify: false)
     showEntry(id)
+  }
+
+  private func openHomeSearchFromToolbar() {
+    guard BiliAPI.shared.isLoggedIn, loginGate == nil else { return }
+    if currentEntryID != "recommend" || !(currentChild is FeedViewController) {
+      selectEntry("recommend")
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+        guard let self = self, self.currentEntryID == "recommend",
+              self.loginGate == nil, self.myController == nil,
+              self.upProfile == nil, self.player == nil else { return }
+        self.openHomeSearch(from: 1)
+      }
+    } else {
+      openHomeSearch(from: 1)
+    }
   }
 
   private func reselectEntry(_ id: String) {

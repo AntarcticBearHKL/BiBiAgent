@@ -164,7 +164,7 @@ final class TutorialView extends FrameLayout {
             case 0:
                 addIllustrationToolbar();
                 addTitle("底部工具栏，上滑展开");
-                addBody("按住首页底部的磨砂工具栏向上滑动，可以展开全部页面入口。向下滑动即可收起。");
+                addBody("按住首页底部的磨砂工具栏向上滑动，可以展开全部页面入口（包括搜索）。向下滑动即可收起。");
                 break;
             case 1:
                 addTitle("两种视频流");

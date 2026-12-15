@@ -616,9 +616,24 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             case "watch_later":
                 openHomeModuleView(ModuleView.Type.WATCH_LATER, "稍后", R.drawable.ic_nav_watch_later);
                 break;
+            case "search":
+                openHomeSearchFromToolbar();
+                break;
             case "settings":
                 showSettings();
                 break;
+        }
+    }
+
+    private void openHomeSearchFromToolbar() {
+        if (isFinishing() || isDestroyed() || this.loginGateView != null) {
+            return;
+        }
+        if (this.currentView != this.feed) {
+            showTab(0);
+        }
+        if (this.feed != null) {
+            this.feed.openSearchFromHost();
         }
     }
 

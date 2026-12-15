@@ -15,13 +15,14 @@ final class GlassTabBar: UIView, UIGestureRecognizerDelegate {
   private var separators: [UIView] = []
   private var forcedDark = false
 
-  private let entryTitles = ["推荐", "动态", "养鱼", "收藏", "直播", "番剧", "消息", "历史", "设置"]
+  private let entryTitles = ["推荐", "动态", "养鱼", "收藏", "直播", "番剧", "消息", "历史", "搜索", "设置"]
   private let entrySymbols = ["house.fill", "waveform", "fish.fill", "star.fill",
                               "play.rectangle.fill", "rectangle.split.3x1",
                               "text.bubble.fill", "clock.arrow.circlepath",
+                              "magnifyingglass",
                               "gearshape.fill"]
   private let entryIDs = ["recommend", "dynamic", "fish", "favorites", "live",
-                          "bangumi", "messages", "history", "settings"]
+                          "bangumi", "messages", "history", "search", "settings"]
   private(set) var selectedID = "recommend"
   private var activeExtraID = "settings"
   private let macaronSoft: [UIColor] = [
@@ -34,6 +35,7 @@ final class GlassTabBar: UIView, UIGestureRecognizerDelegate {
     UIColor(red: 0.949, green: 0.827, blue: 0.898, alpha: 1),
     UIColor(red: 0.867, green: 0.910, blue: 0.831, alpha: 1),
     UIColor(red: 0.760, green: 0.900, blue: 0.900, alpha: 1),
+    UIColor(red: 0.902, green: 0.894, blue: 0.980, alpha: 1),
   ]
   private let macaronDeep: [UIColor] = [
     UIColor(red: 0.714, green: 0.365, blue: 0.471, alpha: 1),
@@ -45,6 +47,7 @@ final class GlassTabBar: UIView, UIGestureRecognizerDelegate {
     UIColor(red: 0.635, green: 0.349, blue: 0.502, alpha: 1),
     UIColor(red: 0.365, green: 0.498, blue: 0.322, alpha: 1),
     UIColor(red: 0.270, green: 0.550, blue: 0.550, alpha: 1),
+    UIColor(red: 0.369, green: 0.353, blue: 0.659, alpha: 1),
   ]
   private var selectedIndex: Int {
     return compactSlot(for: selectedID) ?? 0
@@ -160,6 +163,7 @@ final class GlassTabBar: UIView, UIGestureRecognizerDelegate {
     case "bangumi": return 6
     case "messages": return 7
     case "history": return 8
+    case "search": return 9
     default: return 0
     }
   }
@@ -411,6 +415,10 @@ final class GlassTabBar: UIView, UIGestureRecognizerDelegate {
 
   func selectEntry(_ id: String, notify: Bool) {
     guard entryIDs.contains(id) else { return }
+    if id == "search" {
+      if notify { onSelect?(id) }
+      return
+    }
     if isFixedEntry(id) {
       activeExtraID = "settings"
     } else {
@@ -487,6 +495,15 @@ final class GlassTabBar: UIView, UIGestureRecognizerDelegate {
     let index = item.tag
     guard index >= 0 && index < entryIDs.count else { return }
     let id = entryIDs[index]
+    if id == "search" {
+      bounce(item)
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      onSelect?(id)
+      if expansion > 0.01 {
+        setExpansion(0, animated: true)
+      }
+      return
+    }
     if id == selectedID {
       bounce(item)
       onReselect?(id)
