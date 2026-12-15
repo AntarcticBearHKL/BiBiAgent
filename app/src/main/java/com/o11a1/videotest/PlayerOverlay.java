@@ -228,7 +228,6 @@ final class PlayerOverlay extends FrameLayout {
     private final int statusInset;
     private final LinearLayout[] tabButtons;
     private final LinearLayout tabDock;
-    private final ImageView[] tabIconViews;
     private final TextView[] tabLabels;
     private long tabLockUntil;
     private ValueAnimator tabSwitchAnimator;
@@ -276,7 +275,6 @@ final class PlayerOverlay extends FrameLayout {
         this.danmakuLogStartedAt = 0L;
         this.danmakuLogHidden = false;
         this.tabButtons = new LinearLayout[5];
-        this.tabIconViews = new ImageView[5];
         this.tabLabels = new TextView[5];
         this.progressTicking = false;
         this.lastRenderedProgress = -1L;
@@ -648,7 +646,6 @@ final class PlayerOverlay extends FrameLayout {
         this.contentHost.addView(this.dockBlur, dockBlurParams);
         this.contentHost.addView(this.tabDock, dockParams);
         String[] tabTitles = {"详情", "AI", "评论", "分集", "推荐"};
-        int[] tabIcons = {R.drawable.ic_tab_detail, R.drawable.ic_tab_ai, R.drawable.ic_comment_bubble, R.drawable.ic_tab_episodes, R.drawable.ic_tab_recommend};
         int gap = NativeTheme.dp(context, 3.0f);
         Typeface tabTypeface = NativeTheme.titleTypeface();
         int i = 0;
@@ -673,15 +670,6 @@ final class PlayerOverlay extends FrameLayout {
                     this.f$0.lambda$new$8(index, view);
                 }
             });
-            ImageView icon = new ImageView(context);
-            icon.setImageResource(tabIcons[i]);
-            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            int iconSide = Math.round(NativeTheme.dp(context, 13.5f));
-            int[] tabIcons2 = tabIcons;
-            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(iconSide, iconSide);
-            iconParams.gravity = 16;
-            iconParams.rightMargin = NativeTheme.dp(context, 5.0f);
-            button.addView(icon, iconParams);
             TextView label = new TextView(context);
             label.setText(tabTitles[i]);
             label.setTextSize(2, 14.0f);
@@ -700,13 +688,11 @@ final class PlayerOverlay extends FrameLayout {
             params.gravity = 16;
             this.tabDock.addView(button, params);
             this.tabButtons[i] = button;
-            this.tabIconViews[i] = icon;
             this.tabLabels[i] = label;
             if (i == 3) {
                 button.setVisibility(8);
             }
             i++;
-            tabIcons = tabIcons2;
             dockParams = dockParams2;
             dockWidth = dockWidth2;
             playParams = playParams2;
@@ -3724,7 +3710,6 @@ final class PlayerOverlay extends FrameLayout {
                     int base = dark ? soft : deep;
                     int fg = on ? base : (base & ViewCompat.MEASURED_SIZE_MASK) | (-872415232);
                     this.tabLabels[i].setTextColor(fg);
-                    this.tabIconViews[i].setColorFilter(fg);
                     int activeBackground = dark ? (16777215 & deep) | 1459617792 : soft;
                     this.tabButtons[i].setBackground(on ? NativeTheme.rounded(activeBackground, NativeTheme.dp(getContext(), 18.0f)) : null);
                 }
