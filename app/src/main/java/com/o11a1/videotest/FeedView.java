@@ -982,10 +982,12 @@ final class FeedView extends FrameLayout {
         if (first < 0) {
             first = 0;
         }
+        int last = this.layoutManager == null ? -1 : this.layoutManager.findLastVisibleItemPosition();
         int qn = NativeTheme.quality(this.context);
-        int end = Math.min(this.items.size(), first + 4);
+        int end = Math.min(this.items.size(), Math.max(first + 4, last + 1));
+        end = Math.min(end, first + 6);
         for (int i = first; i < end; i++) {
-            this.api.prefetchPlayQuality(this.items.get(i), qn, i - first < 2);
+            this.api.prefetchPlayQuality(this.items.get(i), qn, i - first < 4);
         }
     }
 
@@ -1340,23 +1342,52 @@ final class FeedView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public ImmersiveFeedView.Handoff takePreviewHandoff(VideoItem item) {
-        if (this.previewEngine == null || item == null || this.previewKey.isEmpty() || !this.previewKey.equals(item.bvid + ":" + item.cid) || this.previewEngine.player().getCurrentMediaItem() == null || this.previewEngine.player().getPlayerError() != null) {
+        if (item != null && this.previewEngine != null && !this.previewKey.isEmpty() && this.previewKey.equals(item.bvid + ":" + item.cid) && this.previewEngine.player().getCurrentMediaItem() != null && this.previewEngine.player().getPlayerError() == null) {
+            hidePreviewStatus();
+            ImmersiveFeedView.Handoff handoff = new ImmersiveFeedView.Handoff();
+            handoff.engine = this.previewEngine;
+            handoff.bvid = item.bvid;
+            handoff.cid = this.previewCid > 0 ? this.previewCid : item.cid;
+            handoff.quality = this.previewQuality > 0 ? this.previewQuality : NativeTheme.previewQuality(this.context);
+            handoff.qualityLabel = this.previewQualityLabel;
+            handoff.availableQn = this.previewAvailableQn;
+            handoff.positionMs = Math.max(0L, this.previewEngine.player().getCurrentPosition());
+            handoff.durationMs = Math.max(0L, this.previewEngine.player().getDuration());
+            this.previewEngine = null;
+            this.previewKey = "";
+            this.previewPosition = -1;
+            this.previewSource = null;
+            return handoff;
+        }
+        if (item == null || this.previewPreloadEngine == null || this.previewPreloadKey.isEmpty() || !this.previewPreloadKey.equals(item.bvid + ":" + item.cid) || this.previewPreloadEngine.player().getCurrentMediaItem() == null || this.previewPreloadEngine.player().getPlayerError() != null) {
             return null;
         }
+        VideoEngine preload = this.previewPreloadEngine;
+        JSONObject source = this.previewPreloadSource;
         hidePreviewStatus();
-        ImmersiveFeedView.Handoff handoff = new ImmersiveFeedView.Handoff();
-        handoff.engine = this.previewEngine;
-        handoff.bvid = item.bvid;
-        handoff.cid = this.previewCid > 0 ? this.previewCid : item.cid;
-        handoff.quality = this.previewQuality > 0 ? this.previewQuality : NativeTheme.previewQuality(this.context);
-        handoff.qualityLabel = this.previewQualityLabel;
-        handoff.availableQn = this.previewAvailableQn;
-        handoff.positionMs = Math.max(0L, this.previewEngine.player().getCurrentPosition());
-        handoff.durationMs = Math.max(0L, this.previewEngine.player().getDuration());
-        this.previewEngine = null;
+        previewHidden(true);
+        this.previewPreloadEngine = null;
+        this.previewPreloadSource = null;
+        this.previewPreloadKey = "";
+        this.previewPreloadIndex = -1;
+        this.previewPreloadPendingKey = "";
+        this.previewPreloadToken++;
+        if (this.previewEngine != null) {
+            this.previewEngine.release();
+            this.previewEngine = null;
+        }
         this.previewKey = "";
         this.previewPosition = -1;
         this.previewSource = null;
+        ImmersiveFeedView.Handoff handoff = new ImmersiveFeedView.Handoff();
+        handoff.engine = preload;
+        handoff.bvid = item.bvid;
+        handoff.cid = source == null ? item.cid : source.optLong(CmcdConfiguration.KEY_CONTENT_ID, item.cid);
+        handoff.quality = source == null ? NativeTheme.previewQuality(this.context) : source.optInt("quality", NativeTheme.previewQuality(this.context));
+        handoff.qualityLabel = source == null ? "" : source.optString("qualityLabel", "");
+        handoff.availableQn = source == null ? new int[0] : readQualities(source.optJSONArray("availableQn"));
+        handoff.positionMs = Math.max(0L, preload.player().getCurrentPosition());
+        handoff.durationMs = Math.max(0L, preload.player().getDuration());
         return handoff;
     }
 

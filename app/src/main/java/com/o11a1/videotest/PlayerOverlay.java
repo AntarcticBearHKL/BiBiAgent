@@ -464,8 +464,11 @@ final class PlayerOverlay extends FrameLayout {
         this.videoStage.addView(this.poster, new FrameLayout.LayoutParams(-1, -1));
         if (this.handedOff) {
             this.engine.adoptAsPlayer();
+            this.engine.play();
             if (handoffReady) {
-                this.poster.setVisibility(8);
+                if (this.firstFrameRendered) {
+                    this.poster.setVisibility(8);
+                }
                 this.engine.view().setAlpha(1.0f);
                 this.engine.view().setVisibility(0);
             }
