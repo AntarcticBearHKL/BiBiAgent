@@ -18,7 +18,7 @@ final class LoginViewController: UIViewController, WKNavigationDelegate {
 
   override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
     let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = .default()
+    configuration.websiteDataStore = .nonPersistent()
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     let hideChrome = WKUserScript(
       source: """

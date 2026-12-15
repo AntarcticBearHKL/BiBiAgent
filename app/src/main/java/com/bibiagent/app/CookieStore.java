@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 import android.util.Log;
+import android.webkit.CookieManager;
+import android.webkit.WebStorage;
 import com.google.common.net.HttpHeaders;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -147,6 +149,21 @@ final class CookieStore {
     synchronized void clear() {
         this.cookies.clear();
         this.prefs.edit().remove(KEY_COOKIES).remove(KEY_BUVID).apply();
+        clearWebViewCookies();
+    }
+
+    static void clearWebViewCookies() {
+        try {
+            CookieManager manager = CookieManager.getInstance();
+            manager.setAcceptCookie(true);
+            manager.removeAllCookies(null);
+            manager.flush();
+        } catch (Throwable ignored) {
+        }
+        try {
+            WebStorage.getInstance().deleteAllData();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void persist() {

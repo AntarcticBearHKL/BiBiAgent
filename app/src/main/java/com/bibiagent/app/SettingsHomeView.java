@@ -106,6 +106,10 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         rebuild();
     }
 
+    void refreshAccountState() {
+        rebuild();
+    }
+
     @Override // android.view.ViewGroup, android.view.View
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();

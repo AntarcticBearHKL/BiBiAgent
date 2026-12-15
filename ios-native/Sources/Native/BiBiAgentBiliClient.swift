@@ -1,5 +1,16 @@
 import Foundation
 import CommonCrypto
+import WebKit
+
+enum LoginWebData {
+  static func clear() {
+    DispatchQueue.main.async {
+      let store = WKWebsiteDataStore.default()
+      store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                       modifiedSince: .distantPast) {}
+    }
+  }
+}
 
 final class BiBiAgentCookieStore {
   private let defaults = UserDefaults.standard

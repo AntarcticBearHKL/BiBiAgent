@@ -1551,11 +1551,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     public void settingsLogout() {
         this.cookies.clear();
         FollowStore.clear();
+        this.loginGateShown = false;
         Toast.makeText(this, "已退出登录", 0).show();
         if (this.myView != null) {
             this.myView.reload();
         }
-        showLogin(true);
+        if (this.fourthView instanceof SettingsHomeView) {
+            ((SettingsHomeView) this.fourthView).refreshAccountState();
+        }
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host

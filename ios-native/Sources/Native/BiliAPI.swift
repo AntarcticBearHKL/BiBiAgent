@@ -855,6 +855,7 @@ final class BiliAPI {
 
   func logout() {
     FollowStateStore.clear()
+    LoginWebData.clear()
     queue.async { _ = self.client.logout() }
   }
 }
