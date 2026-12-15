@@ -65,10 +65,13 @@ import org.json.JSONObject;
 final class PlayerOverlay extends FrameLayout {
     private static final float EDGE_LANE_DP = 64.0f;
     private static final boolean SHOW_DANMAKU_LOG = false;
-    private static final int TAB_COMMENTS = 1;
+    private static final int TAB_AI = 1;
+    private static final int TAB_COMMENTS = 2;
     private static final int TAB_DETAIL = 0;
-    private static final int TAB_RELATED = 2;
+    private static final int TAB_EPISODES = 3;
+    private static final int TAB_RELATED = 4;
     private static final String TAG = "O11A1Player";
+    private AiTabView aiView;
     private final BiliApi api;
     private final List<Integer> availableQualities;
     private final LinearLayout bottomPanel;
@@ -243,8 +246,8 @@ final class PlayerOverlay extends FrameLayout {
     private int warmTabsTries;
     private boolean wasPlayingBeforeScrub;
     private final ProgressWheelView wheel;
-    private static final int[] TAB_SOFT = {-603691, -3281955, -2369548, -267834};
-    private static final int[] TAB_DEEP = {-4825736, -11629714, -9476955, -6194126};
+    private static final int[] TAB_SOFT = {-603691, -2890758, -3281955, -2369548, -267834};
+    private static final int[] TAB_DEEP = {-4825736, -11763787, -11629714, -9476955, -6194126};
 
     static /* synthetic */ Thread lambda$new$0(Runnable r) {
         Thread thread = new Thread(r, "o11a1-playback-open");
@@ -272,9 +275,9 @@ final class PlayerOverlay extends FrameLayout {
         this.danmakuLogLines = new ArrayList();
         this.danmakuLogStartedAt = 0L;
         this.danmakuLogHidden = false;
-        this.tabButtons = new LinearLayout[4];
-        this.tabIconViews = new ImageView[4];
-        this.tabLabels = new TextView[4];
+        this.tabButtons = new LinearLayout[5];
+        this.tabIconViews = new ImageView[5];
+        this.tabLabels = new TextView[5];
         this.progressTicking = false;
         this.lastRenderedProgress = -1L;
         this.progressTicker = new Choreographer.FrameCallback() {
@@ -302,7 +305,7 @@ final class PlayerOverlay extends FrameLayout {
         this.currentPageCid = 0L;
         this.pagesToken = 0;
         this.warmTabsTries = 0;
-        this.selectedTab = 1;
+        this.selectedTab = 2;
         this.tabLockUntil = 0L;
         this.dockHidden = false;
         this.dockAccumulator = 0;
@@ -644,14 +647,14 @@ final class PlayerOverlay extends FrameLayout {
         dockBlurParams.bottomMargin = NativeTheme.dp(context, 28.0f) + this.navInset;
         this.contentHost.addView(this.dockBlur, dockBlurParams);
         this.contentHost.addView(this.tabDock, dockParams);
-        String[] tabTitles = {"详情", "评论", "分集", "推荐"};
-        int[] tabIcons = {R.drawable.ic_tab_detail, R.drawable.ic_comment_bubble, R.drawable.ic_tab_episodes, R.drawable.ic_tab_recommend};
+        String[] tabTitles = {"详情", "AI", "评论", "分集", "推荐"};
+        int[] tabIcons = {R.drawable.ic_tab_detail, R.drawable.ic_tab_ai, R.drawable.ic_comment_bubble, R.drawable.ic_tab_episodes, R.drawable.ic_tab_recommend};
         int gap = NativeTheme.dp(context, 3.0f);
         Typeface tabTypeface = NativeTheme.titleTypeface();
         int i = 0;
         while (true) {
             int dockWidth2 = dockWidth;
-            if (i >= 4) {
+            if (i >= 5) {
                 break;
             }
             final int index = i;
@@ -699,7 +702,7 @@ final class PlayerOverlay extends FrameLayout {
             this.tabButtons[i] = button;
             this.tabIconViews[i] = icon;
             this.tabLabels[i] = label;
-            if (i == 2) {
+            if (i == 3) {
                 button.setVisibility(8);
             }
             i++;
@@ -977,7 +980,7 @@ final class PlayerOverlay extends FrameLayout {
                 PlayerOverlay.this.updatePlayState(playing);
                 PlayerOverlay.this.updateLoadingState();
                 long now = System.currentTimeMillis();
-                if (PlayerOverlay.this.selectedTab == 2 && PlayerOverlay.this.episodesView != null && now - PlayerOverlay.this.lastEpisodesRefreshAt >= 1000) {
+                if (PlayerOverlay.this.selectedTab == 3 && PlayerOverlay.this.episodesView != null && now - PlayerOverlay.this.lastEpisodesRefreshAt >= 1000) {
                     PlayerOverlay.this.lastEpisodesRefreshAt = now;
                     PlayerOverlay.this.episodesView.refreshProgress();
                 }
@@ -1201,8 +1204,8 @@ final class PlayerOverlay extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$new$13() {
         final PlayerOverlay f$0 = PlayerOverlay.this;
-        if (!this.destroyed && !this.closing && this.selectedTab == 1) {
-            selectTab(1);
+        if (!this.destroyed && !this.closing && this.selectedTab == 2) {
+            selectTab(2);
         }
     }
 
@@ -3556,9 +3559,12 @@ final class PlayerOverlay extends FrameLayout {
             return this.detailView;
         }
         if (index == 1) {
-            return this.commentsView;
+            return this.aiView;
         }
         if (index == 2) {
+            return this.commentsView;
+        }
+        if (index == 3) {
             return this.episodesView;
         }
         return this.relatedView;
@@ -3570,7 +3576,7 @@ final class PlayerOverlay extends FrameLayout {
             this.tabSwitchAnimator = null;
             animator.cancel();
         }
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             View view = tabView(i);
             if (view != null) {
                 view.setTranslationX(0.0f);
@@ -3579,24 +3585,26 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     void openCommentsTab() {
-        selectTab(1);
+        selectTab(2);
     }
 
     private void selectTab(int index) {
-        if (index < 0 || index > 3) {
+        if (index < 0 || index > 4) {
             return;
         }
-        if (index == 2 && this.videoPages.size() <= 1) {
+        if (index == 3 && this.videoPages.size() <= 1) {
             return;
         }
-        if (index != 1 && System.currentTimeMillis() < this.tabLockUntil) {
+        if (index != 2 && System.currentTimeMillis() < this.tabLockUntil) {
             return;
         }
         if (index == 0) {
             ensureDetail();
         } else if (index == 1) {
-            ensureComments();
+            ensureAi();
         } else if (index == 2) {
+            ensureComments();
+        } else if (index == 3) {
             if (ensureEpisodes() == null) {
                 return;
             } else {
@@ -3617,7 +3625,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         cancelTabSwitch();
         this.selectedTab = index;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             View view = tabView(i);
             if (view != null && view != incoming && view != outgoing) {
                 view.setVisibility(8);
@@ -3692,8 +3700,8 @@ final class PlayerOverlay extends FrameLayout {
     /* JADX INFO: renamed from: selectAdjacentTab, reason: merged with bridge method [inline-methods] */
     public void lambda$ensureComments$38(int step) {
         int next = this.selectedTab + (step >= 0 ? 1 : -1);
-        while (next >= 0 && next <= 3) {
-            if (next != 2 || this.videoPages.size() > 1) {
+        while (next >= 0 && next <= 4) {
+            if (next != 3 || this.videoPages.size() > 1) {
                 selectTab(next);
                 performHapticFeedback(4);
                 return;
@@ -3705,9 +3713,9 @@ final class PlayerOverlay extends FrameLayout {
     private void updateTabStyles() {
         boolean dark = NativeTheme.isDark(getContext());
         int i = 0;
-        while (i < 4) {
+        while (i < 5) {
             if (this.tabButtons[i] != null) {
-                boolean visible = i != 2 || this.videoPages.size() > 1;
+                boolean visible = i != 3 || this.videoPages.size() > 1;
                 this.tabButtons[i].setVisibility(visible ? 0 : 8);
                 if (visible) {
                     boolean on = i == this.selectedTab;
@@ -3782,11 +3790,11 @@ final class PlayerOverlay extends FrameLayout {
             this.episodesView.setPages(this.videoPages, this.currentPageCid);
         }
         boolean hasEpisodes = this.videoPages.size() > 1;
-        if (this.tabButtons[2] != null) {
-            this.tabButtons[2].setVisibility(hasEpisodes ? 0 : 8);
+        if (this.tabButtons[3] != null) {
+            this.tabButtons[3].setVisibility(hasEpisodes ? 0 : 8);
         }
-        if (!hasEpisodes && this.selectedTab == 2) {
-            selectTab(1);
+        if (!hasEpisodes && this.selectedTab == 3) {
+            selectTab(2);
         }
         updateTabStyles();
     }
@@ -3848,7 +3856,7 @@ final class PlayerOverlay extends FrameLayout {
             }
         });
         this.contentHost.addView(this.episodesView, 0, new FrameLayout.LayoutParams(-1, -1));
-        this.episodesView.setVisibility(this.selectedTab != 2 ? 8 : 0);
+        this.episodesView.setVisibility(this.selectedTab != 3 ? 8 : 0);
         return this.episodesView;
     }
 
@@ -3991,6 +3999,18 @@ final class PlayerOverlay extends FrameLayout {
         return this.detailView;
     }
 
+    private AiTabView ensureAi() {
+        if (this.aiView != null) {
+            return this.aiView;
+        }
+        this.aiView = new AiTabView(getContext());
+        this.aiView.setOnSwipeListener(new PlayerOverlay$$ExternalSyntheticLambda8(this));
+        this.aiView.setOnContentScrollListener(new PlayerOverlay$$ExternalSyntheticLambda11(this));
+        this.contentHost.addView(this.aiView, 0, new FrameLayout.LayoutParams(-1, -1));
+        this.aiView.setVisibility(this.selectedTab != 1 ? 8 : 0);
+        return this.aiView;
+    }
+
     private CommentsPanelView ensureComments() {
         if (this.commentsView != null) {
             return this.commentsView;
@@ -4005,7 +4025,7 @@ final class PlayerOverlay extends FrameLayout {
         });
         this.commentsView.setOnContentScrollListener(new PlayerOverlay$$ExternalSyntheticLambda11(this));
         this.contentHost.addView(this.commentsView, 0, new FrameLayout.LayoutParams(-1, -1));
-        this.commentsView.setVisibility(this.selectedTab != 1 ? 8 : 0);
+        this.commentsView.setVisibility(this.selectedTab != 2 ? 8 : 0);
         return this.commentsView;
     }
 
@@ -4029,7 +4049,7 @@ final class PlayerOverlay extends FrameLayout {
         this.relatedView.setOnSwipeListener(new PlayerOverlay$$ExternalSyntheticLambda8(this));
         this.relatedView.setOnContentScrollListener(new PlayerOverlay$$ExternalSyntheticLambda11(this));
         this.contentHost.addView(this.relatedView, 0, new FrameLayout.LayoutParams(-1, -1));
-        this.relatedView.setVisibility(this.selectedTab != 2 ? 8 : 0);
+        this.relatedView.setVisibility(this.selectedTab != 4 ? 8 : 0);
         return this.relatedView;
     }
 
