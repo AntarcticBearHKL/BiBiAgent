@@ -56,6 +56,9 @@ import org.json.JSONObject;
 /* JADX INFO: loaded from: classes3.dex */
 final class ImmersiveFeedView extends FrameLayout {
     private static final int MEDIA_PRELOAD_AHEAD = 2;
+    private static final int WINDOW_KEEP_ABOVE = 3;
+    private static final int WINDOW_TRIM_AT = 8;
+    private static final int WINDOW_TRIM_DELAY_MS = 140;
     private boolean active;
     private boolean activeReady;
     private Runnable activateAfterScroll;
@@ -98,6 +101,12 @@ final class ImmersiveFeedView extends FrameLayout {
     private final Set<String> queuedPreloads;
     private boolean suspended;
     private int token;
+    private final Runnable trimWindowRunnable = new Runnable() {
+        @Override // java.lang.Runnable
+        public final void run() {
+            trimWindow();
+        }
+    };
 
     interface Listener {
         void onNeedMore();
@@ -107,6 +116,8 @@ final class ImmersiveFeedView extends FrameLayout {
         void onOpenComments(VideoItem videoItem, View view, Handoff handoff);
 
         void onProfile(long j);
+
+        void onDiscardFront(int count);
     }
 
     static final class Handoff {
@@ -210,6 +221,7 @@ final class ImmersiveFeedView extends FrameLayout {
                             if (ImmersiveFeedView.this.active && !ImmersiveFeedView.this.suspended
                                     && ImmersiveFeedView.this.list.getScrollState() == 0) {
                                 ImmersiveFeedView.this.lambda$start$1(ImmersiveFeedView.this.currentPosition());
+                                ImmersiveFeedView.this.scheduleWindowTrim();
                             }
                         }
                     };
@@ -242,10 +254,10 @@ final class ImmersiveFeedView extends FrameLayout {
             this.adapter.notifyDataSetChanged();
             this.list.scrollToPosition(0);
         } else if (this.items.size() > old) {
-            for (int i = 0; i < old; i++) {
-                this.adapter.notifyItemChanged(i);
-            }
             this.adapter.notifyItemRangeInserted(old, this.items.size() - old);
+            if (this.active && !this.suspended) {
+                scheduleWindowTrim();
+            }
         } else {
             for (int i2 = 0; i2 < old; i2++) {
                 this.adapter.notifyItemChanged(i2);
@@ -261,6 +273,71 @@ final class ImmersiveFeedView extends FrameLayout {
                 }
             });
         }
+    }
+
+    private void scheduleWindowTrim() {
+        this.main.removeCallbacks(this.trimWindowRunnable);
+        this.main.postDelayed(this.trimWindowRunnable, WINDOW_TRIM_DELAY_MS);
+    }
+
+    private void trimWindow() {
+        if (!this.active || this.suspended || this.items.isEmpty() || this.list.getScrollState() != 0) {
+            return;
+        }
+        if (this.list.isComputingLayout()) {
+            scheduleWindowTrim();
+            return;
+        }
+        int visible = currentPosition();
+        if (visible >= 0 && visible < this.items.size()) {
+            this.currentIndex = visible;
+        }
+        if (this.currentIndex < WINDOW_TRIM_AT || this.currentIndex >= this.items.size()) {
+            return;
+        }
+        int remove = this.currentIndex - WINDOW_KEEP_ABOVE;
+        if (remove <= 0) {
+            return;
+        }
+        trimFront(remove);
+    }
+
+    private void trimFront(int count) {
+        int safe = Math.max(0, Math.min(count, this.items.size()));
+        if (safe <= 0 || this.currentIndex <= 0) {
+            return;
+        }
+        safe = Math.min(safe, this.currentIndex);
+        if (safe <= 0) {
+            return;
+        }
+        List<VideoItem> removed = new ArrayList<>(this.items.subList(0, safe));
+        this.items.subList(0, safe).clear();
+        this.currentIndex = Math.max(0, this.currentIndex - safe);
+        for (VideoItem item : removed) {
+            String key = prefetchKey(item);
+            this.prefetched.remove(key);
+            Preload preload = this.preloads.remove(key);
+            if (preload != null) {
+                preload.engine.release();
+            }
+        }
+        if (!this.preloadQueue.isEmpty()) {
+            Iterator<PreloadJob> iterator = this.preloadQueue.iterator();
+            while (iterator.hasNext()) {
+                PreloadJob job = iterator.next();
+                if (this.items.indexOf(job.item) < 0) {
+                    iterator.remove();
+                    this.queuedPreloads.remove(job.key);
+                }
+            }
+        }
+        this.adapter.notifyItemRangeRemoved(0, safe);
+        trimPreloads();
+        if (this.listener != null) {
+            this.listener.onDiscardFront(safe);
+        }
+        maybeNeedMore();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -309,6 +386,7 @@ final class ImmersiveFeedView extends FrameLayout {
     void resume() {
         if (this.active) {
             this.suspended = false;
+            scheduleWindowTrim();
             this.lastPlaybackPosition = -1L;
             this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
             if (this.userPaused) {
@@ -411,7 +489,7 @@ final class ImmersiveFeedView extends FrameLayout {
             return;
         }
         int index = currentPosition();
-        if (index >= this.items.size() - 3) {
+        if (index >= this.items.size() - 5) {
             this.moreRequested = true;
             if (this.listener != null) {
                 this.listener.onNeedMore();
@@ -1133,11 +1211,8 @@ final class ImmersiveFeedView extends FrameLayout {
     }
 
     private boolean destroyedOrStale(int index, String bvid) {
-        if (index != this.currentIndex || this.currentIndex < 0 || this.currentIndex >= this.items.size()) {
-            return true;
-        }
-        VideoItem item = this.items.get(this.currentIndex);
-        return item.bvid == null || !item.bvid.equals(bvid);
+        VideoItem item = currentItem();
+        return item == null || item.bvid == null || !item.bvid.equals(bvid);
     }
 
     private void prefetch(int start, int count) {
@@ -1183,8 +1258,12 @@ final class ImmersiveFeedView extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     /* JADX INFO: renamed from: enqueuePreload, reason: merged with bridge method [inline-methods] */
     public void lambda$prefetch$9(VideoItem item, JSONObject value, String key) {
-        int index;
-        if (!this.active || this.suspended || item.bvid.isEmpty() || this.preloads.containsKey(key) || this.queuedPreloads.contains(key) || this.preloadInFlightKeys.contains(key) || (index = this.items.indexOf(item)) <= this.currentIndex || index > this.currentIndex + 2) {
+        int index = this.items.indexOf(item);
+        if (index < 0) {
+            this.prefetched.remove(key);
+            return;
+        }
+        if (!this.active || this.suspended || item.bvid.isEmpty() || this.preloads.containsKey(key) || this.queuedPreloads.contains(key) || this.preloadInFlightKeys.contains(key) || index <= this.currentIndex || index > this.currentIndex + 2) {
             return;
         }
         this.preloadQueue.addLast(new PreloadJob(item, value, key));
@@ -1468,6 +1547,12 @@ final class ImmersiveFeedView extends FrameLayout {
                 return;
             }
             ImmersiveFeedView.this.listener.onProfile(item.mid);
+        }
+
+        @Override // androidx.recyclerview.widget.RecyclerView.Adapter
+        public void onViewRecycled(Holder holder) {
+            super.onViewRecycled(holder);
+            holder.page.recycleForPool();
         }
 
         @Override // androidx.recyclerview.widget.RecyclerView.Adapter
@@ -2065,6 +2150,32 @@ final class ImmersiveFeedView extends FrameLayout {
 
         void bindLoading(VideoEngine engine) {
             this.loading.bind(engine);
+        }
+
+        void recycleForPool() {
+            if (this.liveBackdrop != null) {
+                this.liveBackdrop.setCaptureEnabled(false);
+                this.liveBackdrop.setSourceView(null);
+                this.liveBackdrop.clearFrame();
+            }
+            if (this.cover != null) {
+                Glide.with(getContext()).clear(this.cover);
+                this.cover.setImageDrawable(null);
+            }
+            if (this.backdrop != null) {
+                Glide.with(getContext()).clear(this.backdrop);
+                this.backdrop.setImageDrawable(null);
+            }
+            if (this.avatar != null) {
+                Glide.with(getContext()).clear(this.avatar);
+                this.avatar.setImageDrawable(null);
+            }
+            if (this.loading != null) {
+                this.loading.bind(null);
+                this.loading.hide();
+            }
+            this.main.removeCallbacks(this.shareResetRunnable);
+            this.currentItem = null;
         }
 
         void hideLoading() {

@@ -290,6 +290,11 @@ final class FeedView extends FrameLayout {
             public void onNeedMore() {
                 FeedView.this.load(false);
             }
+
+            @Override // com.o11a1.videotest.ImmersiveFeedView.Listener
+            public void onDiscardFront(int count) {
+                FeedView.this.discardImmersiveFront(count);
+            }
         });
         this.immersive.setVisibility(this.immersiveMode ? 0 : 8);
         addView(this.immersive, new FrameLayout.LayoutParams(-1, -1));
@@ -1947,6 +1952,21 @@ final class FeedView extends FrameLayout {
     private void syncImmersive() {
         if (this.immersive != null) {
             this.immersive.setItems(new ArrayList(this.items));
+        }
+    }
+
+    private void discardImmersiveFront(int count) {
+        if (count <= 0 || this.items.isEmpty()) {
+            return;
+        }
+        int safe = Math.min(count, this.items.size());
+        if (safe <= 0) {
+            return;
+        }
+        this.items.subList(0, safe).clear();
+        this.adapter.removeFirst(safe);
+        if (this.restoredScrollIndex > 0) {
+            this.restoredScrollIndex = Math.max(0, this.restoredScrollIndex - safe);
         }
     }
 
