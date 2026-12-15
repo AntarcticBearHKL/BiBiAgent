@@ -42,6 +42,7 @@ import android.widget.TextView;
 import androidx.core.view.ViewCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.MimeTypes;
+import androidx.media3.common.Player;
 import androidx.media3.exoplayer.upstream.CmcdConfiguration;
 import androidx.media3.ui.DefaultTimeBar;
 import com.bumptech.glide.Glide;
@@ -2468,14 +2469,19 @@ final class PlayerOverlay extends FrameLayout {
 
     private void applyPlayButtonState(boolean playing) {
         boolean loading = isPlaybackLoading();
+        boolean ended = !loading && this.engine != null
+                && this.engine.player().getPlaybackState() == Player.STATE_ENDED
+                && !this.engine.isWantPlay();
+        this.playButton.setEnded(ended);
         this.playButton.setPlaying(playing);
         FrostedGlyphView frostedGlyphView = this.playButton;
         float f = 0.0f;
-        if (!loading && !playing) {
+        if (!loading && (!playing || ended)) {
             f = 1.0f;
         }
         frostedGlyphView.setAlpha(f);
         this.playButton.setClickable((loading || playing) ? false : true);
+        this.playButton.setContentDescription(ended ? "重新播放" : "播放/暂停");
     }
 
     /* JADX INFO: Access modifiers changed from: private */
