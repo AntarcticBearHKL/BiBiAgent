@@ -1910,7 +1910,7 @@ final class CommentsPanelView extends FrameLayout {
             addView(this.message, messageParams);
             this.imageStrip = new ImageStrip(context);
             LinearLayout.LayoutParams stripParams = new LinearLayout.LayoutParams(-1, -2);
-            stripParams.topMargin = NativeTheme.dp(context, 31.0f);
+            stripParams.topMargin = Math.max(0, Math.round(this.message.getLineSpacingExtra()));
             addView(this.imageStrip, stripParams);
         }
 
@@ -2059,7 +2059,7 @@ final class CommentsPanelView extends FrameLayout {
             body.addView(this.message, new LinearLayout.LayoutParams(-1, -2));
             this.imageStrip = new ImageStrip(context);
             LinearLayout.LayoutParams stripParams = new LinearLayout.LayoutParams(-1, -2);
-            stripParams.topMargin = NativeTheme.dp(context, 31.0f);
+            stripParams.topMargin = Math.max(0, Math.round(this.message.getLineSpacingExtra()));
             body.addView(this.imageStrip, stripParams);
             this.repliesStack = new LinearLayout(context);
             this.repliesStack.setOrientation(1);
