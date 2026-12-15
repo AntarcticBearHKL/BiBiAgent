@@ -491,7 +491,7 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
                 float y2 = from[1] + ((to[1] - from[1]) * eased);
                 float rotation2 = from[2] + ((to[2] - from[2]) * eased);
                 float scale2 = from[3] + ((to[3] - from[3]) * eased);
-                z2 = -NativeTheme.dp(getContext(), Math.min(2, toPosition));
+                z2 = -NativeTheme.dp(getContext(), Math.min(2, position));
                 y = y2;
                 rotation = rotation2;
                 scale = scale2;
