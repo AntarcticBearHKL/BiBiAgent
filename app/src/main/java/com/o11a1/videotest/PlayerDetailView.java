@@ -38,6 +38,7 @@ import org.json.JSONObject;
 
 /* JADX INFO: loaded from: classes3.dex */
 final class PlayerDetailView extends FrameLayout implements FollowStore.Listener, FavoriteFolderDrawer.Host {
+    private final LinearLayout actionRow;
     private final BiliApi api;
     private long coinCount;
     private final CoinStateView coinIcon;
@@ -48,6 +49,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
     private boolean danmakuOn;
     private final TextView danmakuValue;
     private final TextView dateLabel;
+    private final LinearLayout descCard;
     private final TextView descLabel;
     private final LoadingSkeletonView descSkeleton;
     private boolean destroyed;
@@ -326,11 +328,12 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
             this.ownerDeck.setOwners(initial);
             this.owners.add(single);
         }
-        LinearLayout linearLayout = new LinearLayout(context);
-        linearLayout.setOrientation(0);
-        linearLayout.setGravity(16);
-        linearLayout.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 7.0f));
-        linearLayout.setBackground(NativeTheme.rounded(NativeTheme.background(context), NativeTheme.dp(context, 10.0f)));
+        this.actionRow = new LinearLayout(context);
+        this.actionRow.setOrientation(0);
+        this.actionRow.setGravity(16);
+        this.actionRow.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 7.0f));
+        this.actionRow.setBackground(themeCardBackground(context));
+        LinearLayout linearLayout = this.actionRow;
         LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 80.0f));
         actionParams.topMargin = NativeTheme.dp(context, 14.0f);
         this.stack.addView(linearLayout, actionParams);
@@ -433,10 +436,11 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         this.danmakuValue = new TextView(context);
         this.loopValue = new TextView(context);
         updateSettings();
-        LinearLayout descCard = new LinearLayout(context);
-        descCard.setOrientation(1);
-        descCard.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 14.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 14.0f));
-        descCard.setBackground(NativeTheme.rounded(NativeTheme.background(context), NativeTheme.dp(context, 10.0f)));
+        this.descCard = new LinearLayout(context);
+        this.descCard.setOrientation(1);
+        this.descCard.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 14.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 14.0f));
+        this.descCard.setBackground(themeCardBackground(context));
+        LinearLayout descCard = this.descCard;
         LinearLayout.LayoutParams descParams = new LinearLayout.LayoutParams(-1, -2);
         descParams.topMargin = NativeTheme.dp(context, 14.0f);
         this.stack.addView(descCard, descParams);
@@ -994,6 +998,12 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
             update.follower = value.optLong("follower", 0L);
             this.ownerDeck.updateOwner(update);
         }
+    }
+
+    private static GradientDrawable themeCardBackground(Context context) {
+        GradientDrawable background = NativeTheme.rounded(NativeTheme.card(context), NativeTheme.dp(context, 18.0f));
+        background.setStroke(Math.max(1, NativeTheme.dp(context, 0.5f)), NativeTheme.hairline(context));
+        return background;
     }
 
     private void loadRelatedFallback() {
