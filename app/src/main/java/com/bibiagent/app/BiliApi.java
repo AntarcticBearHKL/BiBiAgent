@@ -484,7 +484,21 @@ final class BiliApi {
         return error(error);
     }
 
+    private static JSONObject loginRequired() {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("ok", false);
+            out.put("needLogin", true);
+            out.put("error", "请先登录");
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
     JSONObject play(String bvid, long cid) {
+        if (this.cookies == null || !this.cookies.loggedIn()) {
+            return loginRequired();
+        }
         return playWithQns(bvid, cid, qualityLadder(AppInfoTableDecoder.APPLICATION_INFORMATION_TABLE_ID), false);
     }
 
@@ -497,6 +511,9 @@ final class BiliApi {
     }
 
     JSONObject playQuality(String bvid, long cid, int qn) {
+        if (this.cookies == null || !this.cookies.loggedIn()) {
+            return loginRequired();
+        }
         try {
             return playQuality(bvid, cid, qn, false);
         } catch (Throwable failed) {
@@ -515,6 +532,9 @@ final class BiliApi {
         Code decompiled incorrectly, please refer to instructions dump.
     */
     JSONObject playQuality(String bvid, long cid, int qn, boolean force) throws Throwable {
+        if (this.cookies == null || !this.cookies.loggedIn()) {
+            throw new IllegalStateException("请先登录");
+        }
         Object prefetchLock;
         Object lock;
         JSONObject cached = null;
@@ -647,7 +667,8 @@ final class BiliApi {
         Code decompiled incorrectly, please refer to instructions dump.
     */
     void prefetchPlayQuality(final VideoItem item, int qn, final boolean prefetchBytes) {
-        if (item == null || item.bvid == null || item.bvid.isEmpty()) {
+        if (item == null || item.bvid == null || item.bvid.isEmpty()
+                || this.cookies == null || !this.cookies.loggedIn()) {
             return;
         }
         final int quality = NativeTheme.clampQuality(qn);
@@ -1069,6 +1090,9 @@ final class BiliApi {
     }
 
     JSONObject playPgcDash(long epId, long cid, int ceiling) {
+        if (this.cookies == null || !this.cookies.loggedIn()) {
+            return loginRequired();
+        }
         try {
             String url = "https://api.bilibili.com/pgc/player/web/playurl?ep_id=" + epId + "&qn=" + AppInfoTableDecoder.APPLICATION_INFORMATION_TABLE_ID + "&fnval=4048&fnver=0&fourk=1&otype=json";
             JSONObject json = new JSONObject(playRequest(url));
@@ -1411,6 +1435,9 @@ final class BiliApi {
     }
 
     private JSONObject playWithQns(String bvid, long cid, int[] qns, boolean prefetchPreview, boolean allowDash) {
+        if (this.cookies == null || !this.cookies.loggedIn()) {
+            return loginRequired();
+        }
         new JSONObject();
         long startedAt = System.currentTimeMillis();
         try {

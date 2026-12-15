@@ -74,7 +74,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private GlassTabBarView tabBar;
     private boolean toolbarHidden;
     private boolean feedReady = false;
-    private boolean loginGateShown = false;
+    private LoginGateView loginGateView;
+    private int authGeneration = 0;
     private String fourthId = "settings";
     private String fourthTitle = "设置";
     private int fourthIcon = R.drawable.ic_nav_settings;
@@ -113,20 +114,34 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         SideLyingMode.addListener(this);
         setRequestedOrientation(1);
         getWindow().addFlags(128);
+        NativeTheme.init(this);
         NativeTheme.applySystemBars(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
-        FrameLayout launchRoot = new FrameLayout(this);
-        launchRoot.setBackgroundColor(NativeTheme.background(this));
-        FeedSkeletonView launchSkeleton = new FeedSkeletonView(this);
-        launchSkeleton.setMode(HomeFeedLayout.mode(this));
-        launchRoot.addView(launchSkeleton, new FrameLayout.LayoutParams(-1, -1));
-        setContentView(launchRoot);
-        launchRoot.postDelayed(new Runnable() {
-            @Override // java.lang.Runnable
-            public void run() {
-                initApp();
+        this.sideLyingGesture = new MultiFingerGesture(this, new MultiFingerGesture.Listener() {
+            @Override // com.bibiagent.app.MultiFingerGesture.Listener
+            public void onTwoFingerGesture() {
+                MainActivity.this.toggleSideLyingTarget();
             }
-        }, 30L);
+        });
+        RobustDns.init(this);
+        this.cookies = new CookieStore(this);
+        this.api = new BiliApi(this, this.cookies);
+        if (this.cookies.loggedIn()) {
+            FrameLayout launchRoot = new FrameLayout(this);
+            launchRoot.setBackgroundColor(NativeTheme.background(this));
+            FeedSkeletonView launchSkeleton = new FeedSkeletonView(this);
+            launchSkeleton.setMode(HomeFeedLayout.mode(this));
+            launchRoot.addView(launchSkeleton, new FrameLayout.LayoutParams(-1, -1));
+            setContentView(launchRoot);
+            launchRoot.postDelayed(new Runnable() {
+                @Override // java.lang.Runnable
+                public void run() {
+                    initApp();
+                }
+            }, 30L);
+        } else {
+            showLoginGate(false);
+        }
         installBackGuard();
         this.screenReceiver = new BroadcastReceiver() {
             @Override // android.content.BroadcastReceiver
@@ -146,39 +161,45 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void initApp() {
-        if (isFinishing() || isDestroyed()) {
+        if (isFinishing() || isDestroyed() || this.loginGateView != null || this.root != null) {
             return;
         }
-        NativeTheme.init(this);
         buildShell();
         this.homeSkeleton = new FeedSkeletonView(this);
         this.homeSkeleton.setMode(HomeFeedLayout.mode(this));
         this.content.addView(this.homeSkeleton, new FrameLayout.LayoutParams(-1, -1));
         this.content.bringChildToFront(this.homeSkeleton);
+        final int generation = this.authGeneration;
         this.root.postDelayed(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
-                initHome();
+                if (generation == MainActivity.this.authGeneration) {
+                    initHome();
+                }
             }
         }, 30L);
     }
 
     private void initHome() {
-        if (isFinishing() || isDestroyed()) {
+        if (isFinishing() || isDestroyed() || this.loginGateView != null || this.root == null) {
             return;
         }
-        PlaybackSession.clearNotification(this);
-        RobustDns.init(this);
-        this.cookies = new CookieStore(this);
-        this.api = new BiliApi(this, this.cookies);
+        if (this.cookies == null) {
+            this.cookies = new CookieStore(this);
+        }
+        if (this.api == null) {
+            this.api = new BiliApi(this, this.cookies);
+        }
         this.extras = new BiliExtras(this.cookies, this.api);
+        PlaybackSession.clearNotification(this);
         WatchStore.init(this);
         ImageGlideModule.clearLegacyDiskCacheOnce(this);
         CacheManager.oneTimeResetIfNeeded(this);
+        final int generation = this.authGeneration;
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
-                if (MainActivity.this.extras != null) {
+                if (generation == MainActivity.this.authGeneration && MainActivity.this.loginGateView == null && MainActivity.this.extras != null) {
                     MainActivity.this.extras.prefetchDynamic();
                 }
             }
@@ -197,7 +218,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
-                UpdateManager.autoCheck(MainActivity.this);
+                if (generation == MainActivity.this.authGeneration && MainActivity.this.loginGateView == null) {
+                    UpdateManager.autoCheck(MainActivity.this);
+                }
             }
         }, 2500L);
     }
@@ -240,13 +263,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.root.setBackgroundColor(NativeTheme.background(this));
         setContentView(this.root);
         NativeTheme.excludeSystemEdgeGestures(this.root);
-        this.sideLyingGesture = new MultiFingerGesture(this, new MultiFingerGesture.Listener() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda15
-            @Override // com.bibiagent.app.MultiFingerGesture.Listener
-            public final void onTwoFingerGesture() {
-                this.f$0.lambda$buildShell$2();
-            }
-        });
         this.content = new FrameLayout(this);
         this.content.setBackgroundColor(NativeTheme.background(this));
         this.root.addView(this.content, new FrameLayout.LayoutParams(-1, -1));
@@ -316,9 +332,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.myButton.setVisibility(8);
     }
 
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$buildShell$2() {
-        SideLyingToggle.toggle(this, this.root);
+    private void toggleSideLyingTarget() {
+        FrameLayout target = this.root != null ? this.root : this.loginGateView;
+        if (target != null) {
+            SideLyingToggle.toggle(this, target);
+        }
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -348,33 +366,40 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // com.bibiagent.app.FeedView.Host
     public void onFeedReady() {
-        if (this.feedReady || isFinishing() || isDestroyed()) {
+        if (this.feedReady || isFinishing() || isDestroyed() || this.loginGateView != null || this.root == null
+                || this.cookies == null || !this.cookies.loggedIn()) {
             return;
         }
         this.feedReady = true;
-        this.root.postDelayed(new Runnable() {
+        final int generation = this.authGeneration;
+        final FrameLayout root = this.root;
+        root.postDelayed(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
-                if (!isFinishing()) {
+                if (generation == MainActivity.this.authGeneration && MainActivity.this.loginGateView == null
+                        && MainActivity.this.root == root && !isFinishing() && MainActivity.this.cookies != null
+                        && MainActivity.this.cookies.loggedIn()) {
                     VideoEngine.warmOne(MainActivity.this, MainActivity.this.cookies);
                 }
             }
         }, 350L);
-        this.root.postDelayed(new Runnable() {
+        root.postDelayed(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
-                if (isFinishing() || isDestroyed()) {
+                if (generation != MainActivity.this.authGeneration || MainActivity.this.root != root
+                        || MainActivity.this.loginGateView != null || isFinishing() || isDestroyed()
+                        || MainActivity.this.tabBar == null) {
                     return;
                 }
                 MainActivity.this.tabBar.setHidden(MainActivity.this.toolbarHidden || MainActivity.this.hasModuleOverlay(), false);
-                if (!MainActivity.this.cookies.loggedIn()) {
-                    MainActivity.this.showLogin(true);
-                }
                 if (!TutorialSettings.completed(MainActivity.this)) {
-                    MainActivity.this.root.postDelayed(new Runnable() {
+                    root.postDelayed(new Runnable() {
                         @Override // java.lang.Runnable
                         public void run() {
-                            MainActivity.this.maybeShowTutorial();
+                            if (generation == MainActivity.this.authGeneration
+                                    && MainActivity.this.root == root && MainActivity.this.loginGateView == null) {
+                                MainActivity.this.maybeShowTutorial();
+                            }
                         }
                     }, 450L);
                 }
@@ -769,6 +794,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private void openPlayer(VideoItem item, View source, ImmersiveFeedView.Handoff handoff, boolean openComments) {
         if (item == null) {
+            return;
+        }
+        if (this.loginGateView != null) {
+            return;
+        }
+        if (this.cookies == null || !this.cookies.loggedIn()) {
+            performLogout();
             return;
         }
         if (this.sideLyingGesture == null || !this.sideLyingGesture.isSuppressingTap()) {
@@ -1270,7 +1302,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // com.bibiagent.app.MyView.Host
     public void logout() {
-        closeMyView();
         performLogout();
     }
 
@@ -1559,24 +1590,262 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void performLogout() {
-        this.cookies.clear();
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        this.authGeneration++;
+        teardownAuthenticatedUi();
+        CookieStore oldCookies = this.cookies;
+        if (oldCookies != null) {
+            oldCookies.clear();
+        }
         FollowStore.clear();
-        this.loginGateShown = false;
         Toast.makeText(this, "已退出登录", 0).show();
+        this.cookies = new CookieStore(this);
+        this.api = new BiliApi(this, this.cookies);
+        this.extras = null;
+        showLoginGate(true);
+    }
+
+    private void teardownAuthenticatedUi() {
+        cancelScheduledPlayerOrientation();
+        endPlayerOrientationTracking();
+        try {
+            configurePip(false);
+        } catch (Throwable ignored) {
+        }
+        if (this.overlay != null) {
+            PlayerOverlay view = this.overlay;
+            this.overlay = null;
+            try {
+                view.pausePlayback();
+            } catch (Throwable ignored) {
+            }
+            if (this.root != null) {
+                try {
+                    this.root.removeView(view);
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                view.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (this.feed != null) {
+            FeedView view = this.feed;
+            this.feed = null;
+            try {
+                view.onPauseFeed();
+            } catch (Throwable ignored) {
+            }
+            try {
+                view.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (this.profileDialog != null) {
+            try {
+                this.profileDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+            this.profileDialog = null;
+        }
+        if (this.pageDialog != null) {
+            try {
+                this.pageDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+            this.pageDialog = null;
+        }
+        if (this.profileHiddenForPlayer != null) {
+            try {
+                this.profileHiddenForPlayer.dismiss();
+            } catch (Throwable ignored) {
+            }
+            this.profileHiddenForPlayer = null;
+        }
         if (this.myView != null) {
-            this.myView.reload();
+            if (this.root != null) {
+                this.root.removeView(this.myView);
+            }
+            try {
+                this.myView.destroy();
+            } catch (Throwable ignored) {
+            }
+            this.myView = null;
         }
-        if (this.fourthView instanceof SettingsHomeView) {
-            ((SettingsHomeView) this.fourthView).refreshAccountState();
+        if (this.moduleView != null) {
+            if (this.root != null) {
+                this.root.removeView(this.moduleView);
+            }
+            try {
+                this.moduleView.destroy();
+            } catch (Throwable ignored) {
+            }
+            this.moduleView = null;
         }
-        CookieStore.clearWebViewCookies(new Runnable() {
+        if (this.messagesView != null) {
+            if (this.root != null) {
+                this.root.removeView(this.messagesView);
+            }
+            try {
+                this.messagesView.destroy();
+            } catch (Throwable ignored) {
+            }
+            this.messagesView = null;
+        }
+        if (this.dynamic != null) {
+            try {
+                this.dynamic.destroy();
+            } catch (Throwable ignored) {
+            }
+            this.dynamic = null;
+        }
+        if (this.fish != null) {
+            try {
+                this.fish.destroy();
+            } catch (Throwable ignored) {
+            }
+            this.fish = null;
+        }
+        if (this.following != null) {
+            try {
+                this.following.destroy();
+            } catch (Throwable ignored) {
+            }
+            this.following = null;
+        }
+        if (this.fourthView instanceof ModuleView) {
+            try {
+                ((ModuleView) this.fourthView).destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        this.fourthView = null;
+        if (this.tutorialView != null) {
+            if (this.root != null) {
+                this.root.removeView(this.tutorialView);
+            }
+            this.tutorialView = null;
+        }
+        if (this.homeSkeleton != null) {
+            if (this.root != null) {
+                this.root.removeView(this.homeSkeleton);
+            }
+            this.homeSkeleton = null;
+        }
+        if (this.root != null) {
+            if (this.content != null) {
+                this.content.removeAllViews();
+            }
+            this.root.removeAllViews();
+        }
+        if (this.api != null) {
+            this.api.setBackgroundPrefetchPaused(true);
+        }
+        if (this.networkCallback != null) {
+            try {
+                ConnectivityManager manager = (ConnectivityManager) getSystemService("connectivity");
+                if (manager != null) {
+                    manager.unregisterNetworkCallback(this.networkCallback);
+                }
+            } catch (Throwable ignored) {
+            }
+            this.networkCallback = null;
+        }
+        PlaybackSession.clearNotification(this);
+        this.root = null;
+        this.content = null;
+        this.tabBar = null;
+        this.myButton = null;
+        this.settingsButton = null;
+        this.currentView = null;
+        this.currentEntryId = "recommend";
+        this.currentTabIndex = 0;
+        this.previousTabIndex = 0;
+        this.returningTab = false;
+        this.toolbarHidden = false;
+        this.searchVisible = false;
+        this.feedReady = false;
+        this.playerOpening = false;
+        this.playerLandscapeSuppressed = false;
+        this.lastOrientationDegrees = -1;
+        this.playerOrientationReadyAt = 0L;
+        try {
+            setRequestedOrientation(1);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void showLoginGate(boolean waitForCookieClear) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        this.authGeneration++;
+        if (this.loginGateView != null) {
+            this.loginGateView.destroy();
+            this.loginGateView = null;
+        }
+        if (this.cookies == null) {
+            this.cookies = new CookieStore(this);
+        }
+        if (this.api == null) {
+            this.api = new BiliApi(this, this.cookies);
+        }
+        final LoginGateView gate = new LoginGateView(this, this.api, new LoginGateView.OnLogin() {
+            @Override // com.bibiagent.app.LoginGateView.OnLogin
+            public void onLogin() {
+                MainActivity.this.handleLoginSuccess();
+            }
+        });
+        this.loginGateView = gate;
+        setContentView(gate);
+        showLoginSystemBars();
+        gate.post(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
-                if (!isFinishing() && !isDestroyed()) {
-                    MainActivity.this.showLogin(true);
+                if (MainActivity.this.loginGateView == gate) {
+                    MainActivity.this.showLoginSystemBars();
                 }
             }
         });
+        if (waitForCookieClear) {
+            CookieStore.clearWebViewCookies(new Runnable() {
+                @Override // java.lang.Runnable
+                public void run() {
+                    if (!isFinishing() && !isDestroyed() && MainActivity.this.loginGateView == gate) {
+                        gate.start();
+                    }
+                }
+            });
+        } else {
+            gate.start();
+        }
+    }
+
+    private void handleLoginSuccess() {
+        if (this.loginGateView == null || this.cookies == null || !this.cookies.loggedIn()) {
+            return;
+        }
+        LoginGateView gate = this.loginGateView;
+        this.loginGateView = null;
+        gate.destroy();
+        Toast.makeText(this, "登录成功", 0).show();
+        initApp();
+    }
+
+    private void showLoginSystemBars() {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController controller = getWindow().getInsetsController();
+                if (controller != null) {
+                    controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                }
+            }
+            NativeTheme.applySystemBars(this);
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
@@ -1608,6 +1877,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         String entry = this.currentEntryId;
         NativeTheme.applySystemBars(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
+        if (this.loginGateView != null) {
+            showLoginSystemBars();
+            return;
+        }
         if (this.profileDialog != null) {
             this.profileDialog.dismiss();
             this.profileDialog = null;
@@ -1691,32 +1964,19 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     /* JADX INFO: Access modifiers changed from: private */
     public void showLogin() {
-        showLogin(false);
-    }
-
-    private void showLogin(boolean mandatory) {
-        if (mandatory && this.cookies.loggedIn()) {
+        if (this.loginGateView != null || this.cookies == null || this.api == null) {
             return;
         }
-        if (mandatory) {
-            if (this.loginGateShown) {
-                return;
-            } else {
-                this.loginGateShown = true;
-            }
-        }
         LoginDialog.show(this, this.api, new LoginDialog.OnLogin() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda4
             @Override // com.bibiagent.app.LoginDialog.OnLogin
-            public final void onLogin() {
-                this.f$0.lambda$showLogin$22();
+            public void onLogin() {
+                MainActivity.this.lambda$showLogin$22();
             }
-        }, mandatory);
+        }, false);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$showLogin$22() {
-        this.loginGateShown = false;
+    public void lambda$showLogin$22() {
         Toast.makeText(this, "登录成功", 0).show();
         if (this.following != null) {
             this.following.reload();
@@ -1910,6 +2170,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     @Override // android.app.Activity
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && this.loginGateView != null) {
+            showLoginSystemBars();
+        }
+    }
+
+    @Override // android.app.Activity
     protected void onResume() {
         super.onResume();
         requestHighRefreshRate();
@@ -1980,6 +2248,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$installBackGuard$25() {
         Log.i("BiBiAgentBack", "guard overlay=" + (this.overlay != null));
+        if (this.loginGateView != null) {
+            return;
+        }
         if (this.profileDialog != null && this.profileDialog.isShowing()) {
             this.profileDialog.dismiss();
             return;
@@ -2030,6 +2301,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     @Override // android.app.Activity
     public void onBackPressed() {
         Log.i("BiBiAgentBack", "onBackPressed overlay=" + (this.overlay != null));
+        if (this.loginGateView != null) {
+            return;
+        }
         if (this.profileDialog != null && this.profileDialog.isShowing()) {
             this.profileDialog.dismiss();
             return;
@@ -2142,12 +2416,18 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.messagesView = null;
         }
         if (this.tutorialView != null) {
-            this.root.removeView(this.tutorialView);
+            if (this.root != null) {
+                this.root.removeView(this.tutorialView);
+            }
             this.tutorialView = null;
         }
         if (this.overlay != null) {
             this.overlay.destroy();
             this.overlay = null;
+        }
+        if (this.loginGateView != null) {
+            this.loginGateView.destroy();
+            this.loginGateView = null;
         }
         super.onDestroy();
     }

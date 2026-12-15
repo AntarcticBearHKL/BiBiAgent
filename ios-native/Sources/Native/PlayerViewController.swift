@@ -3028,6 +3028,22 @@ final class PlayerViewController: UIViewController, UIGestureRecognizerDelegate 
     liveChat.setMessages([])
   }
 
+  func stopForLogout() {
+    closing = true
+    NowPlayingController.shared.deactivate(self)
+    stopLoadFeedbackTimer()
+    stopLiveChat()
+    stopProgressLink()
+    cancelUpgradePreload()
+    loadingView.hide()
+    danmakuErrorView.hide()
+    cancelDanmakuHold()
+    danmakuOverlay.load(cid: 0)
+    engine.stop()
+    engine.stopPip()
+    view.layer.removeAllAnimations()
+  }
+
   deinit {
     NowPlayingController.shared.deactivate(self)
     progressLink?.invalidate()

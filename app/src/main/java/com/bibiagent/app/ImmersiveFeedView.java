@@ -554,7 +554,8 @@ final class ImmersiveFeedView extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     /* JADX INFO: renamed from: activate, reason: merged with bridge method [inline-methods] */
     public void lambda$start$1(int index) {
-        if (!this.active || this.suspended || index < 0 || index >= this.items.size()) {
+        if (!this.active || this.suspended || index < 0 || index >= this.items.size()
+                || this.cookies == null || !this.cookies.loggedIn()) {
             return;
         }
         if (index == this.currentIndex && this.engine != null && this.engine.isPlaying()) {
@@ -601,6 +602,9 @@ final class ImmersiveFeedView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$activate$4(final VideoItem item, final int requestToken, final ImmersivePageView page) {
+        if (this.cookies == null || !this.cookies.loggedIn()) {
+            return;
+        }
         final JSONObject value = item.bvid.isEmpty() ? null : this.api.playQuality(item.bvid, item.cid, NativeTheme.previewQuality(getContext()));
         this.main.post(new Runnable() {
         final ImmersiveFeedView f$0 = ImmersiveFeedView.this; // from class: com.bibiagent.app.ImmersiveFeedView$$ExternalSyntheticLambda6
@@ -778,6 +782,10 @@ final class ImmersiveFeedView extends FrameLayout {
     }
 
     private void play(final ImmersivePageView page, VideoItem item, JSONObject value) {
+        if (this.cookies == null || !this.cookies.loggedIn()) {
+            page.hideLoading();
+            return;
+        }
         this.userPaused = false;
         String url = value.optString("url", "");
         String backup = value.optString("backup", "");

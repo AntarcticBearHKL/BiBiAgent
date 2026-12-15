@@ -60,6 +60,8 @@ final class LoginDialog {
         header.setGravity(16);
         header.setPadding(NativeTheme.dp(context, 16.0f), statusBar(context) + NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 16.0f), NativeTheme.dp(context, 8.0f));
         linearLayout.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        View leftSpacer = new View(context);
+        header.addView(leftSpacer, new LinearLayout.LayoutParams(NativeTheme.dp(context, 40.0f), NativeTheme.dp(context, 40.0f)));
         TextView title = new TextView(context);
         title.setText("登录 B 站");
         title.setTextColor(NativeTheme.foreground(context));

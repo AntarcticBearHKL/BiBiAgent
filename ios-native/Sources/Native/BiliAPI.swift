@@ -159,6 +159,10 @@ final class BiliAPI {
   }
 
   func playLow(_ item: VideoItem, completion: @escaping (Result<PlaySource, Error>) -> Void) {
+    guard isLoggedIn else {
+      DispatchQueue.main.async { completion(.failure(NativeError.message("请先登录"))) }
+      return
+    }
     let key = playKey(item, qn: 16)
     if let cached = playCache.get(key) {
       DispatchQueue.main.async { completion(.success(cached)) }
@@ -171,6 +175,10 @@ final class BiliAPI {
   }
 
   func playQuality(_ item: VideoItem, qn: Int, completion: @escaping (Result<PlaySource, Error>) -> Void) {
+    guard isLoggedIn else {
+      DispatchQueue.main.async { completion(.failure(NativeError.message("请先登录"))) }
+      return
+    }
     let key = playKey(item, qn: qn)
     if let cached = playCache.get(key) {
       BiBiAgentTrace.mark("api", "playQuality HIT \(key) quality=\(cached.qualityLabel)")
@@ -222,7 +230,7 @@ final class BiliAPI {
   /// to fire a dozen playurl calls at once, which tripped Bilibili's rate
   /// limiting and made a later tap fail with "cannot get playback URL".
   func prefetchPlayQuality(_ item: VideoItem, qn: Int) {
-    guard !item.bvid.isEmpty, item.roomId == 0 else { return }
+    guard isLoggedIn, !item.bvid.isEmpty, item.roomId == 0 else { return }
     let key = playKey(item, qn: qn)
     if playCache.get(key) != nil { return }
     prefetchLock.lock()
@@ -375,6 +383,10 @@ final class BiliAPI {
     qn: Int,
     completion: @escaping (Result<PlaySource, Error>) -> Void
   ) {
+    guard isLoggedIn else {
+      DispatchQueue.main.async { completion(.failure(NativeError.message("请先登录"))) }
+      return
+    }
     BiBiAgentTrace.mark("api", "progressive fallback bvid=\(item.bvid) qn=\(qn)")
     run({
       self.client.playProgressiveQuality(
@@ -391,6 +403,10 @@ final class BiliAPI {
     qn: Int,
     completion: @escaping (Result<PlaySource, Error>) -> Void
   ) {
+    guard isLoggedIn else {
+      DispatchQueue.main.async { completion(.failure(NativeError.message("请先登录"))) }
+      return
+    }
     BiBiAgentTrace.mark("api", "pgc progressive fallback ep=\(epId) qn=\(qn)")
     run({
       self.client.playPgcProgressive(
@@ -857,6 +873,11 @@ final class BiliAPI {
   func logout() {
     FollowStateStore.clear()
     LoginWebData.clear()
-    queue.async { _ = self.client.logout() }
+    _ = client.logout()
+    playCache.removeAll()
+    infoCache.removeAll()
+    relatedCache.removeAll()
+    commentsCache.removeAll()
+    feedCache.removeAll()
   }
 }

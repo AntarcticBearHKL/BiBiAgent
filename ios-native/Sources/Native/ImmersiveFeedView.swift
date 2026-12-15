@@ -621,6 +621,7 @@ final class ImmersiveFeedView: UIView, UIScrollViewDelegate {
   }
 
   private func activate(_ index: Int) {
+    guard BiliAPI.shared.isLoggedIn else { return }
     guard active, !suspended, !handoffTaken,
           pages.indices.contains(index) else { return }
     if autoAdvance {

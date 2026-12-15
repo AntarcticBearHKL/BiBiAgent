@@ -588,6 +588,9 @@ final class FeedView extends FrameLayout {
     }
 
     private void load(final boolean reset, final boolean allowCruise) {
+        if (this.cookies != null && !this.cookies.loggedIn()) {
+            return;
+        }
         if (this.loading && !reset) {
             return;
         }
@@ -873,7 +876,8 @@ final class FeedView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void prefetchSources() {
-        if (this.immersiveMode || this.items.isEmpty() || this.api == null) {
+        if (this.immersiveMode || this.items.isEmpty() || this.api == null
+                || this.cookies == null || !this.cookies.loggedIn()) {
             return;
         }
         int first = this.layoutManager == null ? 0 : this.layoutManager.findFirstVisibleItemPosition();

@@ -174,9 +174,12 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
           WatchProgressStore.shared.mergeHistory(items)
         }
       }
+      bootstrapAuthenticatedUI()
+    } else {
+      tabBar.setHidden(true, animated: false)
+      searchButton.isHidden = true
+      avatarButton.isHidden = true
     }
-    selectEntry("recommend")
-    showHomeLoading()
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -197,9 +200,9 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
     }
     ClipboardShareWatcher.shared.start()
     TutorialCoordinator.shared.register(root: self)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-      guard let self = self, self.view.window != nil else { return }
-      TutorialCoordinator.shared.firstLaunchIfNeeded(from: self)
+    if !BiliAPI.shared.isLoggedIn && loginGate == nil &&
+       presentedViewController == nil && currentChild == nil {
+      presentLoginGate()
     }
   }
 
@@ -245,14 +248,25 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
       guard let self = self else { return }
       let chromeHidden = self.playerCoversHome || self.homeSearchOpen
       self.tabBar.setHidden(chromeHidden, animated: false)
-      if !BiliAPI.shared.isLoggedIn {
-        self.presentLoginGate()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        guard let self = self, self.view.window != nil,
+              BiliAPI.shared.isLoggedIn, self.loginGate == nil,
+              self.presentedViewController == nil else { return }
+        TutorialCoordinator.shared.firstLaunchIfNeeded(from: self)
       }
     }
   }
 
+  private func bootstrapAuthenticatedUI() {
+    guard BiliAPI.shared.isLoggedIn else { return }
+    feedDidLoad = false
+    currentEntryID = "recommend"
+    selectEntry("recommend")
+    showHomeLoading()
+  }
+
   private func presentLoginGate() {
-    guard loginGate == nil, presentedViewController == nil else { return }
+    guard loginGate == nil, presentedViewController == nil, currentChild == nil else { return }
     let login = LoginViewController()
     login.modalPresentationStyle = .fullScreen
     login.cancellable = false
@@ -261,24 +275,116 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
       self.loginGate = nil
       self.dynamic?.reload()
       NotificationCenter.default.post(name: BiliAPI.accountChanged, object: nil)
-      let chromeHidden = self.playerCoversHome || self.homeSearchOpen
-      self.tabBar.setHidden(chromeHidden, animated: true)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-        guard let self = self, self.view.window != nil else { return }
-        TutorialCoordinator.shared.firstLaunchIfNeeded(from: self)
-      }
+      self.bootstrapAuthenticatedUI()
     }
     loginGate = login
     tabBar.setHidden(true, animated: false)
+    searchButton.isHidden = true
+    avatarButton.isHidden = true
     present(login, animated: true)
   }
 
-  private func returnToLoginGate() {
-    if myController != nil {
-      closeMy { [weak self] in self?.presentLoginGate() }
-    } else {
-      presentLoginGate()
+  private func presentLoginGateAfterTeardown(attempt: Int = 0) {
+    guard !BiliAPI.shared.isLoggedIn, loginGate == nil else { return }
+    if let presented = presentedViewController {
+      if attempt == 0 {
+        presented.dismiss(animated: false)
+      }
+      guard attempt < 12 else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+        self?.presentLoginGateAfterTeardown(attempt: attempt + 1)
+      }
+      return
     }
+    if currentChild != nil {
+      guard attempt < 12 else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+        self?.presentLoginGateAfterTeardown(attempt: attempt + 1)
+      }
+      return
+    }
+    presentLoginGate()
+  }
+
+  private func returnToLoginGate() {
+    ProfileCache.clearAccount()
+    teardownAuthenticatedUI()
+    presentLoginGateAfterTeardown()
+  }
+
+  private func teardownAuthenticatedUI() {
+    pendingOrientationWork?.cancel()
+    pendingOrientationWork = nil
+    if let controller = player {
+      player = nil
+      controller.stopForLogout()
+      controller.willMove(toParent: nil)
+      controller.view.removeFromSuperview()
+      controller.removeFromParent()
+    }
+    playerOrientationMask = nil
+    playerOrientationReadyAt = 0
+    profileCoveredByPlayer = false
+    resumePlayerAfterProfile = false
+    endOrientationTracking()
+    if let my = myController {
+      myController = nil
+      my.willMove(toParent: nil)
+      my.view.removeFromSuperview()
+      my.removeFromParent()
+    }
+    if let page = upProfile {
+      upProfile = nil
+      page.willMove(toParent: nil)
+      page.view.removeFromSuperview()
+      page.removeFromParent()
+    }
+    homeSearchOpen = false
+    if let search = homeSearch {
+      search.view.isHidden = true
+      search.view.transform = .identity
+      search.resignKeyboard()
+      search.reset()
+    }
+    if let sidebar = sidebar {
+      sidebar.removeFromSuperview()
+      self.sidebar = nil
+    }
+    sidebarProgress = 0
+    setRecedeProgress(0)
+    if let controller = messages {
+      messages = nil
+      if currentChild !== controller {
+        controller.willMove(toParent: nil)
+        controller.view.removeFromSuperview()
+        controller.removeFromParent()
+      }
+    }
+    feed?.shutdown()
+    if let child = currentChild {
+      currentChild = nil
+      child.willMove(toParent: nil)
+      child.view.removeFromSuperview()
+      child.removeFromParent()
+    }
+    contentView.subviews.forEach { $0.removeFromSuperview() }
+    if let loading = homeLoadingView {
+      homeLoadingView = nil
+      loading.removeFromSuperview()
+    }
+    hideShareLoading()
+    feed = nil
+    following = nil
+    dynamic = nil
+    fish = nil
+    moduleCache.removeAll()
+    feedDidLoad = false
+    currentEntryID = "recommend"
+    tabBar.setHidden(true, animated: false)
+    searchButton.isHidden = true
+    avatarButton.isHidden = true
+    updateTabBarStyle()
+    setNeedsStatusBarAppearanceUpdate()
   }
 
   private func makeFeed() -> FeedViewController {
@@ -554,6 +660,10 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
                           startAt: Double = 0,
                           preview: PreviewHandoff? = nil) {
     guard !SideLyingShortcut.shared.suppressSingleTap else { return }
+    guard BiliAPI.shared.isLoggedIn else {
+      returnToLoginGate()
+      return
+    }
     BiBiAgentTrace.mark(
       "open", "player bvid=\(item.bvid) cid=\(item.cid) room=\(item.roomId) start=\(String(format: "%.1f", startAt)) existing=\(player != nil) preview=\(preview != nil)")
     // The player owns its edge gestures. While it is open (or opening) the

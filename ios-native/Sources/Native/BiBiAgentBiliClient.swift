@@ -816,6 +816,7 @@ final class BiBiAgentBiliClient {
     qns: [Int],
     allowDash: Bool
   ) -> Data {
+    guard cookies.hasSession() else { return bibiagentError("请先登录") }
     guard !bvid.isEmpty else { return bibiagentError("缺少视频 BV 号") }
     ensureBuvid()
     var resolvedCid = cid
@@ -1061,6 +1062,7 @@ final class BiBiAgentBiliClient {
   }
 
   func playRemote(bvid: String, cid: Int64, qn: Int) -> Data {
+    guard cookies.hasSession() else { return bibiagentError("请先登录") }
     guard !bvid.isEmpty else { return bibiagentError("bvid missing") }
     ensureBuvid()
     var resolvedCid = cid
@@ -1948,6 +1950,7 @@ final class BiBiAgentBiliClient {
     qn: Int,
     allowDash: Bool
   ) -> Data {
+    guard cookies.hasSession() else { return bibiagentError("请先登录") }
     let target = qn <= 0 ? 80 : qn
     ensureBuvid()
     if allowDash,

@@ -1191,6 +1191,16 @@ final class FeedViewController: UIViewController,
     immersiveView.pause()
   }
 
+  func shutdown() {
+    stopFrictionlessScroll(restartPreview: false)
+    sourceToken += 1
+    loading = false
+    searchController?.view.isHidden = true
+    searchOpen = false
+    immersiveView.destroy()
+    view.layer.removeAllAnimations()
+  }
+
   func resumePreview() {
     guard !searchOpen else { return }
     profilePausedPreview = false
