@@ -83,6 +83,10 @@ final class PlayerOverlay extends FrameLayout {
     private boolean connecting;
     private final FrameLayout contentHost;
     private int contentScrollPosition;
+    private boolean contentSwipePending;
+    private long contentSwipeStartAt;
+    private float contentSwipeStartX;
+    private float contentSwipeStartY;
     private boolean controlsVisible;
     private final LinearLayout quickBar;
     private final ImageButton quickSideLyingButton;
@@ -216,6 +220,8 @@ final class PlayerOverlay extends FrameLayout {
     private final TextView seekBubble;
     private final TextView speedHint;
     private int selectedTab;
+    private boolean sidePullLandscape;
+    private float sidePullProgress;
     private boolean singleTapPending;
     private final Runnable singleTapRunnable;
     private final View sourceView;
@@ -357,10 +363,16 @@ final class PlayerOverlay extends FrameLayout {
         this.portraitStageFraction = 0.0f;
         this.portraitStageTarget = 0.0f;
         this.videoAspect = 1.7777778f;
+        this.sidePullLandscape = false;
+        this.sidePullProgress = 0.0f;
         this.landscapeReturnDrag = false;
         this.portraitFullscreenReturnDrag = false;
         this.portraitFullscreenEdgeReturnDrag = false;
         this.portraitStageAnimating = false;
+        this.contentSwipePending = false;
+        this.contentSwipeStartX = 0.0f;
+        this.contentSwipeStartY = 0.0f;
+        this.contentSwipeStartAt = 0L;
         this.landscapeControlType = 0;
         this.landscapeControlStart = 0.5f;
         this.landscapeVolumeStart = 0;
@@ -1227,6 +1239,11 @@ final class PlayerOverlay extends FrameLayout {
             }
             return;
         }
+        if (this.sidePullLandscape) {
+            this.sidePullLandscape = false;
+            this.sidePullProgress = 0.0f;
+            animatePortraitStageTo(this.portraitStageFraction >= 0.5f ? 1.0f : 0.0f);
+        }
         if (this.portraitFullscreenReturnDrag) {
             this.portraitFullscreenReturnDrag = false;
             animatePortraitStageTo(this.portraitStageFraction >= 0.5f ? 1.0f : 0.0f);
@@ -1419,6 +1436,9 @@ final class PlayerOverlay extends FrameLayout {
                 cancelPortraitStageAnimation();
             }
             this.portraitFullscreenReturnDrag = false;
+            this.sidePullLandscape = false;
+            this.sidePullProgress = 0.0f;
+            this.contentSwipePending = false;
             this.landscapeStage = landscape;
             updateBackdropCapture();
             updateCoverBackdrop(landscape);
@@ -2052,7 +2072,11 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void enterPortraitFullscreen() {
-        if (this.portraitFullscreen || this.landscapeStage) {
+        if (this.portraitFullscreen) {
+            return;
+        }
+        if (this.landscapeStage) {
+            animatePortraitStageTo(0.0f);
             return;
         }
         this.engine.setFitMode();
@@ -2228,6 +2252,9 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void snapPortraitStageToStable() {
+        this.sidePullLandscape = false;
+        this.sidePullProgress = 0.0f;
+        this.contentSwipePending = false;
         if (this.portraitStageAnimating) {
             float target = this.portraitStageTarget >= 0.5f ? 1.0f : 0.0f;
             Log.d(TAG, "stage snap from anim f=" + this.portraitStageFraction + " to=" + target);
@@ -2245,6 +2272,9 @@ final class PlayerOverlay extends FrameLayout {
         this.portraitStageAnimator = null;
         this.portraitStageAnimating = false;
         this.portraitFullscreenReturnDrag = false;
+        this.sidePullLandscape = false;
+        this.sidePullProgress = 0.0f;
+        this.contentSwipePending = false;
         boolean full = target >= 0.5f;
         this.portraitFullscreen = full;
         this.portraitStageTarget = full ? 1.0f : 0.0f;
@@ -3051,6 +3081,9 @@ final class PlayerOverlay extends FrameLayout {
         this.edgeClosing = false;
         this.immersiveEdgeClose = false;
         this.twoFingerTracking = false;
+        this.sidePullLandscape = false;
+        this.sidePullProgress = 0.0f;
+        this.contentSwipePending = false;
         this.landscapeReturnDrag = false;
         this.portraitFullscreenReturnDrag = false;
         this.portraitFullscreenEdgeReturnDrag = false;
@@ -3123,6 +3156,20 @@ final class PlayerOverlay extends FrameLayout {
                     resetPull();
                     if (!cancelled && (Math.abs(dy) > getHeight() * 0.1f || Math.abs(velocity) > 450.0f)) {
                         returnToHalfScreen();
+                    }
+                    return true;
+                }
+                if (this.sidePullLandscape) {
+                    float dy3 = event.getY() - this.touchStartY;
+                    long elapsed3 = Math.max(1L, System.currentTimeMillis() - this.touchStartAt);
+                    float velocity3 = dy3 / (elapsed3 / 1000.0f);
+                    boolean enter = !cancelled && (this.sidePullProgress > 0.18f || velocity3 > 320.0f);
+                    this.sidePullLandscape = false;
+                    this.sidePullProgress = 0.0f;
+                    if (enter) {
+                        enterPortraitFullscreen();
+                    } else {
+                        animatePortraitStageTo(0.0f);
                     }
                     return true;
                 }
@@ -3208,6 +3255,11 @@ final class PlayerOverlay extends FrameLayout {
                         initLandscapeControl(this.touchStartX);
                     }
                 }
+                if (this.sidePullLandscape) {
+                    this.sidePullProgress = portraitStageProgressFor(moveDy - this.gestureOffset);
+                    applyPortraitStageFraction(this.sidePullProgress);
+                    return true;
+                }
                 if (this.portraitFullscreenReturnDrag) {
                     float p = portraitStageProgressFor(Math.abs(moveDy) - this.gestureOffset);
                     applyPortraitStageFraction(1.0f - p);
@@ -3269,6 +3321,17 @@ final class PlayerOverlay extends FrameLayout {
                         alphaForPull(0.5f * p4);
                         return true;
                     }
+                } else if (!this.dragging && !this.pulling && !isLandscapeGestureStage()
+                    && PlaybackSettings.modeSwipe(getContext()) && inModeSwipeLane(this.touchStartX)
+                    && moveDy > slop && moveDy > Math.abs(moveDx) * 0.9f) {
+                    this.main.removeCallbacks(this.longPressRunnable);
+                    this.longPressed = false;
+                    cancelPortraitStageAnimation();
+                    this.sidePullLandscape = true;
+                    this.gestureOffset = slop;
+                    this.sidePullProgress = portraitStageProgressFor(moveDy - this.gestureOffset);
+                    applyPortraitStageFraction(this.sidePullProgress);
+                    return true;
                 }
                 if (!this.dragging && !this.pulling && Math.abs(moveDx) > slop && Math.abs(moveDx) > Math.abs(moveDy) * 1.3f) {
                     this.main.removeCallbacks(this.longPressRunnable);
@@ -3305,6 +3368,11 @@ final class PlayerOverlay extends FrameLayout {
                 this.singleTapPending = false;
                 this.main.removeCallbacks(this.singleTapRunnable);
                 cancelLongPressSpeed();
+                if (this.sidePullLandscape) {
+                    this.sidePullLandscape = false;
+                    this.sidePullProgress = 0.0f;
+                    animatePortraitStageTo(this.portraitStageFraction >= 0.5f ? 1.0f : 0.0f);
+                }
                 if (this.portraitFullscreenReturnDrag) {
                     this.portraitFullscreenReturnDrag = false;
                     animatePortraitStageTo(this.portraitStageFraction >= 0.5f ? 1.0f : 0.0f);
@@ -4091,6 +4159,14 @@ final class PlayerOverlay extends FrameLayout {
                 && x <= NativeTheme.dp(getContext(), 64.0f)) {
                 return false;
             }
+            if (!this.landscapeStage && !this.portraitFullscreen && y > this.videoBottomPx
+                && PlaybackSettings.modeSwipe(getContext()) && inModeSwipeLane(x)) {
+                this.contentSwipePending = true;
+                this.contentSwipeStartX = x;
+                this.contentSwipeStartY = y;
+                this.contentSwipeStartAt = System.currentTimeMillis();
+                return false;
+            }
             int n = this.landscapeStage ? 0 : this.statusInset;
             if (y < n || y > this.videoBottomPx) {
                 return false;
@@ -4111,6 +4187,29 @@ final class PlayerOverlay extends FrameLayout {
             }
             this.videoGestureTracked = true;
             return true;
+        }
+        if (action == 2 && this.contentSwipePending) {
+            float dx = event.getX() - this.contentSwipeStartX;
+            float dy = event.getY() - this.contentSwipeStartY;
+            float slop = NativeTheme.dp(getContext(), 12.0f);
+            if (dy > slop && dy > Math.abs(dx) * 1.15f) {
+                this.contentSwipePending = false;
+                beginVideoTouch(this.contentSwipeStartX, this.contentSwipeStartY, this.contentSwipeStartAt);
+                this.videoGestureTracked = true;
+                cancelPortraitStageAnimation();
+                this.sidePullLandscape = true;
+                this.gestureOffset = slop;
+                this.sidePullProgress = portraitStageProgressFor(dy - this.gestureOffset);
+                applyPortraitStageFraction(this.sidePullProgress);
+                return true;
+            }
+            if (Math.abs(dx) > slop || dy < -slop) {
+                this.contentSwipePending = false;
+            }
+            return false;
+        }
+        if (action == 1 || action == 3) {
+            this.contentSwipePending = false;
         }
         return false;
     }
