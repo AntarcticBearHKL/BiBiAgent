@@ -12,6 +12,7 @@ final class VideoItem {
     long mid = 0;
     String title = "";
     String pic = "";
+    String pic43 = "";
     String owner = "UP 主";
     String ownerFace = "";
     String duration = "00:00";
@@ -41,6 +42,7 @@ final class VideoItem {
         item.mid = json.optLong("mid", 0L);
         item.title = json.optString("title", "视频");
         item.pic = https(json.optString("pic", json.optString("cover", json.optString("cover_url", json.optString("pic_url", "")))));
+        item.pic43 = https(json.optString("pic43", json.optString("cover43", json.optString("pic_4_3", ""))));
         item.owner = json.optString("owner", "UP 主");
         item.ownerFace = https(json.optString("ownerFace", ""));
         item.duration = json.optString("duration", "00:00");

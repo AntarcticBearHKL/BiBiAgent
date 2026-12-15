@@ -1874,6 +1874,7 @@ final class BiliApi {
         String title = item.optString("title", "瑙嗛\ue576");
         String title2 = strip(title);
         String pic = https(item.optString("pic", item.optString("cover", item.optString("cover_url", item.optString("pic_url", "")))));
+        String pic43 = https(item.optString("cover43", item.optString("pic_4_3", item.optString("cover_4_3", item.optString("pic43", "")))));
         JSONObject ownerObj = item.optJSONObject("owner");
         if (ownerObj == null) {
             owner = item.optString("author", "UP 主");
@@ -1919,6 +1920,7 @@ final class BiliApi {
             out.put("title", title2);
             try {
                 out.put("pic", pic);
+                out.put("pic43", pic43);
                 out.put("owner", owner2);
                 if (ownerObj == null) {
                     try {

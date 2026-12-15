@@ -23,6 +23,7 @@ import com.bumptech.glide.signature.ObjectKey;
 /* JADX INFO: loaded from: classes3.dex */
 final class HomeGridCardView extends LinearLayout {
     private final ImageView cover;
+    private String cover43Url = "";
     private String coverOriginalUrl = "";
     private boolean coverReady;
     private boolean coverLoading;
@@ -141,7 +142,7 @@ final class HomeGridCardView extends LinearLayout {
             @Override // android.view.View.OnAttachStateChangeListener
             public final void onViewAttachedToWindow(View view) {
                 if (!coverReady && !coverLoading && !coverOriginalUrl.isEmpty()) {
-                    loadCover(thumbUrl(coverOriginalUrl), 0);
+                    loadCover(coverUrl(coverOriginalUrl, cover43Url), 0);
                 }
             }
 
@@ -189,7 +190,15 @@ final class HomeGridCardView extends LinearLayout {
         this.coverReady = false;
         this.coverLoading = false;
         this.coverOriginalUrl = value.pic == null ? "" : value.pic;
-        loadCover(thumbUrl(this.coverOriginalUrl), 0);
+        this.cover43Url = value.pic43 == null ? "" : value.pic43;
+        loadCover(coverUrl(this.coverOriginalUrl, this.cover43Url), 0);
+    }
+
+    static String coverUrl(String pic, String pic43) {
+        if (pic43 != null && !pic43.isEmpty()) {
+            return thumbUrl(pic43);
+        }
+        return thumbUrl(pic);
     }
 
     static String thumbUrl(String url) {
@@ -199,7 +208,7 @@ final class HomeGridCardView extends LinearLayout {
         int query = url.indexOf('?');
         String base = query >= 0 ? url.substring(0, query) : url;
         String tail = query >= 0 ? url.substring(query) : "";
-        return base + "@540w_720h_1c.webp" + tail;
+        return base + "@540w_405h_1c.webp" + tail;
     }
 
     private void loadCover(final String url, final int attempt) {
