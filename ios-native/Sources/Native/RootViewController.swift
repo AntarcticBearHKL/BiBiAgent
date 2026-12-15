@@ -569,7 +569,7 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
     }
     guard player == nil else { return }
     feed?.suspendPreview()
-    let sourceView = (source as? HomeCardCell)?.mediaHost
+    let sourceView = (source as? HomeGridCell)?.mediaHost
       ?? (source as? MiniVideoCardView)?.mediaHost
       ?? source
     let controller = PlayerViewController(
@@ -1602,7 +1602,7 @@ extension RootViewController {
       TutorialCoordinator.shared.presentForced(
         lesson: TutorialLesson(page: .article, steps: article.tutorialSteps()))
     case .home:
-      tutorialSelect("recommend", mode: .list)
+      tutorialSelect("recommend", mode: .grid)
     case .immersive:
       tutorialSelect("recommend", mode: .immersive)
     case .dynamic:

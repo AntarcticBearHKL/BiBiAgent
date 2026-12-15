@@ -6,9 +6,9 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.View;
 
-/* JADX INFO: static loading skeleton matching the three home feed layouts. */
+/* JADX INFO: static loading skeleton matching the home feed layouts. */
 final class FeedSkeletonView extends View {
-    private int mode = HomeFeedLayout.LIST;
+    private int mode = HomeFeedLayout.GRID;
     private final Paint paint = new Paint(1);
     private final RectF rect = new RectF();
 
@@ -17,7 +17,7 @@ final class FeedSkeletonView extends View {
     }
 
     void setMode(int value) {
-        int safe = Math.max(0, Math.min(2, value));
+        int safe = value == HomeFeedLayout.IMMERSIVE ? HomeFeedLayout.IMMERSIVE : HomeFeedLayout.GRID;
         if (this.mode == safe) {
             return;
         }
@@ -35,44 +35,16 @@ final class FeedSkeletonView extends View {
         }
         boolean dark = NativeTheme.isDark(getContext());
         boolean immersive = this.mode == HomeFeedLayout.IMMERSIVE;
-        int background = immersive ? 0xFF050507 : (this.mode == HomeFeedLayout.GRID ? NativeTheme.feedBackground(getContext()) : NativeTheme.background(getContext()));
-        int surface = immersive ? 0xFF0C0C10 : (this.mode == HomeFeedLayout.GRID ? NativeTheme.card(getContext()) : NativeTheme.surface(getContext()));
+        int background = immersive ? 0xFF050507 : NativeTheme.feedBackground(getContext());
+        int surface = immersive ? 0xFF0C0C10 : NativeTheme.card(getContext());
         int block = immersive ? 0xFF202027 : (dark ? 0xFF24242A : 0xFFE8E8EE);
         int strong = immersive ? 0xFF2B2B34 : (dark ? 0xFF303038 : 0xFFD9D9E2);
         int accent = immersive ? 0xFF3A3A45 : (dark ? 0xFF3B3B44 : 0xFFC6C6CF);
         canvas.drawColor(background);
-        if (this.mode == HomeFeedLayout.IMMERSIVE) {
+        if (immersive) {
             drawImmersive(canvas, width, height, surface, block, strong, accent);
-        } else if (this.mode == HomeFeedLayout.GRID) {
-            drawGrid(canvas, width, surface, block, strong, accent);
         } else {
-            drawList(canvas, width, surface, block, strong, accent);
-        }
-    }
-
-    private void drawList(Canvas canvas, int width, int surface, int block, int strong, int accent) {
-        int top = statusBar();
-        int coverHeight = (width * 9) / 16;
-        int infoHeight = dp(98.0f);
-        int cardHeight = coverHeight + infoHeight;
-        int bottomGap = dp(14.0f);
-        float radius = dp(12.0f);
-        for (int i = 0; i < 3 && top < getHeight(); i++) {
-            drawCard(canvas, 0.0f, top, width, top + cardHeight, radius, surface);
-            drawBlock(canvas, 0.0f, top, width, top + coverHeight, radius, strong);
-            drawBlock(canvas, width - dp(54.0f), top + coverHeight - dp(25.0f), width - dp(8.0f), top + coverHeight - dp(8.0f), dp(4.0f), accent);
-            int infoTop = top + coverHeight;
-            float avatarX = dp(16.0f) + dp(25.0f);
-            float avatarY = infoTop + dp(16.0f) + dp(25.0f);
-            this.paint.setColor(block);
-            canvas.drawCircle(avatarX, avatarY, dp(25.0f), this.paint);
-            float textLeft = dp(78.0f);
-            float textRight = width - dp(16.0f);
-            drawBlock(canvas, textLeft, infoTop + dp(16.0f), textRight, infoTop + dp(30.0f), dp(3.0f), block);
-            drawBlock(canvas, textLeft, infoTop + dp(34.0f), textLeft + ((textRight - textLeft) * 0.68f), infoTop + dp(48.0f), dp(3.0f), block);
-            drawBlock(canvas, textLeft, infoTop + dp(58.0f), textLeft + dp(90.0f), infoTop + dp(69.0f), dp(3.0f), accent);
-            drawBlock(canvas, width - dp(72.0f), infoTop + dp(58.0f), width - dp(16.0f), infoTop + dp(69.0f), dp(3.0f), accent);
-            top += cardHeight + bottomGap;
+            drawGrid(canvas, width, surface, block, strong, accent);
         }
     }
 

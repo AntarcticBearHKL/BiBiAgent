@@ -67,8 +67,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
 
         void settingsLogout();
 
-        void settingsPreviewChanged(boolean z);
-
         void settingsThemeChanged();
         void settingsOpenTutorial();
     }
@@ -248,13 +246,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             @Override // java.lang.Runnable
             public final void run() {
                 this.f$0.showTimeFilterDrawer();
-            }
-        });
-        addToggle("自动播放预览", NativeTheme.prefs(this.context).getBoolean("feed_preview", true), new SettingsToggle.OnCheckedChangeListener() {
-        final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda9
-            @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
-            public final void onCheckedChanged(SettingsToggle settingsToggle, boolean z) {
-                this.f$0.lambda$rebuild$3(settingsToggle, z);
             }
         });
         addSection("弹幕");
@@ -497,12 +488,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     public /* synthetic */ void lambda$rebuild$2(SettingsToggle button, boolean checked) {
         FeedFilterSettings.setFilterWatched(this.context, checked);
         this.host.settingsFeedFilterChanged();
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$rebuild$3(SettingsToggle button, boolean checked) {
-        NativeTheme.prefs(this.context).edit().putBoolean("feed_preview", checked).apply();
-        this.host.settingsPreviewChanged(checked);
     }
 
     /* JADX INFO: Access modifiers changed from: private */

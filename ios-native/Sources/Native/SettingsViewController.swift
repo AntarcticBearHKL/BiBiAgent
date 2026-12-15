@@ -148,9 +148,6 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
       .navigation(title: "时间筛选", value: FeedFilterSettings.timeFilter.title) {
         [weak self] in self?.showTimeFilterDrawer()
       },
-      .toggle(title: "自动播放预览", isOn: FeedPreviewSettings.enabled) { value in
-        FeedPreviewSettings.enabled = value
-      },
     ]
     let danmaku: [Row] = [
       .toggle(title: "弹幕显示", isOn: storedBool("danmaku_enabled", true)) { value in

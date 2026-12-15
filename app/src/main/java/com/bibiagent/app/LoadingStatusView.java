@@ -18,7 +18,6 @@ final class LoadingStatusView extends LinearLayout {
     static final int STEP_NETWORK = 4;
     static final int STEP_START = 5;
     private static final int STEP_DONE = 0;
-    private final boolean compact;
     private final TextView detail;
     private VideoEngine engine;
     private int forcedStep;
@@ -29,15 +28,10 @@ final class LoadingStatusView extends LinearLayout {
     private final Runnable ticker;
 
     LoadingStatusView(Context context) {
-        this(context, false);
-    }
-
-    LoadingStatusView(Context context, boolean compact) {
         super(context);
         this.main = new Handler(Looper.getMainLooper());
         this.forcedStep = 0;
         this.showing = false;
-        this.compact = compact;
         this.ticker = new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
@@ -50,7 +44,7 @@ final class LoadingStatusView extends LinearLayout {
         };
         setOrientation(1);
         setGravity(17);
-        setPadding(NativeTheme.dp(context, compact ? 4.0f : 8.0f), NativeTheme.dp(context, compact ? 3.0f : 6.0f), NativeTheme.dp(context, compact ? 4.0f : 8.0f), NativeTheme.dp(context, compact ? 3.0f : 6.0f));
+        setPadding(NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 6.0f));
         setBackground(null);
         setClickable(false);
         setFocusable(false);
@@ -59,28 +53,28 @@ final class LoadingStatusView extends LinearLayout {
         row.setGravity(16);
         this.spinner = new ProgressBar(context, null, android.R.attr.progressBarStyleSmall);
         this.spinner.setIndeterminateTintList(ColorStateList.valueOf(-1));
-        row.addView(this.spinner, new LinearLayout.LayoutParams(NativeTheme.dp(context, compact ? 14.0f : 18.0f), NativeTheme.dp(context, compact ? 14.0f : 18.0f)));
+        row.addView(this.spinner, new LinearLayout.LayoutParams(NativeTheme.dp(context, 18.0f), NativeTheme.dp(context, 18.0f)));
         this.primary = new TextView(context);
         this.primary.setTextColor(-1);
-        this.primary.setTextSize(2, compact ? 10.5f : 12.0f);
+        this.primary.setTextSize(2, 12.0f);
         this.primary.setTypeface(NativeTheme.boldTypeface());
         this.primary.setGravity(17);
         this.primary.setMaxLines(1);
         this.primary.setShadowLayer(NativeTheme.dp(context, 4.0f), 0.0f, 1.0f, -1073741824);
         LinearLayout.LayoutParams primaryParams = new LinearLayout.LayoutParams(-2, -2);
-        primaryParams.leftMargin = NativeTheme.dp(context, compact ? 6.0f : 8.0f);
+        primaryParams.leftMargin = NativeTheme.dp(context, 8.0f);
         row.addView(this.primary, primaryParams);
         addView(row, new LinearLayout.LayoutParams(-2, -2));
         this.detail = new TextView(context);
         this.detail.setTextColor(-855638017);
-        this.detail.setTextSize(2, compact ? 9.0f : 10.5f);
+        this.detail.setTextSize(2, 10.5f);
         this.detail.setTypeface(NativeTheme.bodyTypeface());
         this.detail.setGravity(17);
         this.detail.setMaxLines(2);
-        this.detail.setMaxWidth(NativeTheme.dp(context, compact ? 230.0f : 340.0f));
+        this.detail.setMaxWidth(NativeTheme.dp(context, 340.0f));
         this.detail.setShadowLayer(NativeTheme.dp(context, 4.0f), 0.0f, 1.0f, -1073741824);
         LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-2, -2);
-        detailParams.topMargin = NativeTheme.dp(context, compact ? 2.0f : 3.0f);
+        detailParams.topMargin = NativeTheme.dp(context, 3.0f);
         addView(this.detail, detailParams);
         this.detail.setVisibility(8);
         setVisibility(8);

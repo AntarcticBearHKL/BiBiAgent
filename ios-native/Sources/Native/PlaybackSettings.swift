@@ -106,24 +106,6 @@ enum PlaybackSettings {
   static let loopOptions = PlaybackLoopMode.allCases.map { $0.title }
 }
 
-/// Global switch for the autoplaying preview inside the single-column feed.
-/// Kept outside the player so the setting applies before any player exists.
-enum FeedPreviewSettings {
-  static let changed = Notification.Name("bibiagent.feedPreview.changed")
-  private static let key = "bibiagent.feed.previewEnabled"
-
-  static var enabled: Bool {
-    get {
-      if UserDefaults.standard.object(forKey: key) == nil { return true }
-      return UserDefaults.standard.bool(forKey: key)
-    }
-    set {
-      UserDefaults.standard.set(newValue, forKey: key)
-      NotificationCenter.default.post(name: changed, object: nil)
-    }
-  }
-}
-
 /// Inverts the player's automatic landscape/portrait decision so a phone held
 /// sideways but viewed in portrait stays portrait, and a phone held upright but
 /// viewed sideways turns landscape.

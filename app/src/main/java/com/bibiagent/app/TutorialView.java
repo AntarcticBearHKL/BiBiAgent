@@ -167,15 +167,15 @@ final class TutorialView extends FrameLayout {
                 addBody("按住首页底部的磨砂工具栏向上滑动，可以展开全部页面入口。向下滑动即可收起。");
                 break;
             case 1:
-                addTitle("三种视频流");
-                addBody("首页支持三种视频流，适合不同观看习惯。点击下面的模式会立即切换：");
+                addTitle("两种视频流");
+                addBody("首页支持两种视频流，适合不同观看习惯。点击下面的模式会立即切换：");
                 addModePicker();
                 addBody("也可以在 设置 → 首页布局 里切换。");
                 break;
             case 2:
                 addIllustrationQuickSwitch();
                 addTitle("左右快速切换");
-                addBody("在首页底部工具栏上左右滑动，可以直接循环切换三种视频流，不需要进入设置。\n\n← 抖音    YouTube    Bilibili →");
+                addBody("在首页底部工具栏上左右滑动，可以直接循环切换两种视频流，不需要进入设置。\n\n← 抖音    Bilibili →");
                 addCurrentLayoutRow();
                 break;
             case 3:
@@ -291,7 +291,7 @@ final class TutorialView extends FrameLayout {
         left.setTextSize(2, 24.0f);
         box.addView(left);
         TextView modes = new TextView(this.context);
-        modes.setText("抖音   YouTube   Bilibili");
+        modes.setText("抖音   Bilibili");
         modes.setTextColor(NativeTheme.foreground(this.context));
         modes.setTextSize(2, 12.0f);
         modes.setTypeface(NativeTheme.titleTypeface());
@@ -386,7 +386,7 @@ final class TutorialView extends FrameLayout {
         row.setOrientation(0);
         int current = HomeFeedLayout.mode(this.context);
         String[] labels = HomeFeedLayout.labels;
-        String[] details = {"全屏沉浸", "列表大图", "双列网格"};
+        String[] details = {"全屏沉浸", "双列网格"};
         for (int i = 0; i < labels.length; i += 1) {
             final int index = i;
             final int mode = HomeFeedLayout.modeAtDisplayIndex(i);

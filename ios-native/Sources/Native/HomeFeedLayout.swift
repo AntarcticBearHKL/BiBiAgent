@@ -2,7 +2,6 @@ import Foundation
 
 enum HomeFeedLayout {
   enum Mode: Int, CaseIterable {
-    case list = 0
     case grid = 1
     case immersive = 2
   }
@@ -17,7 +16,7 @@ enum HomeFeedLayout {
          let value = Mode(rawValue: raw.intValue) {
         return value
       }
-      return UserDefaults.standard.bool(forKey: legacyGridKey) ? .grid : .list
+      return .grid
     }
     set {
       UserDefaults.standard.set(newValue.rawValue, forKey: modeKey)
@@ -27,14 +26,14 @@ enum HomeFeedLayout {
 
   static var isGrid: Bool {
     get { mode == .grid }
-    set { mode = newValue ? .grid : .list }
+    set { mode = newValue ? .grid : .immersive }
   }
 
   static var isImmersive: Bool {
     return mode == .immersive
   }
 
-  static let displayOrder: [Mode] = [.immersive, .list, .grid]
+  static let displayOrder: [Mode] = [.immersive, .grid]
 
   static var displayTitles: [String] {
     return displayOrder.map { title(for: $0) }
@@ -44,7 +43,6 @@ enum HomeFeedLayout {
     switch mode {
     case .immersive: return "抖音"
     case .grid: return "Bilibili"
-    case .list: return "YouTube"
     }
   }
 
@@ -53,7 +51,7 @@ enum HomeFeedLayout {
   }
 
   static func mode(atDisplayIndex index: Int) -> Mode {
-    guard displayOrder.indices.contains(index) else { return .list }
+    guard displayOrder.indices.contains(index) else { return .grid }
     return displayOrder[index]
   }
 }

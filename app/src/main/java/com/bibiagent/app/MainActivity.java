@@ -1572,13 +1572,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
-    public void settingsPreviewChanged(boolean enabled) {
-        if (this.feed != null) {
-            this.feed.setPreviewEnabled(enabled);
-        }
-    }
-
-    @Override // com.bibiagent.app.SettingsHomeView.Host
     public void settingsFeedFilterChanged() {
         if (this.feed != null) {
             this.feed.reloadWithFilters();

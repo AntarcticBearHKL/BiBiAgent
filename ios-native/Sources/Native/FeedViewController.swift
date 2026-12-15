@@ -25,26 +25,7 @@ final class FeedViewController: UIViewController,
   private let table = UITableView(frame: .zero, style: .plain)
   private let statusLabel = UILabel()
   private let topFade = TopBlurView()
-  private var previewEngine = VideoEngine(name: "preview")
-  private lazy var previewView = PlayerLayerView(playerLayer: previewEngine.playerLayer)
-  private var previewCell: HomeCardCell?
-  private var previewIndex = -1
-  private var previewToken = 0
-  private var previewSuspended = false
   private var profilePausedPreview = false
-  private var previewScrubbing = false
-  private var previewHandedOff = false
-  private var previewRetryScheduled = false
-  private var previewFocusScheduled = false
-  private var previewSource: PlaySource?
-  private var previewItemKey = ""
-  private var previewPendingKey = ""
-  private var previewPreloadEngine: VideoEngine?
-  private var previewPreloadSource: PlaySource?
-  private var previewPreloadKey = ""
-  private var previewPreloadItem: VideoItem?
-  private var previewPreloadPendingKey = ""
-  private var previewPreloadToken = 0
   private let immersiveView = ImmersiveFeedView()
   private var nextPage = 1
   private var fresh = RecommendSeedStore.next
@@ -122,7 +103,6 @@ final class FeedViewController: UIViewController,
     table.separatorStyle = .none
     table.dataSource = self
     table.delegate = self
-    table.register(HomeCardCell.self, forCellReuseIdentifier: HomeCardCell.reuseID)
     table.register(HomeGridCell.self, forCellReuseIdentifier: HomeGridCell.reuseID)
     table.rowHeight = feedRowHeight()
     table.estimatedRowHeight = 0
@@ -198,10 +178,6 @@ final class FeedViewController: UIViewController,
       statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
     ])
 
-    configurePreviewEngine()
-    previewView.alpha = 0
-    previewView.isUserInteractionEnabled = false
-
     let search = SearchViewController()
     search.onClose = { [weak self] in self?.closeSearch(animated: true) }
     search.onInteractiveClose = { [weak self] progress, direction in
@@ -252,9 +228,6 @@ final class FeedViewController: UIViewController,
       name: HomeFeedLayout.changed, object: nil)
     applyFeedMode()
     NotificationCenter.default.addObserver(
-      self, selector: #selector(feedPreviewSettingChanged),
-      name: FeedPreviewSettings.changed, object: nil)
-    NotificationCenter.default.addObserver(
       self, selector: #selector(frictionlessSettingChanged),
       name: FrictionlessSettings.changed, object: nil)
     NotificationCenter.default.addObserver(
@@ -299,12 +272,8 @@ final class FeedViewController: UIViewController,
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
-    if !searchOpen {
-      if HomeFeedLayout.isImmersive {
-        immersiveView.resume()
-      } else {
-        startPreviewIfNeeded()
-      }
+    if !searchOpen, HomeFeedLayout.isImmersive {
+      immersiveView.resume()
     }
   }
 
@@ -312,15 +281,11 @@ final class FeedViewController: UIViewController,
     super.viewDidDisappear(animated)
     stopFrictionlessScroll(restartPreview: false)
     immersiveView.pause()
-    previewSuspended = true
-    unloadPreviewMedia()
-    releasePreviewPreloads()
   }
 
   override func didReceiveMemoryWarning() {
     super.didReceiveMemoryWarning()
     stopFrictionlessScroll(restartPreview: false)
-    unloadPreviewMedia()
     ImageLoader.shared.clearMemory()
   }
 
@@ -336,10 +301,7 @@ final class FeedViewController: UIViewController,
     hasMore = source != "none" && source != "dynamic" && source != "fish"
     nextPage = 1
     fresh = 1
-    unloadPreviewMedia()
-    releasePreviewPreloads()
     items = []
-    previewSuspended = true
     statusLabel.isHidden = true
     table.reloadData()
     table.setContentOffset(CGPoint(x: 0, y: -table.contentInset.top), animated: false)
@@ -349,8 +311,8 @@ final class FeedViewController: UIViewController,
   private func load(reset: Bool) {
     if reset {
       // A refresh replaces the stream instead of piling another page on top of
-      // it. Invalidate any request that is still in flight and release the
-      // preview decoder before the old rows disappear.
+      // it. Invalidate any request that is still in flight before the old rows
+      // disappear.
       sourceToken += 1
       loading = false
       nextPage = 1
@@ -359,8 +321,6 @@ final class FeedViewController: UIViewController,
       filterFillPasses = 0
       filterFilling = false
       filterFillBase = 0
-      unloadPreviewMedia()
-      releasePreviewPreloads()
       items = []
       statusLabel.text = "正在加载\(sourceTitle)…"
       statusLabel.isHidden = false
@@ -463,9 +423,7 @@ final class FeedViewController: UIViewController,
       ? values.filter { FeedFilterSettings.allows($0) }
       : values
     if reset {
-      unloadPreviewMedia()
       items = filtered
-      previewSuspended = false
       completeFinish(rawValues: values, reset: true, appendStart: 0)
       return
     }
@@ -518,7 +476,6 @@ final class FeedViewController: UIViewController,
       }
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-      self.startPreviewIfNeeded()
       self.loadMoreIfNeeded()
       BiBiAgentTrace.mark(
         "feed",
@@ -533,11 +490,9 @@ final class FeedViewController: UIViewController,
         self.pendingAppendAnchor = nil
       }
     }
-    if HomeFeedLayout.isGrid {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-        guard let self = self, !self.isFrictionlessScrolling else { return }
-        self.prefetchGridPlayURLs(force: true)
-      }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+      guard let self = self, !self.isFrictionlessScrolling else { return }
+      self.prefetchGridPlayURLs(force: true)
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
       self?.trimIfNeeded()
@@ -588,7 +543,7 @@ final class FeedViewController: UIViewController,
     let first = max(0, min(items.count - 1, start))
     let last = min(items.count, first + count)
     guard first < last else { return }
-    let pixel = HomeFeedLayout.isGrid ? HomeGridCell.coverPixelSize : 1200
+    let pixel = HomeGridCell.coverPixelSize
     for item in items[first..<last] {
       guard !item.pic.isEmpty else { continue }
       ImageLoader.shared.prefetch(item.pic, maxPixelSize: pixel)
@@ -605,7 +560,7 @@ final class FeedViewController: UIViewController,
     guard let first = visible.first(where: {
       table.rectForRow(at: $0).maxY > table.contentOffset.y + 2
     }) else { return nil }
-    let index = HomeFeedLayout.isGrid ? first.row * 2 : first.row
+    let index = first.row * 2
     guard index >= 0, index < items.count else { return nil }
     let item = items[index]
     let rect = table.rectForRow(at: first)
@@ -619,7 +574,7 @@ final class FeedViewController: UIViewController,
           let index = items.firstIndex(where: {
             "\($0.bvid)-\($0.roomId)" == anchor.key
           }) else { return }
-    let row = HomeFeedLayout.isGrid ? index / 2 : index
+    let row = index / 2
     guard row >= 0, row < table.numberOfRows(inSection: 0) else { return }
     table.layoutIfNeeded()
     let rect = table.rectForRow(at: IndexPath(row: row, section: 0))
@@ -648,10 +603,9 @@ final class FeedViewController: UIViewController,
     let keepAbove = max(0, anchorIndex - 20)
     let overflow = items.count - maxFeedItems
     var remove = min(overflow, keepAbove)
-    if HomeFeedLayout.isGrid { remove -= remove % 2 }
+    remove -= remove % 2
     guard remove >= 10 else { return }
     let oldOffset = table.contentOffset.y
-    unloadPreviewMedia()
     BiBiAgentTrace.mark(
       "feed",
       "trim begin remove=\(remove) items=\(items.count) anchor=\(anchor.key) offset=\(String(format: "%.0f", oldOffset))")
@@ -665,9 +619,6 @@ final class FeedViewController: UIViewController,
       "feed",
       "trim end items=\(items.count) offset=\(String(format: "%.0f", table.contentOffset.y)) size=\(String(format: "%.0f", table.contentSize.height))")
     lastOffset = table.contentOffset.y
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-      self?.startPreviewIfNeeded()
-    }
   }
 
   private func appendLoadedRows(from oldCount: Int) {    let newCount = items.count
@@ -683,67 +634,45 @@ final class FeedViewController: UIViewController,
         "rows insert shifted \(String(format: "%.0f", offsetBefore.y))->\(String(format: "%.0f", self.table.contentOffset.y))")
       self.table.setContentOffset(offsetBefore, animated: false)
     }
-    if HomeFeedLayout.isGrid {
-      let oldRows = (oldCount + 1) / 2
-      let newRows = (newCount + 1) / 2
-      guard oldRows > 0 else {
-        table.reloadData()
-        return
+    let oldRows = (oldCount + 1) / 2
+    let newRows = (newCount + 1) / 2
+    guard oldRows > 0 else {
+      table.reloadData()
+      return
+    }
+    if oldCount % 2 == 1, oldRows > 0,
+       let cell = table.cellForRow(
+         at: IndexPath(row: oldRows - 1, section: 0)) as? HomeGridCell {
+      let leftIndex = (oldRows - 1) * 2
+      let rightIndex = leftIndex + 1
+      if rightIndex < items.count {
+        cell.updateRight(items[rightIndex])
       }
-      if oldCount % 2 == 1, oldRows > 0,
-         let cell = table.cellForRow(
-           at: IndexPath(row: oldRows - 1, section: 0)) as? HomeGridCell {
-        let leftIndex = (oldRows - 1) * 2
-        let rightIndex = leftIndex + 1
-        if rightIndex < items.count {
-          cell.updateRight(items[rightIndex])
-        }
-      }
-      var insertPaths: [IndexPath] = []
-      if newRows > oldRows {
-        for row in oldRows..<newRows {
-          insertPaths.append(IndexPath(row: row, section: 0))
-        }
-      }
-      guard !insertPaths.isEmpty else {
-        table.layoutIfNeeded()
-        restoreOffset()
-        return
-      }
-      UIView.performWithoutAnimation {
-        table.performBatchUpdates({
-          self.table.insertRows(at: insertPaths, with: .none)
-        }, completion: { _ in
-          self.table.layoutIfNeeded()
-          BiBiAgentTrace.mark(
-            "feed",
-            "rows inserted offset=\(String(format: "%.0f", self.table.contentOffset.y)) size=\(String(format: "%.0f", self.table.contentSize.height))")
-          restoreOffset()
-          if !self.isFrictionlessScrolling {
-            self.restoreFeedAnchor(self.pendingAppendAnchor, reason: "rows")
-          }
-        })
-      }
-    } else {
-      var insertPaths: [IndexPath] = []
-      for row in oldCount..<newCount {
+    }
+    var insertPaths: [IndexPath] = []
+    if newRows > oldRows {
+      for row in oldRows..<newRows {
         insertPaths.append(IndexPath(row: row, section: 0))
       }
-      guard !insertPaths.isEmpty else { return }
-      UIView.performWithoutAnimation {
-        table.performBatchUpdates({
-          self.table.insertRows(at: insertPaths, with: .none)
-        }, completion: { _ in
-          self.table.layoutIfNeeded()
-          BiBiAgentTrace.mark(
-            "feed",
-            "rows inserted offset=\(String(format: "%.0f", self.table.contentOffset.y)) size=\(String(format: "%.0f", self.table.contentSize.height))")
-          restoreOffset()
-          if !self.isFrictionlessScrolling {
-            self.restoreFeedAnchor(self.pendingAppendAnchor, reason: "rows")
-          }
-        })
-      }
+    }
+    guard !insertPaths.isEmpty else {
+      table.layoutIfNeeded()
+      restoreOffset()
+      return
+    }
+    UIView.performWithoutAnimation {
+      table.performBatchUpdates({
+        self.table.insertRows(at: insertPaths, with: .none)
+      }, completion: { _ in
+        self.table.layoutIfNeeded()
+        BiBiAgentTrace.mark(
+          "feed",
+          "rows inserted offset=\(String(format: "%.0f", self.table.contentOffset.y)) size=\(String(format: "%.0f", self.table.contentSize.height))")
+        restoreOffset()
+        if !self.isFrictionlessScrolling {
+          self.restoreFeedAnchor(self.pendingAppendAnchor, reason: "rows")
+        }
+      })
     }
   }
 
@@ -780,7 +709,7 @@ final class FeedViewController: UIViewController,
   // MARK: - table
 
   func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-    return HomeFeedLayout.isGrid ? (items.count + 1) / 2 : items.count
+    return (items.count + 1) / 2
   }
 
   private func feedRowHeight() -> CGFloat {
@@ -792,15 +721,12 @@ final class FeedViewController: UIViewController,
     } else {
       width = UIScreen.main.bounds.width
     }
-    if HomeFeedLayout.isGrid {
-      let available = width - HomeGridCell.sideInset * 2
-        - HomeGridCell.columnSpacing
-      let cardWidth = max(1, available / 2)
-      return HomeGridCell.verticalInset * 2
-        + cardWidth * 3.0 / 4.0
-        + HomeGridCell.infoHeight
-    }
-    return max(1, width) * 9.0 / 16.0 + 98 + 14
+    let available = width - HomeGridCell.sideInset * 2
+      - HomeGridCell.columnSpacing
+    let cardWidth = max(1, available / 2)
+    return HomeGridCell.verticalInset * 2
+      + cardWidth * 3.0 / 4.0
+      + HomeGridCell.infoHeight
   }
 
   func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -812,73 +738,20 @@ final class FeedViewController: UIViewController,
           "feed", "cell row=\(indexPath.row) \(Int(elapsed * 1000))ms")
       }
     }
-    if HomeFeedLayout.isGrid {
-      let cell = tableView.dequeueReusableCell(
-        withIdentifier: HomeGridCell.reuseID, for: indexPath) as! HomeGridCell
-      let leftIndex = indexPath.row * 2
-      guard leftIndex < items.count else { return cell }
-      let left = items[leftIndex]
-      let right = leftIndex + 1 < items.count ? items[leftIndex + 1] : nil
-      cell.configure(left, right)
-      cell.onOpen = { [weak self] item, card in
-        self?.open(item, source: card)
-      }
-      cell.onTouchDown = { [weak self] item in
-        self?.prefetchPlayURL(item)
-      }
-      return cell
-    }
     let cell = tableView.dequeueReusableCell(
-      withIdentifier: HomeCardCell.reuseID, for: indexPath) as! HomeCardCell
-    let item = items[indexPath.row]
-    cell.configure(item)
-    cell.onOpen = { [weak self, weak cell] in
-      guard let self = self, let cell = cell else { return }
-      self.open(item, source: cell)
+      withIdentifier: HomeGridCell.reuseID, for: indexPath) as! HomeGridCell
+    let leftIndex = indexPath.row * 2
+    guard leftIndex < items.count else { return cell }
+    let left = items[leftIndex]
+    let right = leftIndex + 1 < items.count ? items[leftIndex + 1] : nil
+    cell.configure(left, right)
+    cell.onOpen = { [weak self] item, card in
+      self?.open(item, source: card)
     }
-    cell.onTouchDown = { [weak self] in
+    cell.onTouchDown = { [weak self] item in
       self?.prefetchPlayURL(item)
     }
-    cell.onAvatar = { [weak self] in
-      guard let self = self,
-            !self.suppressCardTapForTouch,
-            !self.isEdgeSwipeSuppressed,
-            !self.isFeedScrolling() else { return }
-      self.suspendPreviewForProfile()
-      self.onProfile?(item.mid)
-    }
-    cell.onPreviewScrub = { [weak self, weak cell] ratio, finished in
-      guard let self = self, let cell = cell,
-            self.previewCell === cell else { return }
-      let duration = self.previewEngine.duration
-      guard duration > 0 else { return }
-      if !finished {
-        if !self.previewScrubbing {
-          self.previewScrubbing = true
-          self.previewEngine.pause()
-        }
-        cell.setPreviewProgress(ratio,
-                                current: duration * Double(ratio),
-                                total: duration)
-      } else {
-        self.previewScrubbing = false
-        self.previewEngine.seek(to: duration * Double(ratio), resume: true)
-        self.previewEngine.play()
-      }
-    }
-    if indexPath.row == previewIndex, previewCell === cell {
-      attachPreview(cell)
-    }
     return cell
-  }
-
-  func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell,
-                 forRowAt indexPath: IndexPath) {
-    guard let card = cell as? HomeCardCell else { return }
-    if card === previewCell || previewView.superview === card.mediaHost { return }
-    // The decoded cover lives in ImageLoader's cache anyway, so clearing the
-    // image here only produced grey rows when scrolling back. Keep it.
-    card.hidePreviewLoading()
   }
 
   private func open(_ item: VideoItem, source: UIView) {
@@ -889,51 +762,13 @@ final class FeedViewController: UIViewController,
       onSeason?(item)
       return
     }
-    if let cell = source as? HomeCardCell, previewCell === cell,
-       let handoff = previewHandoffFor(item),
-       let openPreview = onOpenPreview {
-      previewHandedOff = true
-      openPreview(item, source, handoff)
-      return
-    }
     onOpen?(item, source)
-  }
-
-  private func previewHandoffFor(_ item: VideoItem) -> PreviewHandoff? {
-    guard let source = previewSource, !source.url.isEmpty,
-          previewEngine.player.currentItem != nil,
-          previewItemKey == item.bvid else { return nil }
-    previewEngine.onTime = nil
-    previewEngine.onPlaying = nil
-    previewEngine.onReady = nil
-    previewEngine.onError = nil
-    previewEngine.onLoadStatus = nil
-    previewEngine.onPipClose = nil
-    previewEngine.onPipRestore = nil
-    return PreviewHandoff(
-      url: source.url,
-      backup: source.backup,
-      backups: source.backups,
-      audio: source.audio,
-      audioBackup: source.audioBackup,
-      audioBackups: source.audioBackups,
-      seconds: previewEngine.currentTime,
-      duration: previewEngine.duration,
-      quality: source.quality,
-      qualityLabel: source.qualityLabel,
-      bitrate: source.bitrate,
-      engine: previewEngine,
-      availableQn: source.availableQn
-    )
   }
 
   @objc private func feedLayoutChanged() {
     // A different home presentation starts a brand-new stream from page one,
     // instead of carrying the old anchor and position across formats.
     stopFrictionlessScroll(restartPreview: false)
-    previewSuspended = true
-    releasePreviewPreloads()
-    unloadPreviewMedia()
     immersiveView.stop()
     immersiveView.setItems([])
     items = []
@@ -949,9 +784,7 @@ final class FeedViewController: UIViewController,
       view.backgroundColor = .black
       return
     }
-    view.backgroundColor = HomeFeedLayout.isGrid
-      ? NativeTheme.feedBackground
-      : NativeTheme.background
+    view.backgroundColor = NativeTheme.feedBackground
   }
 
   private func applyFeedMode() {
@@ -967,14 +800,11 @@ final class FeedViewController: UIViewController,
         toolbarHidden = false
         onToolbar?(false)
       }
-      previewSuspended = true
-      unloadPreviewMedia()
       statusLabel.textColor = .white
       immersiveView.setItems(items)
       immersiveView.start()
     } else {
       immersiveView.stop()
-      previewSuspended = false
       if toolbarHidden {
         toolbarHidden = false
         onToolbar?(false)
@@ -982,7 +812,6 @@ final class FeedViewController: UIViewController,
       statusLabel.textColor = NativeTheme.secondary
       table.rowHeight = feedRowHeight()
       table.reloadData()
-      startPreviewIfNeeded()
     }
   }
 
@@ -1010,10 +839,6 @@ final class FeedViewController: UIViewController,
         onToolbar?(false)
       }
     }
-    if !HomeFeedLayout.isGrid, !searchOpen, !cruising {
-      schedulePreviewFocus()
-    }
-    pausePreviewIfOffscreen()
     lastOffset = scrollView.contentOffset.y
     if !cruising {
       loadMoreIfNeeded()
@@ -1046,7 +871,6 @@ final class FeedViewController: UIViewController,
       }
     }
     if !decelerate {
-      startPreviewIfNeeded()
       prefetchGridPlayURLs()
       trimIfNeeded()
     }
@@ -1064,7 +888,6 @@ final class FeedViewController: UIViewController,
       return
     }
     guard !frictionlessActive else { return }
-    startPreviewIfNeeded()
     prefetchGridPlayURLs()
     trimIfNeeded()
     if scrollView.contentOffset.y <= 4 && toolbarHidden {
@@ -1142,10 +965,6 @@ final class FeedViewController: UIViewController,
     frictionlessLastTime = now
     frictionlessWindowTime = now
     frictionlessWindowOffset = scrollView.contentOffset.y
-    if previewCell != nil || previewEngine.player.currentItem != nil {
-      unloadPreviewMedia()
-    }
-    previewFocusScheduled = false
     startFrictionlessLink()
     BiBiAgentTrace.mark(
       "feed",
@@ -1194,10 +1013,6 @@ final class FeedViewController: UIViewController,
     frictionlessMonitoring = false
     frictionlessActive = true
     frictionlessLoadAttempts = 0
-    if previewCell != nil || previewEngine.player.currentItem != nil {
-      unloadPreviewMedia()
-    }
-    previewFocusScheduled = false
     let offset = table.contentOffset
     // setContentOffset cancels UIScrollView's deceleration without toggling
     // isScrollEnabled, which can introduce a one-frame jump.
@@ -1306,361 +1121,15 @@ final class FeedViewController: UIViewController,
       }
       return
     }
-    startPreviewIfNeeded()
     prefetchGridPlayURLs()
     trimIfNeeded()
     loadMoreIfNeeded()
   }
 
-  // MARK: - preview
+  // MARK: - prefetch
 
-  private func configurePreviewEngine() {
-    previewEngine.playerLayer.videoGravity = .resizeAspectFill
-    previewEngine.onReady = { [weak self] in
-      guard let self = self, !self.previewSuspended else { return }
-      self.previewView.alpha = 1
-      self.previewEngine.play(forceStart: true)
-      self.schedulePreviewPreloads()
-    }
-    previewEngine.onError = { [weak self] _ in
-      self?.previewCell?.hidePreviewLoading()
-      self?.previewSource = nil
-      self?.previewItemKey = ""
-      self?.previewView.alpha = 0
-      self?.previewCell?.setPreviewProgress(nil)
-    }
-    previewEngine.onLoadStatus = { [weak self] status in
-      guard let self = self, !self.previewSuspended else { return }
-      self.previewCell?.applyPreviewLoading(status)
-    }
-    previewEngine.onLoadInfo = { [weak self] info in
-      guard let self = self, !self.previewSuspended,
-            !self.previewScrubbing else { return }
-      self.previewCell?.applyPreviewInfo(info)
-    }
-    previewEngine.onTime = { [weak self] seconds, duration in
-      guard let self = self, !self.previewSuspended, !self.previewScrubbing,
-            duration > 0,
-            let cell = self.previewCell else { return }
-      cell.setPreviewProgress(CGFloat(max(0, min(1, seconds / duration))),
-                              current: seconds, total: duration)
-    }
-  }
-
-  private func resetPreviewEngine() {
-    previewEngine = VideoEngine(name: "preview")
-    previewView = PlayerLayerView(playerLayer: previewEngine.playerLayer)
-    previewView.alpha = 0
-    previewView.isUserInteractionEnabled = false
-    configurePreviewEngine()
-  }
-
-  private func schedulePreviewRetry(after delay: TimeInterval) {
-    guard !previewRetryScheduled else { return }
-    previewRetryScheduled = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-      guard let self = self else { return }
-      self.previewRetryScheduled = false
-      guard !self.previewSuspended, !self.searchOpen else { return }
-      self.startPreviewIfNeeded()
-    }
-  }
-
-  /// While a single-column feed is being dragged the centred card should
-  /// already play. Debounce a little so a fast fling does not request a new
-  /// stream for every row that passes the centre.
-  private func schedulePreviewFocus() {
-    guard FeedPreviewSettings.enabled,
-          !frictionlessActive, !frictionlessMonitoring else { return }
-    guard !previewFocusScheduled, !previewSuspended else { return }
-    previewFocusScheduled = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
-      guard let self = self else { return }
-      self.previewFocusScheduled = false
-      guard !self.previewSuspended, !self.searchOpen,
-            !self.frictionlessActive, !self.frictionlessMonitoring else { return }
-      self.startPreviewIfNeeded()
-    }
-  }
-
-  @objc private func feedPreviewSettingChanged() {
-    if FeedPreviewSettings.enabled {
-      startPreviewIfNeeded()
-    } else {
-      releasePreviewPreloads()
-      unloadPreviewMedia()
-    }
-  }
-
-  private func pausePreviewIfOffscreen() {
-    guard !HomeFeedLayout.isGrid, let cell = previewCell,
-          previewEngine.player.currentItem != nil else { return }
-    if !table.bounds.intersects(cell.frame) {
-      previewEngine.pause()
-    }
-  }
-
-  private func startPreviewIfNeeded() {
-    if HomeFeedLayout.isImmersive { return }
-    guard FeedPreviewSettings.enabled else {
-      unloadPreviewMedia()
-      return
-    }
-    guard !frictionlessActive, !frictionlessMonitoring else { return }
-    guard !table.isTracking, !table.isDragging, !table.isDecelerating else { return }
-    guard !previewSuspended, !searchOpen, !items.isEmpty else { return }
-    if HomeFeedLayout.isGrid {
-      unloadPreviewMedia()
-      return
-    }
-    let center = table.contentOffset.y + table.bounds.height / 2
-    table.layoutIfNeeded()
-    var bestRow = 0
-    var bestDistance = CGFloat.greatestFiniteMagnitude
-    for indexPath in table.indexPathsForVisibleRows ?? [] {
-      let rect = table.rectForRow(at: indexPath)
-      let distance = abs(rect.midY - center)
-      if distance < bestDistance {
-        bestDistance = distance
-        bestRow = indexPath.row
-      }
-    }
-    guard let cell = table.cellForRow(at: IndexPath(row: bestRow, section: 0)) as? HomeCardCell else {
-      schedulePreviewRetry(after: 0.25)
-      return
-    }
-    if previewCell !== cell {
-      previewCell?.hidePreviewLoading()
-      previewCell?.setPreviewProgress(nil)
-      previewScrubbing = false
-    }
-    previewIndex = bestRow
-    previewCell = cell
-    previewSuspended = false
-    // The next card was preloaded in the background: hand its engine to the
-    // visible preview instead of loading the same stream again.
-    let centeredKey = items[bestRow].bvid
-    if previewPreloadKey == centeredKey, let engine = previewPreloadEngine,
-       engine.player.currentItem?.status != .failed {
-      adoptPreviewPreload(
-        engine, cell: cell, item: items[bestRow], key: centeredKey)
-      return
-    }
-    // YouTube mode: warm the play URLs for the next ten cards so scrolling
-    // never waits on a cold playurl round trip.
-    prewarmPreviewURLs(from: bestRow + 1, count: 10)
-    if previewEngine.player.currentItem != nil, previewView.superview === cell.mediaHost {
-      cell.hidePreviewLoading()
-      previewView.alpha = 1
-      previewEngine.play()
-      return
-    }
-    let item = items[bestRow]
-    let key = item.bvid
-    if previewItemKey == key, previewEngine.player.currentItem != nil {
-      attachPreview(cell)
-      cell.hidePreviewLoading()
-      previewView.alpha = 1
-      previewEngine.play()
-      return
-    }
-    // A request for this very item is already in flight; another scroll
-    // callback must not cancel it and start over.
-    guard previewPendingKey != key else { return }
-    attachPreview(cell)
-    cell.setPreviewProgress(0)
-    cell.showPreviewLoading()
-    previewView.alpha = 0
-    previewToken += 1
-    let token = previewToken
-    previewSource = nil
-    previewItemKey = ""
-    previewPendingKey = key
-    previewEngine.stop()
-    // Use the same 1080P DASH/HLS stream as the Douyin feed. The progressive
-    // fallback was low quality, huge and slow, which made the inline preview
-    // effectively unwatchable.
-    BiliAPI.shared.playQuality(
-      item, qn: min(80, PlaybackSettings.previewQuality)) {
-      [weak self] result in
-      guard let self = self, token == self.previewToken,
-            !self.previewSuspended, FeedPreviewSettings.enabled else { return }
-      self.previewPendingKey = ""
-      guard let current = self.table.cellForRow(at: IndexPath(row: bestRow, section: 0)) as? HomeCardCell else {
-        return
-      }
-      guard case .success(let source) = result else {
-        current.hidePreviewLoading()
-        return
-      }
-      current.showPreviewLoading()
-      self.previewSource = source
-      self.previewItemKey = item.bvid
-      self.attachPreview(current)
-      let localResume = WatchProgressStore.shared.position(for: item.bvid)
-      var resume = localResume > 0 ? localResume : Double(max(0, item.progress))
-      let duration = Double(item.durationSec)
-      if duration > 0, resume >= duration - 3 { resume = 0 }
-      self.previewEngine.load(
-        url: source.url,
-        backup: source.backup,
-        backups: source.backups,
-        audio: source.audio,
-        audioBackup: source.audioBackup,
-        audioBackups: source.audioBackups,
-        headers: BiliAPI.shared.mediaHeaders,
-        autoplay: true,
-        muted: false,
-        loop: true,
-        startAt: resume,
-        isPreload: false,
-        bitrate: source.bitrate,
-        qualityLabel: source.qualityLabel
-      )
-    }
-  }
-
-  private func attachPreview(_ cell: HomeCardCell) {
-    guard previewView.superview !== cell.mediaHost else { return }
-    previewView.removeFromSuperview()
-    previewView.frame = cell.mediaHost.bounds
-    previewView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    cell.mediaHost.addSubview(previewView)
-  }
-
-  private func adoptPreviewPreload(
-    _ engine: VideoEngine, cell: HomeCardCell, item: VideoItem, key: String
-  ) {
-    previewEngine.stop()
-    previewView.removeFromSuperview()
-    previewEngine = engine
-    engine.promoteToCurrent()
-    engine.playerLayer.videoGravity = .resizeAspectFill
-    engine.setMuted(false)
-    engine.setLoop(true)
-    previewView = PlayerLayerView(playerLayer: engine.playerLayer)
-    previewView.alpha = 0
-    previewView.isUserInteractionEnabled = false
-    previewSource = previewPreloadSource
-    previewItemKey = key
-    previewPendingKey = ""
-    previewPreloadEngine = nil
-    previewPreloadSource = nil
-    previewPreloadKey = ""
-    previewPreloadItem = nil
-    previewPreloadPendingKey = ""
-    previewPreloadToken += 1
-    configurePreviewEngine()
-    attachPreview(cell)
-    cell.hidePreviewLoading()
-    cell.setPreviewProgress(0)
-    if engine.player.currentItem?.status == .readyToPlay {
-      previewView.alpha = 1
-      engine.play(forceStart: true)
-      schedulePreviewPreloads()
-    } else {
-      cell.showPreviewLoading()
-    }
-  }
-
-  /// Preload the media for the card immediately after the visible preview.
-  /// The ten URL prewarms stay cheap; this one engine makes the next swipe
-  /// start from a real player instead of a cold HLS session.
-  private func schedulePreviewPreloads() {
-    guard FeedPreviewSettings.enabled, !HomeFeedLayout.isImmersive,
-          !HomeFeedLayout.isGrid, !previewSuspended,
-          previewIndex >= 0, previewIndex + 1 < items.count else { return }
-    let item = items[previewIndex + 1]
-    let key = item.bvid
-    if previewPreloadKey == key || previewPreloadPendingKey == key { return }
-    previewPreloadToken += 1
-    let token = previewPreloadToken
-    previewPreloadEngine?.stop()
-    previewPreloadEngine = nil
-    previewPreloadSource = nil
-    previewPreloadKey = ""
-    previewPreloadItem = nil
-    previewPreloadPendingKey = key
-    BiliAPI.shared.playQuality(
-      item, qn: min(80, PlaybackSettings.previewQuality)
-    ) { [weak self] result in
-      guard let self = self, token == self.previewPreloadToken,
-            self.previewPreloadPendingKey == key,
-            FeedPreviewSettings.enabled, !self.previewSuspended,
-            !HomeFeedLayout.isImmersive, !HomeFeedLayout.isGrid else { return }
-      self.previewPreloadPendingKey = ""
-      guard case .success(let source) = result, !source.url.isEmpty else { return }
-      let engine = VideoEngine(name: "preview-preload")
-      engine.playerLayer.videoGravity = .resizeAspectFill
-      engine.load(
-        url: source.url, backup: source.backup, backups: source.backups,
-        audio: source.audio, audioBackup: source.audioBackup,
-        audioBackups: source.audioBackups,
-        headers: BiliAPI.shared.mediaHeaders,
-        autoplay: false, muted: true, loop: true, startAt: 0,
-        isPreload: true, bitrate: source.bitrate,
-        qualityLabel: source.qualityLabel)
-      self.previewPreloadEngine = engine
-      self.previewPreloadSource = source
-      self.previewPreloadKey = key
-      self.previewPreloadItem = item
-      // The viewer may already have scrolled onto this card while its source
-      // was resolving. Re-run the focus logic so it can adopt the engine.
-      if self.previewIndex >= 0, self.items.indices.contains(self.previewIndex) {
-        let centered = "\(self.items[self.previewIndex].bvid)-\(self.items[self.previewIndex].cid)"
-        if centered == key { self.startPreviewIfNeeded() }
-      }
-    }
-  }
-
-  private func releasePreviewPreloads() {
-    previewPreloadToken += 1
-    previewPreloadEngine?.stop()
-    previewPreloadEngine = nil
-    previewPreloadSource = nil
-    previewPreloadKey = ""
-    previewPreloadItem = nil
-    previewPreloadPendingKey = ""
-  }
-
-  /// Drop the visible preview's player item when the feed starts moving or
-  /// leaves the screen. Only the live row keeps a decoder; the covered row
-  /// stays on its cover image, and the next settle picks up the new centre.
-  private func unloadPreviewMedia() {
-    // Always invalidate a pending resolution, even when nothing has been
-    // attached yet: disabling previews while a play URL is in flight must not
-    // let that response start playback afterwards.
-    previewToken += 1
-    if previewEngine.player.currentItem != nil || previewView.superview != nil {
-      previewEngine.stop()
-      previewView.removeFromSuperview()
-    }
-    previewView.alpha = 0
-    previewCell?.hidePreviewLoading()
-    previewCell?.setPreviewProgress(nil)
-    previewCell = nil
-    previewIndex = -1
-    previewSource = nil
-    previewItemKey = ""
-    previewPendingKey = ""
-    previewScrubbing = false
-  }
-
-  private func prewarmPreviewURLs(from start: Int, count: Int = 3) {
-    guard FeedPreviewSettings.enabled else { return }
-    guard !HomeFeedLayout.isGrid, !items.isEmpty else { return }
-    let first = max(0, min(items.count - 1, start))
-    let last = min(items.count, first + count)
-    guard first < last else { return }
-    let qn = min(80, PlaybackSettings.previewQuality)
-    for item in items[first..<last] {
-      BiliAPI.shared.prefetchPlayQuality(item, qn: qn)
-    }
-  }
-
-  /// Two-column cards have no autoplay preview, so every tap used to start a
-  /// cold playurl round-trip. Warm the URLs for the cards on screen: a tap
-  /// then gets the signed media URL from cache and goes straight to AVPlayer.
+  /// Warm the play URLs for the cards on screen: a tap then gets the signed
+  /// media URL from cache and goes straight to AVPlayer.
   private func prefetchGridPlayURLs(force: Bool = false) {
     guard HomeFeedLayout.isGrid, !items.isEmpty else { return }
     let now = ProcessInfo.processInfo.systemUptime
@@ -1720,45 +1189,16 @@ final class FeedViewController: UIViewController,
   func suspendPreview() {
     stopFrictionlessScroll(restartPreview: false)
     immersiveView.pause()
-    previewSuspended = true
-    previewScrubbing = false
-    releasePreviewPreloads()
-    previewToken += 1
-    if previewHandedOff {
-      previewHandedOff = false
-      previewView.removeFromSuperview()
-      previewView.alpha = 0
-      previewCell?.hidePreviewLoading()
-      previewCell?.setPreviewProgress(nil)
-      previewCell = nil
-      previewIndex = -1
-      previewSource = nil
-      previewItemKey = ""
-      previewPendingKey = ""
-      resetPreviewEngine()
-      return
-    }
-    previewEngine.stop()
-    previewView.removeFromSuperview()
-    previewView.alpha = 0
-    previewCell?.hidePreviewLoading()
-    previewCell?.setPreviewProgress(nil)
-    previewCell = nil
-    previewIndex = -1
-    previewSource = nil
-    previewItemKey = ""
-    previewPendingKey = ""
   }
 
   func resumePreview() {
     guard !searchOpen else { return }
+    profilePausedPreview = false
     if HomeFeedLayout.isImmersive {
       immersiveView.resume()
-      return
+    } else {
+      prefetchGridPlayURLs()
     }
-    profilePausedPreview = false
-    previewSuspended = false
-    startPreviewIfNeeded()
   }
 
   // MARK: - gestures
@@ -1885,7 +1325,6 @@ final class FeedViewController: UIViewController,
     search.view.transform = .identity
     search.view.frame = view.bounds
     view.bringSubviewToFront(search.view)
-    previewEngine.pause()
     updateSearchProgress(0)
     toolbarWasHidden = toolbarHidden
     onToolbar?(true)
@@ -1917,7 +1356,6 @@ final class FeedViewController: UIViewController,
       } else {
         search.view.isHidden = true
         self.onToolbar?(self.toolbarWasHidden)
-        self.startPreviewIfNeeded()
         if !self.searchOpen {
           search.reset()
         }
@@ -1946,7 +1384,6 @@ final class FeedViewController: UIViewController,
       updateSearchProgress(0)
       search.view.isHidden = true
       onToolbar?(toolbarWasHidden)
-      startPreviewIfNeeded()
       if !searchOpen {
         search.reset()
       }
@@ -2009,7 +1446,7 @@ extension FeedViewController: TutorialProviding {
     var steps: [TutorialStep] = []
     steps.append(TutorialStep(
       title: "推荐列表",
-      message: "上下滚动浏览推荐。停在画面中间的卡片会自动播放预览。",
+      message: "?????????",
       gesture: .scroll,
       target: { [weak self] in
         guard let self = self else { return nil }
