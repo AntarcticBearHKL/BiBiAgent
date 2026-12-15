@@ -5,6 +5,7 @@ final class MyViewController: UIViewController, UIGestureRecognizerDelegate {
   var onFish: (() -> Void)?
   var onSettings: (() -> Void)?
   var onClose: (() -> Void)?
+  var onLogout: (() -> Void)?
 
   private let scroll = UIScrollView()
   private let list = UIStackView()
@@ -257,7 +258,11 @@ final class MyViewController: UIViewController, UIGestureRecognizerDelegate {
         BiliAPI.shared.logout()
         ProfileCache.clearAccount()
         self?.showAccount(AccountInfo())
-        self?.loadAccount()
+        if let onLogout = self?.onLogout {
+          onLogout()
+        } else {
+          self?.loadAccount()
+        }
       })
       alert.addAction(UIAlertAction(title: "取消", style: .cancel))
       if let popover = alert.popoverPresentationController {

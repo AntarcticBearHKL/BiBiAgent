@@ -13,7 +13,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 import java.util.Objects;
@@ -46,6 +45,8 @@ final class MyView extends FrameLayout {
         void openModule(ModuleView.Type type, long j, String str);
 
         void openSettings();
+
+        void logout();
     }
 
     MyView(final Context context, final BiliApi api, BiliExtras extras, CookieStore cookies, final Host host) {
@@ -461,11 +462,7 @@ final class MyView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$showAccount$12(DialogInterface dialog, int which) {
-        this.cookies.clear();
-        FollowStore.clear();
-        this.loggedIn = false;
-        Toast.makeText(this.context, "已退出登录", 0).show();
-        loadAccount();
+        this.host.logout();
     }
 
     void destroy() {

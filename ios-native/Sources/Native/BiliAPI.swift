@@ -2,6 +2,7 @@ import Foundation
 
 final class BiliAPI {
   static let shared = BiliAPI()
+  static let accountChanged = Notification.Name("BiBiAgentAccountChanged")
 
   let client = BiBiAgentBiliClient()
   private let queue = DispatchQueue(label: "bibiagent.api", qos: .userInitiated, attributes: .concurrent)

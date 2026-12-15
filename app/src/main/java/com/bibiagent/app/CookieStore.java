@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.text.TextUtils;
 import android.util.Log;
 import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
 import android.webkit.WebStorage;
 import com.google.common.net.HttpHeaders;
 import java.io.ByteArrayInputStream;
@@ -149,20 +150,38 @@ final class CookieStore {
     synchronized void clear() {
         this.cookies.clear();
         this.prefs.edit().remove(KEY_COOKIES).remove(KEY_BUVID).apply();
-        clearWebViewCookies();
+        clearWebViewCookies(null);
     }
 
-    static void clearWebViewCookies() {
+    static void clearWebViewCookies(final Runnable onDone) {
         try {
-            CookieManager manager = CookieManager.getInstance();
+            final CookieManager manager = CookieManager.getInstance();
             manager.setAcceptCookie(true);
-            manager.removeAllCookies(null);
-            manager.flush();
+            manager.removeAllCookies(new ValueCallback<Boolean>() {
+                @Override // android.webkit.ValueCallback
+                public void onReceiveValue(Boolean value) {
+                    try {
+                        manager.flush();
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        WebStorage.getInstance().deleteAllData();
+                    } catch (Throwable ignored) {
+                    }
+                    if (onDone != null) {
+                        onDone.run();
+                    }
+                }
+            });
+            return;
         } catch (Throwable ignored) {
         }
         try {
             WebStorage.getInstance().deleteAllData();
         } catch (Throwable ignored) {
+        }
+        if (onDone != null) {
+            onDone.run();
         }
     }
 

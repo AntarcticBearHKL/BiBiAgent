@@ -3,6 +3,7 @@ import UIKit
 final class SettingsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
   var embedded = false
   var onToolbar: ((Bool) -> Void)?
+  var onLogout: (() -> Void)?
 
   private enum Row {
     case navigation(title: String, value: String?, action: () -> Void)
@@ -28,6 +29,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
   private let feedLayouts = HomeFeedLayout.displayTitles
   private var sections: [Section] = []
   private var sideLyingObserver: NSObjectProtocol?
+  private var accountObserver: NSObjectProtocol?
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -78,10 +80,18 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
       guard let self = self, self.viewIfLoaded?.window != nil else { return }
       DispatchQueue.main.async { [weak self] in self?.rebuildSections() }
     }
+    accountObserver = NotificationCenter.default.addObserver(
+      forName: BiliAPI.accountChanged, object: nil, queue: .main
+    ) { [weak self] _ in
+      self?.loadAccount()
+    }
   }
 
   deinit {
     if let observer = sideLyingObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    if let observer = accountObserver {
       NotificationCenter.default.removeObserver(observer)
     }
   }
@@ -366,6 +376,15 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
       BiliAPI.shared.logout()
       account = AccountInfo()
       rebuildSections()
+      if let onLogout = onLogout {
+        onLogout()
+      } else {
+        let login = LoginViewController()
+        login.modalPresentationStyle = .fullScreen
+        login.cancellable = false
+        login.onLogin = { [weak self] in self?.loadAccount() }
+        present(login, animated: true)
+      }
     } else {
       let login = LoginViewController()
       login.modalPresentationStyle = .formSheet

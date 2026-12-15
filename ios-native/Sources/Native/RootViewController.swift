@@ -260,6 +260,7 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
       guard let self = self else { return }
       self.loginGate = nil
       self.dynamic?.reload()
+      NotificationCenter.default.post(name: BiliAPI.accountChanged, object: nil)
       let chromeHidden = self.playerCoversHome || self.homeSearchOpen
       self.tabBar.setHidden(chromeHidden, animated: true)
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -270,6 +271,14 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
     loginGate = login
     tabBar.setHidden(true, animated: false)
     present(login, animated: true)
+  }
+
+  private func returnToLoginGate() {
+    if myController != nil {
+      closeMy { [weak self] in self?.presentLoginGate() }
+    } else {
+      presentLoginGate()
+    }
   }
 
   private func makeFeed() -> FeedViewController {
@@ -484,6 +493,7 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
       settings.onToolbar = { [weak self] hidden in
         self?.setTopChromeHidden(hidden, animated: true)
       }
+      settings.onLogout = { [weak self] in self?.returnToLoginGate() }
       let nav = UINavigationController(rootViewController: settings)
       nav.setNavigationBarHidden(true, animated: false)
       nav.navigationBar.prefersLargeTitles = false
@@ -1410,6 +1420,7 @@ final class RootViewController: UIViewController, UIGestureRecognizerDelegate {
   private func makeMyController() -> MyViewController {
     let my = MyViewController()
     my.onClose = { [weak self] in self?.removeMyController() }
+    my.onLogout = { [weak self] in self?.returnToLoginGate() }
     my.onFish = { [weak self] in
       self?.closeMy { [weak self] in self?.selectEntry("fish") }
     }

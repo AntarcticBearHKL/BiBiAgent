@@ -1268,6 +1268,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         closeMyView();
     }
 
+    @Override // com.bibiagent.app.MyView.Host
+    public void logout() {
+        closeMyView();
+        performLogout();
+    }
+
     private void openMyView() {
         if (this.myView != null) {
             return;
@@ -1549,6 +1555,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
     public void settingsLogout() {
+        performLogout();
+    }
+
+    private void performLogout() {
         this.cookies.clear();
         FollowStore.clear();
         this.loginGateShown = false;
@@ -1559,6 +1569,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.fourthView instanceof SettingsHomeView) {
             ((SettingsHomeView) this.fourthView).refreshAccountState();
         }
+        CookieStore.clearWebViewCookies(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (!isFinishing() && !isDestroyed()) {
+                    MainActivity.this.showLogin(true);
+                }
+            }
+        });
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
@@ -1714,6 +1732,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.myView != null) {
             this.myView.reload();
+        }
+        if (this.fourthView instanceof SettingsHomeView) {
+            ((SettingsHomeView) this.fourthView).refreshAccountState();
         }
         if (this.feed != null) {
             this.feed.onResumeFeed();
