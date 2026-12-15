@@ -1,6 +1,7 @@
 name: BiBiAgent
 options:
   bundleIdPrefix: com.bibiagent
+  developmentLanguage: en
   deploymentTarget:
     iOS: "15.0"
   createIntermediateGroups: true
