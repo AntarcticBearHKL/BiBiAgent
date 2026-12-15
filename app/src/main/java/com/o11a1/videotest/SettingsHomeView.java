@@ -4,7 +4,11 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.MotionEvent;
@@ -13,6 +17,7 @@ import android.view.ViewPropertyAnimator;
 import android.view.Window;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -27,6 +32,8 @@ import java.util.function.Function;
 /* JADX INFO: loaded from: classes3.dex */
 final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listener {
     private final Context context;
+    private final FrameLayout contentHost;
+    private ImageView transitionLayer;
     private TextView audioFxValue;
     private TextView cacheValue;
     private Dialog drawer;
@@ -38,6 +45,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private TextView qualityValue;
     private final int[] qualityValues;
     private final ScrollView scroll;
+    private boolean sectionAnimating;
     private int section = -1;
     private int buildingSection = -1;
     private final int[] sectionStarts = new int[8];
@@ -84,17 +92,17 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         this.scroll = new ScrollView(context);
         this.scroll.setFillViewport(true);
         this.scroll.setVerticalScrollBarEnabled(false);
-        FrameLayout contentHost = new FrameLayout(context);
-        contentHost.setBackgroundColor(NativeTheme.background(context));
-        contentHost.addView(this.scroll, new FrameLayout.LayoutParams(-1, -1));
-        addView(contentHost, new FrameLayout.LayoutParams(-1, -1));
+        this.contentHost = new FrameLayout(context);
+        this.contentHost.setBackgroundColor(NativeTheme.background(context));
+        this.contentHost.addView(this.scroll, new FrameLayout.LayoutParams(-1, -1));
+        addView(this.contentHost, new FrameLayout.LayoutParams(-1, -1));
         this.list = new LinearLayout(context);
         this.list.setOrientation(1);
         this.list.setPadding(dp(2.0f), TopBlur.insetTop(this) + dp(8.0f), dp(2.0f), dp(118.0f) + navigationBar());
         this.scroll.addView(this.list, new FrameLayout.LayoutParams(-1, -2));
         int topHeight = TopBlur.height(this, 14);
         FrostedBackdropView topBlur = new FrostedBackdropView(context);
-        topBlur.setSource(contentHost);
+        topBlur.setSource(this.contentHost);
         addView(topBlur, new FrameLayout.LayoutParams(-1, topHeight));
         TopBlur.install(this, topBlur, 14);
         rebuild();
@@ -103,9 +111,32 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     @Override // android.view.ViewGroup, android.view.View
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        animate().cancel();
+        clearTransitionLayer();
+        this.sectionAnimating = false;
+        setTranslationX(0.0f);
+        setAlpha(1.0f);
         if (this.list.getChildCount() > 0) {
             this.section = -1;
             rebuild();
+        }
+    }
+
+    private void clearTransitionLayer() {
+        ImageView layer = this.transitionLayer;
+        if (layer == null) {
+            return;
+        }
+        this.transitionLayer = null;
+        layer.animate().cancel();
+        removeView(layer);
+        Drawable drawable = layer.getDrawable();
+        layer.setImageDrawable(null);
+        if (drawable instanceof BitmapDrawable) {
+            Bitmap bitmap = ((BitmapDrawable) drawable).getBitmap();
+            if (bitmap != null && !bitmap.isRecycled()) {
+                bitmap.recycle();
+            }
         }
     }
 
@@ -370,6 +401,8 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     }
 
     private void openSection(int target) {
+        clearTransitionLayer();
+        this.sectionAnimating = false;
         this.section = target;
         this.scroll.scrollTo(0, 0);
         rebuild();
@@ -379,9 +412,39 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         if (this.section < 0) {
             return false;
         }
+        if (this.sectionAnimating) {
+            return true;
+        }
+        int w = this.contentHost.getWidth();
+        int h = this.contentHost.getHeight();
+        if (w <= 0 || h <= 0) {
+            this.section = -1;
+            this.scroll.scrollTo(0, 0);
+            rebuild();
+            return true;
+        }
+        this.sectionAnimating = true;
+        Bitmap snapshot = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(snapshot);
+        this.contentHost.draw(canvas);
+        final ImageView layer = new ImageView(this.context);
+        layer.setScaleType(ImageView.ScaleType.FIT_XY);
+        layer.setImageBitmap(snapshot);
+        addView(layer, 1, new FrameLayout.LayoutParams(-1, -1));
+        this.transitionLayer = layer;
         this.section = -1;
         this.scroll.scrollTo(0, 0);
         rebuild();
+        float width = getResources().getDisplayMetrics().widthPixels;
+        layer.animate().translationX(width).setDuration(220L).setInterpolator(new DecelerateInterpolator(1.4f)).withEndAction(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (SettingsHomeView.this.transitionLayer == layer) {
+                    SettingsHomeView.this.clearTransitionLayer();
+                }
+                SettingsHomeView.this.sectionAnimating = false;
+            }
+        }).start();
         return true;
     }
 

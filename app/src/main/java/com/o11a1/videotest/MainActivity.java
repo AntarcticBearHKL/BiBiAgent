@@ -526,30 +526,32 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.returningTab || this.currentTabIndex != 3 || this.currentView == null) {
             return false;
         }
-        View outgoing = this.currentView;
+        final View outgoing = this.currentView;
         final int target = this.previousTabIndex != 3 ? this.previousTabIndex : 0;
         final int width = getResources().getDisplayMetrics().widthPixels;
         this.returningTab = true;
         outgoing.animate().cancel();
-        outgoing.animate().translationX(width).alpha(0.92f).setDuration(200L).withEndAction(new Runnable() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.o11a1.videotest.MainActivity$$ExternalSyntheticLambda8
-            @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.lambda$returnToPreviousTab$8(target, width);
-            }
-        }).start();
-        return true;
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$returnToPreviousTab$8(int target, int width) {
-        this.returningTab = false;
+        this.content.removeView(outgoing);
+        this.currentView = null;
         showTab(target);
         if (this.currentView != null) {
             this.currentView.setTranslationX((-width) * 0.18f);
-            this.currentView.setAlpha(0.92f);
-            this.currentView.animate().translationX(0.0f).alpha(1.0f).setDuration(200L).start();
+            this.currentView.setAlpha(1.0f);
+            this.currentView.animate().translationX(0.0f).setDuration(200L).start();
         }
+        outgoing.setTranslationX(0.0f);
+        outgoing.setAlpha(1.0f);
+        this.content.addView(outgoing, new FrameLayout.LayoutParams(-1, -1));
+        outgoing.animate().translationX(width).setDuration(200L).withEndAction(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.content.removeView(outgoing);
+                outgoing.setTranslationX(0.0f);
+                outgoing.setAlpha(1.0f);
+                MainActivity.this.returningTab = false;
+            }
+        }).start();
+        return true;
     }
 
     /* JADX INFO: Access modifiers changed from: private */
