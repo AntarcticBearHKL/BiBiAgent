@@ -17,6 +17,7 @@ import android.graphics.drawable.RotateDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
@@ -39,6 +40,7 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 import com.bumptech.glide.request.target.CustomTarget;
 import com.bumptech.glide.request.transition.Transition;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -57,11 +59,15 @@ final class CommentsPanelView extends FrameLayout {
     private static final int ROW_COMMENT = 0;
     private static final int ROW_MORE = 2;
     private static final int ROW_REPLY = 1;
+    private static final long REPLY_PREFETCH_START_DELAY_MS = 250L;
+    private static final long REPLY_PREFETCH_STEP_DELAY_MS = 30L;
+    private static final String TAG = "BiBiAgentComments";
     private static final Map<String, Bitmap> TINT_CACHE = new HashMap<>();
     private final CommentAdapter adapter;
     private final long aid;
     private final int commentType;
     private final Context context;
+    private int commentsGeneration;
     private boolean destroyed;
     private Runnable dismissListener;
     private boolean dismissing;
@@ -78,7 +84,15 @@ final class CommentsPanelView extends FrameLayout {
     private final Set<Long> prefetchedReplies;
     private final ExecutorService replyPool;
     private final Map<Long, ReplyState> replyStates;
+    private final ArrayDeque<CommentItem> replyPrefetchQueue;
+    private boolean replyPrefetchActive;
     private ContentScrollListener scrollListener;
+    private final Runnable replyPrefetchPump = new Runnable() {
+        @Override // java.lang.Runnable
+        public void run() {
+            CommentsPanelView.this.pumpReplyPrefetch();
+        }
+    };
     private final Runnable blurResumeRunnable = new Runnable() {
         @Override // java.lang.Runnable
         public void run() {
@@ -120,6 +134,9 @@ final class CommentsPanelView extends FrameLayout {
         this.main = new Handler(Looper.getMainLooper());
         this.replyStates = new HashMap();
         this.prefetchedReplies = new HashSet();
+        this.replyPrefetchQueue = new ArrayDeque();
+        this.commentsGeneration = 0;
+        this.replyPrefetchActive = false;
         this.page = 1;
         this.sort = 1;
         this.loading = false;
@@ -381,6 +398,11 @@ final class CommentsPanelView extends FrameLayout {
             this.hasMore = true;
             this.adapter.clear();
             this.replyStates.clear();
+            this.commentsGeneration++;
+            this.replyPrefetchQueue.clear();
+            this.prefetchedReplies.clear();
+            this.replyPrefetchActive = false;
+            this.main.removeCallbacks(this.replyPrefetchPump);
         }
         this.loading = true;
         if (this.adapter.getItemCount() == 0) {
@@ -436,7 +458,6 @@ final class CommentsPanelView extends FrameLayout {
         } else {
             this.adapter.append(rows);
         }
-        this.prefetchedReplies.clear();
         this.page++;
         this.hasMore = value.optBoolean("hasMore", rows.size() >= 20);
         if (this.adapter.getItemCount() == 0) {
@@ -444,6 +465,81 @@ final class CommentsPanelView extends FrameLayout {
             this.status.setVisibility(0);
         } else {
             this.status.setVisibility(8);
+        }
+        if (!rows.isEmpty()) {
+            enqueueReplyPrefetches(rows, reset ? REPLY_PREFETCH_START_DELAY_MS : 0L);
+        }
+    }
+
+    private void enqueueReplyPrefetches(List<CommentItem> comments, long initialDelayMs) {
+        if (this.destroyed || comments == null || comments.isEmpty()) {
+            return;
+        }
+        boolean added = false;
+        for (CommentItem item : comments) {
+            if (item == null || item.rpid <= 0 || item.rcount <= 0) {
+                continue;
+            }
+            Long key = Long.valueOf(item.rpid);
+            if (!this.prefetchedReplies.add(key)) {
+                continue;
+            }
+            ReplyState state = this.replyStates.get(key);
+            if (state != null && (state.loading || state.loadedOnce)) {
+                continue;
+            }
+            this.replyPrefetchQueue.addLast(item);
+            added = true;
+        }
+        if (added && !this.replyPrefetchActive) {
+            scheduleReplyPrefetch(initialDelayMs);
+        }
+    }
+
+    private void scheduleReplyPrefetch(long delayMs) {
+        if (this.destroyed || this.replyPrefetchActive || this.replyPrefetchQueue.isEmpty()) {
+            return;
+        }
+        this.main.removeCallbacks(this.replyPrefetchPump);
+        this.main.postDelayed(this.replyPrefetchPump, Math.max(0L, delayMs));
+    }
+
+    private void pumpReplyPrefetch() {
+        if (this.destroyed || this.replyPrefetchActive) {
+            return;
+        }
+        CommentItem item = null;
+        while (!this.replyPrefetchQueue.isEmpty()) {
+            CommentItem next = this.replyPrefetchQueue.pollFirst();
+            if (next == null || next.rpid <= 0) {
+                continue;
+            }
+            ReplyState state = this.replyStates.get(Long.valueOf(next.rpid));
+            if (state != null && (state.loading || state.loadedOnce)) {
+                continue;
+            }
+            item = next;
+            break;
+        }
+        if (item == null) {
+            return;
+        }
+        Long key = Long.valueOf(item.rpid);
+        ReplyState state = this.replyStates.get(key);
+        if (state == null) {
+            state = new ReplyState();
+            state.total = item.rcount;
+            this.replyStates.put(key, state);
+        }
+        this.replyPrefetchActive = true;
+        Log.i(TAG, "replyPrefetch start rpid=" + item.rpid + " rcount=" + item.rcount);
+        fetchReplyPage(item.rpid, 1, false, true);
+    }
+
+    private void finishReplyPrefetch() {
+        this.replyPrefetchActive = false;
+        if (!this.destroyed && !this.replyPrefetchQueue.isEmpty()) {
+            scheduleReplyPrefetch(REPLY_PREFETCH_STEP_DELAY_MS);
         }
     }
 
@@ -502,19 +598,10 @@ final class CommentsPanelView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void prefetchReplies(CommentItem item) {
-        if (item == null || item.rpid <= 0 || item.rcount <= 0 || this.prefetchedReplies.size() >= 12 || !this.prefetchedReplies.add(Long.valueOf(item.rpid))) {
+        if (item == null) {
             return;
         }
-        ReplyState state = this.replyStates.get(Long.valueOf(item.rpid));
-        if (state != null && (state.loading || state.loadedOnce)) {
-            return;
-        }
-        if (state == null) {
-            ReplyState state2 = new ReplyState();
-            state2.total = item.rcount;
-            this.replyStates.put(Long.valueOf(item.rpid), state2);
-        }
-        fetchReplyPage(item.rpid, 1, false, true);
+        enqueueReplyPrefetches(java.util.Collections.singletonList(item), 0L);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -551,8 +638,12 @@ final class CommentsPanelView extends FrameLayout {
     private void fetchReplyPage(final long rpid, final int requestPage, final boolean expand, final boolean prefetch) {
         ReplyState state = this.replyStates.get(Long.valueOf(rpid));
         if (state == null) {
+            if (prefetch) {
+                finishReplyPrefetch();
+            }
             return;
         }
+        final int generation = this.commentsGeneration;
         state.loading = true;
         if (!prefetch) {
             state.userLoading = true;
@@ -568,28 +659,35 @@ final class CommentsPanelView extends FrameLayout {
         final CommentsPanelView f$0 = CommentsPanelView.this; // from class: com.bibiagent.app.CommentsPanelView$$ExternalSyntheticLambda4
             @Override // java.lang.Runnable
             public final void run() {
-                this.f$0.lambda$fetchReplyPage$6(rpid, requestPage, expand, prefetch);
+                this.f$0.lambda$fetchReplyPage$6(rpid, requestPage, expand, prefetch, generation);
             }
         });
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$fetchReplyPage$6(final long rpid, final int requestPage, final boolean expand, final boolean prefetch) {
+    public /* synthetic */ void lambda$fetchReplyPage$6(final long rpid, final int requestPage, final boolean expand, final boolean prefetch, final int generation) {
         final JSONObject value = this.extras.commentsReplies(this.aid, rpid, requestPage, this.commentType);
         this.main.post(new Runnable() {
         final CommentsPanelView f$0 = CommentsPanelView.this; // from class: com.bibiagent.app.CommentsPanelView$$ExternalSyntheticLambda0
             @Override // java.lang.Runnable
             public final void run() {
-                this.f$0.lambda$fetchReplyPage$5(rpid, expand, value, prefetch, requestPage);
+                this.f$0.lambda$fetchReplyPage$5(rpid, expand, value, prefetch, requestPage, generation);
             }
         });
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$fetchReplyPage$5(long rpid, boolean expand, JSONObject value, boolean prefetch, int requestPage) {
+    public /* synthetic */ void lambda$fetchReplyPage$5(long rpid, boolean expand, JSONObject value, boolean prefetch, int requestPage, int generation) {
         ReplyState current;
         boolean wantsExpand;
-        if (this.destroyed || (current = this.replyStates.get(Long.valueOf(rpid))) == null) {
+        if (this.destroyed || generation != this.commentsGeneration) {
+            return;
+        }
+        current = this.replyStates.get(Long.valueOf(rpid));
+        if (current == null) {
+            if (prefetch) {
+                finishReplyPrefetch();
+            }
             return;
         }
         boolean z = false;
@@ -610,7 +708,9 @@ final class CommentsPanelView extends FrameLayout {
             }
             if (wantsExpand || !prefetch) {
                 commitRowChange(rpid);
-                return;
+            }
+            if (prefetch) {
+                finishReplyPrefetch();
             }
             return;
         }
@@ -654,6 +754,9 @@ final class CommentsPanelView extends FrameLayout {
         if (wantsExpand || !prefetch) {
             commitRowChange(rpid);
         }
+        if (prefetch) {
+            finishReplyPrefetch();
+        }
     }
 
     private void commitRowChange(long rpid) {
@@ -693,6 +796,10 @@ final class CommentsPanelView extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: package-private */
     public void destroy() {
         this.destroyed = true;
+        this.commentsGeneration++;
+        this.replyPrefetchQueue.clear();
+        this.replyPrefetchActive = false;
+        this.main.removeCallbacks(this.replyPrefetchPump);
         animate().cancel();
         this.pool.shutdownNow();
         this.replyPool.shutdownNow();
