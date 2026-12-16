@@ -9,7 +9,7 @@ final class CoinStateView: UIView {
   private var coins = 0
 
   private let badgeSide: CGFloat = 24
-  private let coinSide: CGFloat = 18
+  private var coinSide: CGFloat = 18
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -40,6 +40,12 @@ final class CoinStateView: UIView {
 
   override var intrinsicContentSize: CGSize {
     CGSize(width: badgeSide, height: badgeSide)
+  }
+
+  func setCoinSide(_ value: CGFloat) {
+    guard value > 0, value != coinSide else { return }
+    coinSide = value
+    setNeedsLayout()
   }
 
   override func layoutSubviews() {

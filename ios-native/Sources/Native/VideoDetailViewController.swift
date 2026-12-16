@@ -314,6 +314,7 @@ final class VideoDetailViewController: UIViewController, UIGestureRecognizerDele
       value.adjustsFontSizeToFitWidth = true
       value.minimumScaleFactor = 0.7
     }
+    coinIcon.setCoinSide(17.5)
     actions.addArrangedSubview(makeActionGroup(
       icon: likeIcon, title: nil,
       count: likeValue, action: #selector(likeTapped)))
