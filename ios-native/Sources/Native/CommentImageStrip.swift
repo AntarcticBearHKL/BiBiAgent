@@ -196,11 +196,13 @@ final class CommentImageViewer: UIViewController, UIScrollViewDelegate,
     view.addSubview(pager)
 
     downloadButton.setTitle("下载图片", for: .normal)
-    downloadButton.setTitleColor(.white, for: .normal)
-    downloadButton.titleLabel?.font = NativeTheme.font(14, weight: .semibold)
-    downloadButton.backgroundColor = UIColor(white: 0, alpha: 0.42)
-    downloadButton.layer.cornerRadius = 18
-    downloadButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
+    downloadButton.setTitleColor(NativeTheme.foreground, for: .normal)
+    downloadButton.titleLabel?.font = NativeTheme.font(16, weight: .semibold)
+    downloadButton.backgroundColor = NativeTheme.surface
+    downloadButton.layer.cornerRadius = 22
+    downloadButton.layer.borderWidth = 0.5
+    downloadButton.layer.borderColor = NativeTheme.hairline.cgColor
+    downloadButton.contentEdgeInsets = UIEdgeInsets(top: 13, left: 26, bottom: 13, right: 26)
     downloadButton.addTarget(self, action: #selector(downloadTapped), for: .touchUpInside)
     view.addSubview(downloadButton)
     view.bringSubviewToFront(downloadButton)
@@ -221,9 +223,9 @@ final class CommentImageViewer: UIViewController, UIScrollViewDelegate,
       page.frame = CGRect(x: size.width * CGFloat(index), y: 0,
                           width: size.width, height: size.height)
     }
-    let buttonHeight: CGFloat = 44
+    let buttonHeight: CGFloat = 50
     let buttonWidth = max(
-      120,
+      132,
       downloadButton.sizeThatFits(
         CGSize(width: CGFloat.greatestFiniteMagnitude, height: buttonHeight)
       ).width

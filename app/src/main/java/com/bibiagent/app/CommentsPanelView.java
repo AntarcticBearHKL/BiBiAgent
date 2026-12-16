@@ -1616,28 +1616,28 @@ final class CommentsPanelView extends FrameLayout {
                 pager.setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
                 root.addView(pager, new FrameLayout.LayoutParams(-1, -1));
                 final TextView counter = new TextView(context);
-                counter.setTextColor(-1);
-                counter.setTextSize(2, 12.0f);
+                counter.setTextColor(NativeTheme.foreground(context));
+                counter.setTextSize(2, 13.0f);
                 counter.setTypeface(NativeTheme.numberTypeface());
-                counter.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 4.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 4.0f));
-                counter.setBackground(NativeTheme.rounded(1711276032, NativeTheme.dp(context, 12.0f)));
+                counter.setPadding(NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 5.0f), NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 5.0f));
+                counter.setBackground(viewerButtonBackground(context, 14.0f));
                 final Handler main = new Handler(Looper.getMainLooper());
                 final ExecutorService downloadPool = Executors.newSingleThreadExecutor();
                 FrameLayout.LayoutParams counterParams = new FrameLayout.LayoutParams(-2, -2);
                 counterParams.gravity = 81;
-                counterParams.bottomMargin = NativeTheme.dp(context, 92.0f);
+                counterParams.bottomMargin = NativeTheme.dp(context, 96.0f);
                 root.addView(counter, counterParams);
                 final TextView download = new TextView(context);
                 download.setText("下载图片");
-                download.setTextColor(-1);
-                download.setTextSize(2, 14.0f);
+                download.setTextColor(NativeTheme.foreground(context));
+                download.setTextSize(2, 16.0f);
                 download.setTypeface(NativeTheme.titleTypeface());
                 download.setGravity(17);
-                download.setPadding(NativeTheme.dp(context, 20.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 20.0f), NativeTheme.dp(context, 10.0f));
-                download.setBackground(NativeTheme.rounded(1711276032, NativeTheme.dp(context, 18.0f)));
+                download.setPadding(NativeTheme.dp(context, 26.0f), NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 26.0f), NativeTheme.dp(context, 12.0f));
+                download.setBackground(viewerButtonBackground(context, 22.0f));
                 FrameLayout.LayoutParams downloadParams = new FrameLayout.LayoutParams(-2, -2);
                 downloadParams.gravity = 81;
-                downloadParams.bottomMargin = NativeTheme.dp(context, 30.0f);
+                downloadParams.bottomMargin = NativeTheme.dp(context, 28.0f);
                 download.setOnClickListener(new View.OnClickListener() {
                     @Override // android.view.View.OnClickListener
                     public final void onClick(final View view) {
@@ -1678,14 +1678,15 @@ final class CommentsPanelView extends FrameLayout {
                 root.addView(download, downloadParams);
                 TextView close = new TextView(context);
                 close.setText("关闭");
-                close.setTextColor(-1);
-                close.setTextSize(2, 14.0f);
+                close.setTextColor(NativeTheme.foreground(context));
+                close.setTextSize(2, 16.0f);
+                close.setTypeface(NativeTheme.titleTypeface());
                 close.setGravity(17);
-                close.setPadding(NativeTheme.dp(context, 14.0f), NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 14.0f), NativeTheme.dp(context, 8.0f));
-                close.setBackground(NativeTheme.rounded(1711276032, NativeTheme.dp(context, 16.0f)));
+                close.setPadding(NativeTheme.dp(context, 22.0f), NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 22.0f), NativeTheme.dp(context, 12.0f));
+                close.setBackground(viewerButtonBackground(context, 22.0f));
                 FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(-2, -2);
                 closeParams.gravity = 8388661;
-                closeParams.topMargin = NativeTheme.dp(context, 32.0f);
+                closeParams.topMargin = NativeTheme.dp(context, 28.0f);
                 closeParams.rightMargin = NativeTheme.dp(context, 16.0f);
                 close.setOnClickListener(new View.OnClickListener() {
                     @Override // android.view.View.OnClickListener
@@ -1778,6 +1779,12 @@ final class CommentsPanelView extends FrameLayout {
                 });
                 sideLyingDialog.show();
             }
+        }
+
+        static GradientDrawable viewerButtonBackground(Context context, float radiusDp) {
+            GradientDrawable drawable = NativeTheme.rounded(NativeTheme.card(context), NativeTheme.dp(context, radiusDp));
+            drawable.setStroke(Math.max(1, NativeTheme.dp(context, 0.5f)), NativeTheme.hairline(context));
+            return drawable;
         }
 
         static String originalImageUrl(String url) {
