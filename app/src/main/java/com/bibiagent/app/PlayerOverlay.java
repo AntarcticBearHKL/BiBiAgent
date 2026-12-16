@@ -1756,7 +1756,7 @@ final class PlayerOverlay extends FrameLayout {
                 public final void run() {
                     this.f$0.lambda$start$17();
                 }
-            }, 1100L);
+            }, 250L);
         }
     }
 
@@ -1804,6 +1804,14 @@ final class PlayerOverlay extends FrameLayout {
         this.connecting = true;
         this.mediaRequested = false;
         showLoading("1/5 获取播放地址");
+        if (!forceRefresh && this.item.epId <= 0) {
+            JSONObject fast = this.api.cachedPlayQuality(this.item, qn);
+            if (fast != null) {
+                Log.i("BiBiAgentStart", "fast cached play apply bvid=" + this.item.bvid + " qn=" + qn);
+                lambda$loadQuality$19(token, fast);
+                return;
+            }
+        }
         this.playbackPool.execute(new Runnable() {
         final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.bibiagent.app.PlayerOverlay$$ExternalSyntheticLambda48
             @Override // java.lang.Runnable

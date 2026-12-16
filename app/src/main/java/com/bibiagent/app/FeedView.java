@@ -204,7 +204,7 @@ final class FeedView extends FrameLayout {
                     View child = recyclerView.findChildViewUnder(event.getX(), event.getY());
                     int position = child == null ? -1 : recyclerView.getChildAdapterPosition(child);
                     if (position >= 0 && position < FeedView.this.items.size()) {
-                        api.prefetchPlayQuality((VideoItem) FeedView.this.items.get(position), NativeTheme.quality(context));
+                        api.promotePlayQuality((VideoItem) FeedView.this.items.get(position), NativeTheme.quality(context));
                         return false;
                     }
                     return false;
@@ -914,11 +914,18 @@ final class FeedView extends FrameLayout {
             first = 0;
         }
         int last = this.layoutManager == null ? -1 : this.layoutManager.findLastVisibleItemPosition();
+        if (last < first) {
+            last = first;
+        }
         int qn = NativeTheme.quality(this.context);
-        int end = Math.min(this.items.size(), Math.max(first + 4, last + 1));
-        end = Math.min(end, first + 6);
-        for (int i = first; i < end; i++) {
-            this.api.prefetchPlayQuality(this.items.get(i), qn, i - first < 4);
+        // Every card the viewer can actually tap gets both its signed play URL
+        // and its startup media prefix warmed. The odd indices beyond the last
+        // visible card are only URL-warmed for a fast next swipe.
+        int visibleEnd = Math.min(this.items.size(), Math.max(last + 1, first + 8));
+        int urlEnd = Math.min(this.items.size(), Math.min(first + 10, Math.max(last + 3, first + 8)));
+        for (int i = first; i < urlEnd; i++) {
+            boolean bytes = i < visibleEnd;
+            this.api.prefetchPlayQuality(this.items.get(i), qn, bytes, false);
         }
     }
 
@@ -1660,6 +1667,12 @@ final class FeedView extends FrameLayout {
                 + " activeRows=" + this.gridBuffer.activeRowCount()
                 + " pendingRows=" + this.gridBuffer.pendingRowCount()
                 + " focusRow=" + newFocusRow);
+        this.main.post(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                FeedView.this.prefetchSources();
+            }
+        });
     }
 
     boolean isImmersiveMode() {
@@ -1707,8 +1720,15 @@ final class FeedView extends FrameLayout {
     }
 
     void onPauseFeed() {
+        onPauseFeed(false);
+    }
+
+    void onPauseFeed(boolean keepMediaPrefetch) {
         this.feedPaused = true;
         this.api.setBackgroundPrefetchPaused(true);
+        if (!keepMediaPrefetch) {
+            this.api.suspendMediaPrefetch();
+        }
         saveFeedState();
         if (this.immersiveMode && this.immersive != null) {
             this.immersive.pause();

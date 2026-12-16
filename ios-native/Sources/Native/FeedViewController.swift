@@ -1448,7 +1448,7 @@ final class FeedViewController: UIViewController,
       }
     }
     let qn = min(80, PlaybackSettings.previewQuality)
-    for index in indices.sorted().prefix(4) where index < items.count {
+    for index in indices.sorted().prefix(10) where index < items.count {
       let item = items[index]
       guard item.roomId == 0, !item.bvid.isEmpty else { continue }
       BiliAPI.shared.prefetchPlayQuality(item, qn: qn)

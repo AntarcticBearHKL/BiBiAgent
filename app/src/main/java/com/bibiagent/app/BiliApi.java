@@ -1,6 +1,7 @@
 package com.bibiagent.app;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.text.Html;
 import android.util.Log;
 import androidx.core.os.EnvironmentCompat;
@@ -69,7 +70,7 @@ final class BiliApi {
     });
     private final Object playCacheLock = new Object();
     private final Map<String, Object> playFlights = new HashMap();
-    private final Map<String, Object> prefetchFlights = new HashMap();
+    private final Map<String, PrefetchFlight> prefetchFlights = new HashMap();
     private final LinkedHashMap<String, CachedPlay> playCache = new LinkedHashMap<String, CachedPlay>(16, 0.75f, true) {
         final BiliApi f$0 = BiliApi.this; // from class: com.bibiagent.app.BiliApi.1
         @Override // java.util.LinkedHashMap
@@ -80,6 +81,7 @@ final class BiliApi {
     private final Set<String> playPrefetching = new HashSet();
     private int prefetchQueued = 0;
     private final ExecutorService playPrefetchPool = Executors.newFixedThreadPool(3);
+    private final ExecutorService urgentPrefetchPool = Executors.newSingleThreadExecutor();
     private final Map<String, Object> recommendFlights = new HashMap();
     private final TtlCache<String, JSONObject> recommendCache = new TtlCache<>(180000, 16);
     private final Set<String> recommendPrefetching = new HashSet();
@@ -95,6 +97,25 @@ final class BiliApi {
         Thread thread = new Thread(r, "bibiagent-play-cache");
         thread.setDaemon(true);
         return thread;
+    }
+
+    private static final class PrefetchFlight {
+        final String key;
+        volatile boolean urgent;
+        volatile boolean claimed;
+
+        PrefetchFlight(String key, boolean urgent) {
+            this.key = key;
+            this.urgent = urgent;
+        }
+
+        synchronized boolean claim() {
+            if (this.claimed) {
+                return false;
+            }
+            this.claimed = true;
+            return true;
+        }
     }
 
     private static final class CachedPlay {
@@ -558,12 +579,25 @@ final class BiliApi {
             prefetchLock = this.prefetchFlights.get(key);
         }
         if (prefetchLock != null) {
+            long deadline = SystemClock.elapsedRealtime() + 2500L;
             synchronized (prefetchLock) {
-                if (cachedPlay(key) == null) {
+                while (cachedPlay(key) == null) {
+                    boolean stillFlight;
+                    synchronized (this.prefetchFlights) {
+                        stillFlight = this.prefetchFlights.get(key) == prefetchLock;
+                    }
+                    if (!stillFlight) {
+                        break;
+                    }
+                    long left = deadline - SystemClock.elapsedRealtime();
+                    if (left <= 0L) {
+                        break;
+                    }
                     try {
-                        prefetchLock.wait(800L);
+                        prefetchLock.wait(Math.min(left, 250L));
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
+                        break;
                     }
                 }
             }
@@ -658,15 +692,32 @@ final class BiliApi {
         }
     }
 
-    void prefetchPlayQuality(VideoItem item, int qn) {
-        prefetchPlayQuality(item, qn, false);
+    JSONObject cachedPlayQuality(VideoItem item, int qn) {
+        if (item == null || item.bvid == null || item.bvid.isEmpty()
+                || this.cookies == null || !this.cookies.loggedIn()) {
+            return null;
+        }
+        int quality = NativeTheme.clampQuality(qn);
+        JSONObject cached = cachedPlay(playKey(item.bvid, Math.max(0L, item.cid), quality, false));
+        return acceptableQuality(cached, quality) ? cached : null;
     }
 
-    /* JADX WARN: Bottom block not found for handler: all -> 0x0091 */
-    /*
-        Code decompiled incorrectly, please refer to instructions dump.
-    */
-    void prefetchPlayQuality(final VideoItem item, int qn, final boolean prefetchBytes) {
+    void prefetchPlayQuality(VideoItem item, int qn) {
+        prefetchPlayQuality(item, qn, false, false);
+    }
+
+    void prefetchPlayQuality(VideoItem item, int qn, boolean prefetchBytes) {
+        prefetchPlayQuality(item, qn, prefetchBytes, false);
+    }
+
+    /// Called as soon as a card is touched or handed to the player. Both the
+    /// play URL and the first media bytes keep running even after the feed
+    /// pauses its background prefetch queue.
+    void promotePlayQuality(VideoItem item, int qn) {
+        prefetchPlayQuality(item, qn, true, true);
+    }
+
+    void prefetchPlayQuality(final VideoItem item, int qn, final boolean prefetchBytes, final boolean urgent) {
         if (item == null || item.bvid == null || item.bvid.isEmpty()
                 || this.cookies == null || !this.cookies.loggedIn()) {
             return;
@@ -678,99 +729,89 @@ final class BiliApi {
             CachedPlay cached = this.playCache.get(key);
             if (cached != null && cached.fresh() && acceptableQuality(cached.value, quality)) {
                 if (prefetchBytes) {
-                    prefetchFirstBytes(cached.value);
+                    prefetchFirstBytes(cached.value, urgent);
                 }
                 return;
             }
-            if (this.prefetchQueued >= 8) {
+            if (!urgent && this.prefetchQueued >= 10) {
                 return;
             }
             if (this.playPrefetching.add(key)) {
                 this.prefetchQueued++;
-                final Object flight = new Object();
+                final PrefetchFlight flight = new PrefetchFlight(key, urgent);
                 synchronized (this.prefetchFlights) {
                     this.prefetchFlights.put(key, flight);
                 }
-                this.playPrefetchPool.execute(new Runnable() {
-        final BiliApi f$0 = BiliApi.this; // from class: com.bibiagent.app.BiliApi$$ExternalSyntheticLambda4
+                Runnable task = new Runnable() {
                     @Override // java.lang.Runnable
                     public final void run() {
-                        this.f$0.lambda$prefetchPlayQuality$3(item, cid, quality, prefetchBytes, flight, key);
+                        BiliApi.this.runPlayPrefetch(
+                                item, cid, quality, prefetchBytes, flight, key);
                     }
-                });
+                };
+                if (urgent) {
+                    this.urgentPrefetchPool.execute(task);
+                } else {
+                    this.playPrefetchPool.execute(task);
+                }
+            } else if (urgent) {
+                PrefetchFlight flight;
+                synchronized (this.prefetchFlights) {
+                    flight = this.prefetchFlights.get(key);
+                }
+                if (flight != null) {
+                    flight.urgent = true;
+                    final PrefetchFlight promoted = flight;
+                    final VideoItem promotedItem = item;
+                    final long promotedCid = cid;
+                    final int promotedQuality = quality;
+                    this.urgentPrefetchPool.execute(new Runnable() {
+                        @Override // java.lang.Runnable
+                        public final void run() {
+                            BiliApi.this.runPlayPrefetch(
+                                    promotedItem, promotedCid, promotedQuality,
+                                    true, promoted, key);
+                        }
+                    });
+                }
             }
         }
     }
 
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$prefetchPlayQuality$3(VideoItem item, long cid, int quality, boolean prefetchBytes, Object flight, String key) {
+    private void runPlayPrefetch(VideoItem item, long cid, int quality, boolean prefetchBytes,
+                                 PrefetchFlight flight, String key) {
+        if (!flight.claim()) {
+            return;
+        }
         this.prefetchThread.set(true);
         try {
-            try {
+            if (!flight.urgent) {
                 Thread.sleep(40L);
-                if (this.backgroundPrefetchPaused) {
-                    this.prefetchThread.remove();
-                    synchronized (flight) {
-                        flight.notifyAll();
-                    }
-                    synchronized (this.prefetchFlights) {
-                        if (this.prefetchFlights.get(key) == flight) {
-                            this.prefetchFlights.remove(key);
-                        }
-                    }
-                    synchronized (this.playCacheLock) {
-                        this.playPrefetching.remove(key);
-                        this.prefetchQueued = Math.max(0, this.prefetchQueued - 1);
-                    }
-                    return;
-                }
-                JSONObject value = playQualityPrefetch(item.bvid, cid, quality);
-                if (prefetchBytes) {
-                    prefetchFirstBytes(value);
-                }
-                this.prefetchThread.remove();
-                synchronized (flight) {
-                    flight.notifyAll();
-                }
-                synchronized (this.prefetchFlights) {
-                    if (this.prefetchFlights.get(key) == flight) {
-                        this.prefetchFlights.remove(key);
-                    }
-                }
-                synchronized (this.playCacheLock) {
-                    this.playPrefetching.remove(key);
-                    this.prefetchQueued = Math.max(0, this.prefetchQueued - 1);
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                this.prefetchThread.remove();
-                synchronized (flight) {
-                    flight.notifyAll();
-                    synchronized (this.prefetchFlights) {
-                        if (this.prefetchFlights.get(key) == flight) {
-                            this.prefetchFlights.remove(key);
-                        }
-                        synchronized (this.playCacheLock) {
-                            this.playPrefetching.remove(key);
-                            this.prefetchQueued = Math.max(0, this.prefetchQueued - 1);
-                        }
-                    }
+            }
+            if (!flight.urgent && this.backgroundPrefetchPaused) {
+                return;
+            }
+            JSONObject value = playQualityPrefetch(item.bvid, cid, quality);
+            if (prefetchBytes || flight.urgent) {
+                prefetchFirstBytes(value, flight.urgent);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable error) {
+            Log.w(TAG, "play prefetch failed " + item.bvid, error);
+        } finally {
+            this.prefetchThread.remove();
+            synchronized (this.prefetchFlights) {
+                if (this.prefetchFlights.get(key) == flight) {
+                    this.prefetchFlights.remove(key);
                 }
             }
-        } catch (Throwable th) {
-            this.prefetchThread.remove();
             synchronized (flight) {
                 flight.notifyAll();
-                synchronized (this.prefetchFlights) {
-                    if (this.prefetchFlights.get(key) == flight) {
-                        this.prefetchFlights.remove(key);
-                    }
-                    synchronized (this.playCacheLock) {
-                        this.playPrefetching.remove(key);
-                        this.prefetchQueued = Math.max(0, this.prefetchQueued - 1);
-                        throw th;
-                    }
-                }
+            }
+            synchronized (this.playCacheLock) {
+                this.playPrefetching.remove(key);
+                this.prefetchQueued = Math.max(0, this.prefetchQueued - 1);
             }
         }
     }
@@ -787,7 +828,12 @@ final class BiliApi {
     }
 
     private void prefetchFirstBytes(JSONObject value) {
-        if (this.context == null || value == null || !value.optBoolean("ok", false) || this.backgroundPrefetchPaused) {
+        prefetchFirstBytes(value, false);
+    }
+
+    private void prefetchFirstBytes(JSONObject value, boolean urgent) {
+        if (this.context == null || value == null || !value.optBoolean("ok", false)
+                || (!urgent && this.backgroundPrefetchPaused)) {
             return;
         }
         String video = value.optString("url", value.optString("remote", ""));
@@ -795,14 +841,24 @@ final class BiliApi {
         if (video.isEmpty()) {
             return;
         }
+        MediaProxy proxy = MediaProxy.get(this.context);
+        if (proxy.startupPrefetchActiveOrDone(video, audio)) {
+            return;
+        }
         Map<String, String> headers = MediaProxy.mediaHeaders(this.cookies);
-        MediaProxy.get(this.context).prepareLocalDash(video, audio, headers, value);
+        proxy.prepareLocalDash(video, audio, headers, value);
     }
 
     void setBackgroundPrefetchPaused(boolean paused) {
         this.backgroundPrefetchPaused = paused;
+        if (!paused && this.context != null) {
+            MediaProxy.get(this.context).setPlaybackActive(false);
+        }
+    }
+
+    void suspendMediaPrefetch() {
         if (this.context != null) {
-            MediaProxy.get(this.context).setPlaybackActive(paused);
+            MediaProxy.get(this.context).suspendBackgroundDownloads();
         }
     }
 

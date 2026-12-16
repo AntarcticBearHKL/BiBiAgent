@@ -832,7 +832,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 closeOverlay(false);
             }
             if (this.feed != null) {
-                this.feed.onPauseFeed();
+                this.feed.onPauseFeed(true);
             }
             this.tabBar.setHidden(true, true);
             if (SideLyingMode.enabled(this)) {
@@ -840,6 +840,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 applySideLyingOrientation(this.lastOrientationDegrees);
             } else {
                 setRequestedOrientation(10);
+            }
+            if (item.epId <= 0) {
+                this.api.promotePlayQuality(item, NativeTheme.quality(this));
             }
             PlayerOverlay view = new PlayerOverlay(this, this.api, this.cookies, item, source, handoff, new Runnable() {
         final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda0
@@ -1761,6 +1764,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.api != null) {
             this.api.setBackgroundPrefetchPaused(true);
+            this.api.suspendMediaPrefetch();
         }
         if (this.networkCallback != null) {
             try {
