@@ -1102,7 +1102,7 @@ private final class PanelCommentCell: UITableViewCell {
 
     message.font = NativeTheme.font(16.5, weight: .regular)
     message.textColor = NativeTheme.foreground.withAlphaComponent(0.9)
-    message.textAlignment = .left
+    message.textAlignment = .justified
     message.numberOfLines = 0
     message.lineBreakMode = .byWordWrapping
 
@@ -1445,7 +1445,7 @@ private final class PanelCommentCell: UITableViewCell {
     header.distribution = .fill
 
     let replyMessage = CommentMessageLabel()
-    replyMessage.textAlignment = .left
+    replyMessage.textAlignment = .justified
     replyMessage.configure(
       text: item.message,
       emotes: item.emotes,
@@ -1551,7 +1551,7 @@ private final class PanelReplyCell: UITableViewCell {
         equalTo: header.widthAnchor, multiplier: weight / 9.0).isActive = true
     }
 
-    message.textAlignment = .left
+    message.textAlignment = .justified
     message.numberOfLines = 0
     message.lineBreakMode = .byWordWrapping
 

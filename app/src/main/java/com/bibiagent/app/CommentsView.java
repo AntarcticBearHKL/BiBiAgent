@@ -441,7 +441,7 @@ final class CommentsView {
             this.name = new TextView(getContext());
             this.locationIcon = new ImageView(getContext());
             this.location = new TextView(getContext());
-            this.message = new TextView(getContext());
+            this.message = new JustifiedTextView(getContext());
             this.likes = new TextView(getContext());
             this.replyCount = new TextView(getContext());
             this.time = new TextView(getContext());

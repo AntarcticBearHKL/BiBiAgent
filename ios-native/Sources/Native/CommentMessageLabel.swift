@@ -72,10 +72,12 @@ final class CommentMessageLabel: UILabel {
 
   private func render() {
     let style = NSMutableParagraphStyle()
+    style.alignment = .justified
     style.minimumLineHeight = lineHeight
     style.maximumLineHeight = lineHeight
     style.lineBreakMode = .byWordWrapping
     style.paragraphSpacing = paragraphSpacing
+    textAlignment = .justified
     let attributes: [NSAttributedString.Key: Any] = [
       .font: textFont,
       .foregroundColor: textColorValue,

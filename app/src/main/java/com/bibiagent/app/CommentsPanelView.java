@@ -1900,7 +1900,7 @@ final class CommentsPanelView extends FrameLayout {
             this.time.setTextSize(2, 12.0f);
             this.time.setGravity(8388627);
             metricRow.addView(this.time, new LinearLayout.LayoutParams(0, -2, 1.0f));
-            this.message = new TextView(context);
+            this.message = new JustifiedTextView(context);
             this.message.setTextColor((NativeTheme.foreground(context) & ViewCompat.MEASURED_SIZE_MASK) | (-620756992));
             this.message.setTextSize(2, 15.0f);
             NativeTheme.applyIosLineHeight(this.message, 25.0f);
@@ -2050,7 +2050,7 @@ final class CommentsPanelView extends FrameLayout {
             LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(-1, -2);
             bodyParams.topMargin = NativeTheme.dp(context, 8.0f);
             addView(body, bodyParams);
-            this.message = new TextView(context);
+            this.message = new JustifiedTextView(context);
             this.message.setTextColor((NativeTheme.foreground(context) & ViewCompat.MEASURED_SIZE_MASK) | (-436207616));
             this.message.setTextSize(2, 15.0f);
             NativeTheme.applyIosLineHeight(this.message, 24.0f);
