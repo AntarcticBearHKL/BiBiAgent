@@ -176,6 +176,18 @@ final class WatchStore {
         }
     }
 
+    /** Copy of the local watch-position ledger (bvid and c:cid keys, seconds). */
+    static synchronized JSONObject snapshot() {
+        JSONObject out = new JSONObject();
+        try {
+            for (Map.Entry<String, Long> entry : progress.entrySet()) {
+                out.put(entry.getKey(), entry.getValue());
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
     private static void persistLocked() {
         if (prefs == null) {
             return;

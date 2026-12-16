@@ -445,6 +445,61 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.tabBar.setForcedDark("recommend".equals(this.currentEntryId) && this.feed != null && this.feed.isImmersiveMode());
     }
 
+    private void openAgentView() {
+        if (this.loginGateView != null || this.root == null) {
+            return;
+        }
+        if (this.overlay != null || this.myView != null || this.hasModuleOverlay()) {
+            return;
+        }
+        if (this.fish == null) {
+            if (this.cookies == null || this.api == null || this.extras == null) {
+                return;
+            }
+            FishView view = new FishView(this, this.cookies, this.api, this.extras, new FishView.Host() {
+                @Override
+                public void onClose() {
+                    MainActivity.this.closeAgentView();
+                }
+            });
+            this.fish = view;
+            this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        }
+        this.fish.setVisibility(View.VISIBLE);
+        this.fish.bringToFront();
+        if (this.feed != null) {
+            this.feed.onPauseFeed();
+        }
+        if (this.tabBar != null) {
+            this.tabBar.setHidden(true, true);
+        }
+        refreshHomeStatusBar();
+        refreshSystemEdgeGestures();
+        refreshPageOrientation();
+    }
+
+    private void closeAgentView() {
+        if (this.fish == null) {
+            return;
+        }
+        // Keep the page (and a running Agent turn) alive while the user browses
+        // other tabs; reopening Agent resumes exactly where it left off.
+        this.fish.setVisibility(View.GONE);
+        if (this.tabBar != null) {
+            this.tabBar.selectId(this.currentEntryId, false);
+            boolean hidden = this.toolbarHidden || this.hasModuleOverlay() || this.overlay != null
+                || this.playerOpening || this.myView != null || this.messagesView != null || this.moduleView != null;
+            this.tabBar.setHidden(hidden, false);
+        }
+        if (this.feed != null && this.currentView == this.feed && this.overlay == null
+            && this.myView == null && !hasModuleOverlay()) {
+            this.feed.onResumeFeed();
+        }
+        refreshHomeStatusBar();
+        refreshSystemEdgeGestures();
+        refreshPageOrientation();
+    }
+
     private void showTab(int index) {
         String entryId;
         if (this.feed != null && this.currentView == this.feed && index != 0) {
@@ -502,13 +557,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 this.currentView = this.dynamic;
                 entryId = "dynamic";
                 break;
-            case 2:
-                if (this.fish == null) {
-                    this.fish = new FishView(this, this.extras);
-                }
-                this.currentView = this.fish;
-                entryId = "fish";
-                break;
             default:
                 this.currentView = fourthView();
                 entryId = this.fourthId;
@@ -545,7 +593,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (controller == null) {
             return;
         }
-        boolean home = this.currentView == this.feed && this.overlay == null && this.myView == null && !hasModuleOverlay();
+        boolean home = this.fish == null && this.currentView == this.feed && this.overlay == null
+            && this.myView == null && !hasModuleOverlay();
         if (home) {
             controller.hide(WindowInsets.Type.statusBars());
         } else {
@@ -620,7 +669,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 showTab(1);
                 break;
             case "fish":
-                showTab(2);
+                openAgentView();
                 break;
             case "favorites":
                 openHomeModuleView(ModuleView.Type.FAVORITES, "收藏夹", R.drawable.ic_nav_favorite);
@@ -2342,6 +2391,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.tutorialView.handleBack();
             return;
         }
+        if (this.fish != null) {
+            if (!this.fish.handleBack()) {
+                closeAgentView();
+            }
+            return;
+        }
         if (this.myView != null) {
             closeMyView();
             return;
@@ -2395,6 +2450,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.tutorialView != null) {
             this.tutorialView.handleBack();
+            return;
+        }
+        if (this.fish != null) {
+            if (!this.fish.handleBack()) {
+                closeAgentView();
+            }
             return;
         }
         if (this.myView != null) {

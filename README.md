@@ -62,7 +62,12 @@ WebView, HTML, CSS, JavaScript, local web server, or bundled web UI**.
 - Comments with native input and one-tap nested reply lists, in a flat minimal
   layout with aligned avatars, semibold names, right-aligned relative times,
   generous line spacing and text-column separators; danmaku load/send/toggle.
-- AI 养鱼 screen using an OpenAI-compatible endpoint, native fields and output.
+- AI Agent page opened from the bottom Agent tab as a full-screen conversation:
+  OpenCode Go chat completions (`deepseek-v4.1-flash`, streaming thinking and
+  replies), desktop-style foldable tool calls/results, markdown rendering,
+  saved local history and API-key settings; the conversational tool set covers
+  Bilibili discovery, subtitles, danmaku, comments, frame contact-sheet clips,
+  web search, account reads, workspace files, knowledge bases and poster drafts.
 - Settings: theme system/light/dark, default quality, account, about.
 - Light theme pure `#FFFFFF`; dark theme pure `#000000`.
 
