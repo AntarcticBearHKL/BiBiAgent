@@ -54,13 +54,14 @@ final class MediaProxy {
     private static final long LOCAL_VIDEO_BYTES = 4194304;
     private static final int LOCAL_VIDEO_PARTS = 8;
     private static final int BACKGROUND_PREFETCH_PARTS = 1;
+    private static final int ACTIVE_PREFETCH_PARTS = 1;
     private static final long VIDEO_HEAD_BYTES = 524288;
     private static final long AUDIO_HEAD_BYTES = 131072;
-    private static final long ROLLING_VIDEO_CHUNK = 4194304L;
+    private static final long ROLLING_VIDEO_CHUNK = 2097152L;
     private static final long ROLLING_AUDIO_CHUNK = 1048576L;
-    private static final long ROLLING_VIDEO_WINDOW = 2147483648L;
-    private static final long ROLLING_AUDIO_WINDOW = 134217728L;
-    private static final int ROLLING_VIDEO_CONNECTIONS = 4;
+    private static final long ROLLING_VIDEO_WINDOW = 4194304L;
+    private static final long ROLLING_AUDIO_WINDOW = 2097152L;
+    private static final int ROLLING_VIDEO_CONNECTIONS = 1;
     private static final int ROLLING_AUDIO_CONNECTIONS = 1;
     private static final int MAX_CHUNKS = 128;
     static final String MEDIA_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -148,8 +149,18 @@ final class MediaProxy {
     void setPlaybackActive(boolean active) {
         this.playbackActive = active;
         if (!active) {
+            String videoKey = this.activeVideoKey;
+            String audioKey = this.activeAudioKey;
             this.activeVideoKey = "";
             this.activeAudioKey = "";
+            for (LocalTrack track : this.localTracks.values()) {
+                if ((!videoKey.isEmpty() && track.key.equals(videoKey))
+                        || (!audioKey.isEmpty() && track.key.equals(audioKey))) {
+                    track.cancelPrefetch();
+                } else {
+                    track.cancelRolling();
+                }
+            }
         }
     }
 
@@ -231,6 +242,10 @@ final class MediaProxy {
     /* JADX INFO: Access modifiers changed from: private */
     public boolean isActiveTrack(String key) {
         return !this.playbackActive || key.equals(this.activeVideoKey) || key.equals(this.activeAudioKey);
+    }
+
+    private boolean isForegroundTrack(String key) {
+        return this.playbackActive && (key.equals(this.activeVideoKey) || key.equals(this.activeAudioKey));
     }
 
     void resetNetwork() {
@@ -1693,11 +1708,19 @@ final class MediaProxy {
                         this.partProgress[i] = this.partEnd[i] + 1;
                     }
                 } else {
-                    int launch = active ? this.parts : Math.min(this.parts, BACKGROUND_PREFETCH_PARTS);
-                    for (int i2 = 0; i2 < launch; i2++) {
+                    int launch = active ? ACTIVE_PREFETCH_PARTS : Math.min(this.parts, BACKGROUND_PREFETCH_PARTS);
+                    int running = 0;
+                    for (int i = 0; i < this.parts; i++) {
+                        if (this.partRunning[i]) {
+                            running++;
+                        }
+                    }
+                    int slots = Math.max(0, launch - running);
+                    for (int i2 = 0; i2 < this.parts && slots > 0; i2++) {
                         if (!this.partDone[i2] && !this.partRunning[i2]) {
                             this.partRunning[i2] = true;
                             final int index = i2;
+                            slots--;
                             MediaProxy.this.localDownloads.execute(new Runnable() {
                                 @Override // java.lang.Runnable
                                 public final void run() {
@@ -1792,29 +1815,49 @@ final class MediaProxy {
             }
         }
 
+        private void cancelPartCallsFrom(int fromIndex) {
+            synchronized (this) {
+                for (int i = Math.max(0, fromIndex); i < this.parts; i++) {
+                    Call call = this.partCalls[i];
+                    if (call != null) {
+                        try {
+                            call.cancel();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        }
+
+        private void cancelRollingFrom(long fromIndex) {
+            for (Map.Entry<Long, Call> entry : this.rollingCalls.entrySet()) {
+                if (entry.getKey().longValue() >= fromIndex) {
+                    try {
+                        entry.getValue().cancel();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+
         void kickRolling(long position) {
-            if (this.total <= 0L) {
+            long total = this.total;
+            if (total <= 0L) {
                 return;
             }
+            long chunk = rollingChunkSize();
             long anchor = Math.max(0L, position);
             this.rollingPosition = anchor;
-            long anchorIndex = anchor / rollingChunkSize();
-            long minIndex = Long.MAX_VALUE;
-            long maxIndex = Long.MIN_VALUE;
-            for (Long key : this.rollingCalls.keySet()) {
-                long index = key.longValue();
-                if (index < minIndex) {
-                    minIndex = index;
-                }
-                if (index > maxIndex) {
-                    maxIndex = index;
-                }
+            if (anchor >= total) {
+                cancelRolling();
+                return;
             }
-            boolean jumped = minIndex != Long.MAX_VALUE && (anchorIndex < minIndex - 4L || anchorIndex > maxIndex + 4L);
+            long anchorIndex = anchor / chunk;
+            long maxChunks = Math.max(1L, rollingWindow() / chunk);
+            long lastIndex = anchorIndex + maxChunks - 1L;
             for (Map.Entry<Long, Call> entry : this.rollingCalls.entrySet()) {
                 long index = entry.getKey().longValue();
-                boolean cancel = jumped ? (index < anchorIndex - 1L || index > anchorIndex + 2L) : index + 8L < anchorIndex;
-                if (cancel) {
+                if (index < anchorIndex || index > lastIndex) {
                     try {
                         entry.getValue().cancel();
                     } catch (Throwable ignored) {
@@ -1825,7 +1868,7 @@ final class MediaProxy {
         }
 
         private boolean isRollingTrack() {
-            return this.key.equals(MediaProxy.this.activeVideoKey) || this.key.equals(MediaProxy.this.activeAudioKey);
+            return MediaProxy.this.isForegroundTrack(this.key);
         }
 
         private void pumpRolling(long position) {
@@ -1835,21 +1878,33 @@ final class MediaProxy {
             }
             long chunk = rollingChunkSize();
             long anchor = Math.max(0L, position);
-            long offset = (anchor / chunk) * chunk;
-            long horizon = Math.min(total, anchor + rollingWindow());
+            if (anchor >= total) {
+                return;
+            }
+            long anchorIndex = anchor / chunk;
+            long maxChunks = Math.max(1L, rollingWindow() / chunk);
+            long endIndex = anchorIndex + maxChunks;
+            long horizon = Math.min(total, endIndex * chunk);
+            long offset = anchorIndex * chunk;
             int max = rollingConnections();
             synchronized (this) {
-                int inFlight = this.rollingRunning.size();
+                int inFlight = 0;
+                for (Long value : this.rollingRunning) {
+                    long index = value.longValue();
+                    if (index >= anchorIndex && index < endIndex) {
+                        inFlight++;
+                    }
+                }
                 while (offset < horizon && inFlight < max) {
                     final long index = offset / chunk;
-                    long chunkEnd = Math.min(total, offset + chunk);
-                    if (offset >= total) {
-                        break;
-                    }
-                    if (!this.rollingDone.contains(index) && !this.rollingRunning.contains(index)) {
-                        Long retryAt = this.rollingRetryAt.get(index);
-                        if (retryAt == null || SystemClock.elapsedRealtime() >= retryAt.longValue()) {
-                            if (this.rollingRunning.add(index)) {
+                    if (!this.rollingDone.contains(Long.valueOf(index))) {
+                        if (!this.rollingRunning.contains(Long.valueOf(index))) {
+                            Long retryAt = this.rollingRetryAt.get(Long.valueOf(index));
+                            if (retryAt != null
+                                    && SystemClock.elapsedRealtime() < retryAt.longValue()) {
+                                break;
+                            }
+                            if (this.rollingRunning.add(Long.valueOf(index))) {
                                 inFlight++;
                                 MediaProxy.this.localDownloads.execute(new Runnable() {
                                     @Override // java.lang.Runnable
@@ -1860,7 +1915,7 @@ final class MediaProxy {
                             }
                         }
                     }
-                    offset = chunkEnd;
+                    offset += chunk;
                 }
             }
         }
@@ -1920,16 +1975,17 @@ final class MediaProxy {
             long end = total > 0L ? Math.min(total - 1L, start + chunk - 1L) : start + chunk - 1L;
             long written = 0L;
             boolean complete = false;
-            boolean active = false;
+            boolean canceled = false;
+            Call call = null;
             RandomAccessFile raf = null;
             Response response = null;
             try {
-                active = isRollingTrack();
-                if (!active || (total > 0L && start >= total)) {
+                if (!isRollingTrack() || (total > 0L && start >= total)) {
+                    canceled = true;
                     return;
                 }
                 Request request = request(this.url, "bytes=" + start + "-" + end);
-                Call call = MediaProxy.this.http.newCall(request);
+                call = MediaProxy.this.http.newCall(request);
                 call.timeout().timeout(60L, TimeUnit.SECONDS);
                 this.rollingCalls.put(Long.valueOf(index), call);
                 response = call.execute();
@@ -1957,7 +2013,8 @@ final class MediaProxy {
                 raf.seek(start);
                 byte[] buffer = new byte[65536];
                 while (written < want) {
-                    if (!isRollingTrack()) {
+                    if (!isRollingTrack() || call.isCanceled()) {
+                        canceled = true;
                         return;
                     }
                     int read = in.read(buffer, 0, (int) Math.min((long) buffer.length, want - written));
@@ -1981,13 +2038,19 @@ final class MediaProxy {
                     this.rollingProgress.put(Long.valueOf(index), Long.valueOf(start + written));
                 }
             } catch (Throwable error) {
+                canceled = call != null && call.isCanceled();
                 String reason = error == null ? "" : String.valueOf(error.getMessage()).toLowerCase(Locale.ROOT);
-                boolean canceled = reason.contains("socket closed") || reason.contains("cancel") || reason.contains("closed") || reason.contains("interrupt");
+                if (reason.contains("socket closed") || reason.contains("cancel")
+                        || reason.contains("closed") || reason.contains("interrupt")) {
+                    canceled = true;
+                }
                 if (!canceled && isRollingTrack()) {
                     Log.w(TAG, "rolling prefetch failed " + this.key + " chunk=" + index + " start=" + start + " end=" + end + " total=" + this.total + " written=" + written + " error=" + error);
                 }
             } finally {
-                this.rollingCalls.remove(Long.valueOf(index));
+                if (call != null && this.rollingCalls.get(Long.valueOf(index)) == call) {
+                    this.rollingCalls.remove(Long.valueOf(index));
+                }
                 if (response != null) {
                     try {
                         response.close();
@@ -2015,7 +2078,7 @@ final class MediaProxy {
                                 }
                             }
                         }
-                    } else {
+                    } else if (!canceled) {
                         this.rollingProgress.remove(Long.valueOf(index));
                         this.rollingRetryAt.put(Long.valueOf(index), Long.valueOf(SystemClock.elapsedRealtime() + 1500L));
                     }
@@ -2108,6 +2171,7 @@ final class MediaProxy {
                 raf.seek(start);
                 byte[] buffer = new byte[32768];
                 long written = 0L;
+                long reported = 0L;
                 while (written < want) {
                     if (MediaProxy.this.backgroundPrefetchPaused) {
                         return false;
@@ -2120,6 +2184,15 @@ final class MediaProxy {
                         raf.write(buffer, 0, read);
                         written += (long) read;
                         NETWORK_BYTES.addAndGet(read);
+                        if (written - reported >= 32768L || written >= want) {
+                            reported = written;
+                            synchronized (this) {
+                                if (!MediaProxy.this.backgroundPrefetchPaused) {
+                                    this.partProgress[index] = start + written;
+                                    notifyAll();
+                                }
+                            }
+                        }
                     }
                 }
                 complete = written == want || (this.total > 0L && start + written >= this.total);
@@ -2160,7 +2233,7 @@ final class MediaProxy {
                         this.partProgress[index] = this.partStart[index];
                     }
                     notifyAll();
-                    restart = !complete && isRollingTrack();
+                    restart = isRollingTrack();
                 }
                 if (restart) {
                     startPrefetch();
@@ -2180,18 +2253,33 @@ final class MediaProxy {
         RandomAccessFile raf = null;
         Response response = null;
         Call call = null;
+        boolean complete = false;
         if (!MediaProxy.this.isActiveTrack(this.key)) {
+            boolean restart;
             synchronized (this) {
                 this.partRunning[index] = false;
+                notifyAll();
+                restart = isRollingTrack();
+            }
+            if (restart) {
+                startPrefetch();
             }
             return;
         }
         try {
+            boolean alreadyDone;
             synchronized (this) {
-                if (this.partDone[index]) {
+                alreadyDone = this.partDone[index];
+                if (alreadyDone) {
                     this.partRunning[index] = false;
-                    return;
+                    notifyAll();
                 }
+            }
+            if (alreadyDone) {
+                if (isRollingTrack()) {
+                    startPrefetch();
+                }
+                return;
             }
             Request request = request(this.url, "bytes=" + start + "-" + end);
             call = MediaProxy.this.http.newCall(request);
@@ -2239,7 +2327,7 @@ final class MediaProxy {
                     }
                 }
             }
-            boolean complete = written == want
+            complete = written == want
                 || (this.total > 0 && start + written >= this.total);
             synchronized (this) {
                 this.partProgress[index] = start + written;
@@ -2274,14 +2362,6 @@ final class MediaProxy {
                     }
                     notifyAll();
                 }
-                if (allDone && isRollingTrack()) {
-                    synchronized (this) {
-                        if (this.rollingPosition < this.targetBytes) {
-                            this.rollingPosition = this.targetBytes;
-                        }
-                    }
-                    startRollingPrefetch();
-                }
             }
         } catch (Throwable error) {
             String reason = error == null ? "" : String.valueOf(error.getMessage()).toLowerCase(Locale.ROOT);
@@ -2308,6 +2388,9 @@ final class MediaProxy {
                 }
                 this.partRunning[index] = false;
                 notifyAll();
+            }
+            if (complete && isRollingTrack()) {
+                startPrefetch();
             }
         }
     }
@@ -2337,9 +2420,6 @@ final class MediaProxy {
             if (this.total > 0L) {
                 synchronized (this) {
                     notifyAll();
-                }
-                if (isRollingTrack()) {
-                    startRollingPrefetch();
                 }
             }
         }
@@ -2431,7 +2511,6 @@ final class MediaProxy {
         }
 
         void serve(Socket client, String rangeHeader, boolean head) throws Exception {
-            startPrefetch();
             long start = 0L;
             long end = -1L;
             boolean ranged = rangeHeader != null && rangeHeader.startsWith("bytes=");
@@ -2518,8 +2597,12 @@ final class MediaProxy {
                     serveFile(client, start, end, head);
                     return;
                 }
+                int firstIndex = partIndexFor(start);
                 if (!head && servePrefixParts(client, start, end)) {
                     return;
+                }
+                if (!head && firstIndex >= 0 && isForegroundTrack(this.key)) {
+                    cancelPartCallsFrom(firstIndex);
                 }
                 serveUpstream(client, start, end, head);
                 return;
@@ -2527,25 +2610,28 @@ final class MediaProxy {
             serveRolling(client, start, end, head);
         }
 
+        private boolean rollingCovers(long start, long end) {
+            if (start < 0L || end < start) {
+                return false;
+            }
+            long chunk = rollingChunkSize();
+            long first = start / chunk;
+            long last = end / chunk;
+            for (long index = first; index <= last; index++) {
+                long chunkEnd = Math.min(end, ((index + 1L) * chunk) - 1L);
+                if (this.rollingDone.contains(Long.valueOf(index))) {
+                    continue;
+                }
+                Long progress = this.rollingProgress.get(Long.valueOf(index));
+                if (progress == null || progress.longValue() <= chunkEnd) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         private void serveRolling(Socket client, long start, long end, boolean head) throws Exception {
             if (!isRollingTrack()) {
-                serveUpstream(client, start, end, head);
-                return;
-            }
-            if (start < this.targetBytes) {
-                if (!head && servePrefixParts(client, start, end)) {
-                    return;
-                }
-                if (!head && awaitParts(start, end, 1500L)) {
-                    serveFile(client, start, end, head);
-                    return;
-                }
-                synchronized (this) {
-                    if (this.rollingPosition < this.targetBytes) {
-                        this.rollingPosition = this.targetBytes;
-                    }
-                }
-                startRollingPrefetch();
                 serveUpstream(client, start, end, head);
                 return;
             }
@@ -2553,27 +2639,31 @@ final class MediaProxy {
             long rollChunk = rollingChunkSize();
             long rollIndex = start / rollChunk;
             if (!rollingReady(rollIndex, start)) {
-                if (head || length <= 65536L) {
-                    // Tiny range requests (index/tail probes) should go straight
-                    // upstream instead of waiting on a 4MB rolling chunk.
-                    serveUpstream(client, start, end, head);
-                    return;
+                // The player's current chunk has no cached byte yet. Never wait
+                // for lookahead: free the prefetch connection and go straight
+                // to the CDN for this exact range.
+                if (!head && length > 65536L && isForegroundTrack(this.key)) {
+                    cancelRolling();
                 }
-                kickRolling(start);
-                if (!awaitRollingData(start, 140L)) {
-                    serveUpstream(client, start, end, false);
-                    return;
-                }
-            } else {
-                kickRolling(start);
+                serveUpstream(client, start, end, head);
+                return;
             }
+            if (rollingCovers(start, end)) {
+                serveFile(client, start, end, head);
+                if (!head) {
+                    kickRolling(end + 1L);
+                }
+                return;
+            }
+            if (head) {
+                serveUpstream(client, start, end, head);
+                return;
+            }
+            kickRolling(start);
             OutputStream out = client.getOutputStream();
             String headers = "HTTP/1.1 206 Partial Content\r\nContent-Type: " + this.contentType + "\r\nContent-Length: " + length + "\r\nContent-Range: bytes " + start + "-" + end + "/" + this.total + "\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
             out.write(headers.getBytes(StandardCharsets.ISO_8859_1));
             out.flush();
-            if (head) {
-                return;
-            }
             RandomAccessFile raf = null;
             try {
                 raf = new RandomAccessFile(this.file, "r");
@@ -2582,40 +2672,48 @@ final class MediaProxy {
                 long lastPumpIndex = -1L;
                 long lastFlushAt = SystemClock.elapsedRealtime();
                 while (position <= end) {
-                    long chunk = rollingChunkSize();
-                    long index = position / chunk;
-                    if (!rollingReady(index, position) && !awaitRollingData(position, 2500L)) {
-                        streamUpstreamRange(out, position, end);
-                        out.flush();
-                        return;
-                    }
+                    long index = position / rollChunk;
                     long ready = rollingReadyEnd(index);
                     if (ready <= position) {
-                        if (!awaitRollingData(position, 2500L)) {
+                        awaitRollingData(position, 220L);
+                        ready = rollingReadyEnd(index);
+                        if (ready <= position) {
+                            if (isForegroundTrack(this.key)) {
+                                cancelRollingFrom(index);
+                            }
                             streamUpstreamRange(out, position, end);
                             out.flush();
                             return;
                         }
-                        continue;
                     }
                     long target = Math.min(end, ready - 1L);
                     raf.seek(position);
                     long left = (target - position) + 1L;
+                    boolean shortRead = false;
                     while (left > 0L) {
                         int read = raf.read(buffer, 0, (int) Math.min((long) buffer.length, left));
                         if (read < 0) {
-                            return;
+                            shortRead = true;
+                            break;
                         }
                         out.write(buffer, 0, read);
                         left -= read;
                         position += read;
                     }
+                    if (shortRead) {
+                        if (isForegroundTrack(this.key)) {
+                            cancelRollingFrom(position / rollChunk);
+                        }
+                        streamUpstreamRange(out, position, end);
+                        out.flush();
+                        return;
+                    }
                     long now = SystemClock.elapsedRealtime();
-                    if (now - lastFlushAt >= 300L) {
+                    if (now - lastFlushAt >= 200L) {
                         out.flush();
                         lastFlushAt = now;
                     }
-                    long nextIndex = position / chunk;
+                    long nextIndex = position / rollChunk;
                     if (nextIndex != lastPumpIndex) {
                         lastPumpIndex = nextIndex;
                         kickRolling(position);
@@ -2646,28 +2744,8 @@ final class MediaProxy {
             if (firstIndex < 0) {
                 return false;
             }
-            // Bytes already on disk (or arriving immediately) are served from
-            // the local cache. If the prefetch has not produced anything in a
-            // short window, hand the whole request to the upstream range path
-            // instead of blocking the player for seconds.
-            long firstDeadline = SystemClock.elapsedRealtime() + 260L;
-            boolean ready = false;
+            boolean ready;
             synchronized (this) {
-                while (!this.partDone[firstIndex] && this.partProgress[firstIndex] <= start) {
-                    if (!this.partRunning[firstIndex]) {
-                        break;
-                    }
-                    long left = firstDeadline - SystemClock.elapsedRealtime();
-                    if (left <= 0L) {
-                        break;
-                    }
-                    try {
-                        wait(Math.min(left, 60L));
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
                 ready = this.partDone[firstIndex] || this.partProgress[firstIndex] > start;
             }
             if (!ready) {
@@ -2686,20 +2764,22 @@ final class MediaProxy {
                 long lastFlushAt = SystemClock.elapsedRealtime();
                 while (position <= end) {
                     if (position >= this.targetBytes) {
+                        if (isForegroundTrack(this.key)) {
+                            cancelRollingFrom(position / rollingChunkSize());
+                        }
                         streamUpstreamRange(out, position, end);
-                        position = end + 1L;
-                        break;
+                        out.flush();
+                        return true;
                     }
                     int index = partIndexFor(position);
                     if (index < 0) {
                         streamUpstreamRange(out, position, end);
-                        position = end + 1L;
-                        break;
+                        out.flush();
+                        return true;
                     }
                     long readyEnd = position;
-                    boolean stalled = false;
                     synchronized (this) {
-                        long waitDeadline = SystemClock.elapsedRealtime() + 350L;
+                        long waitDeadline = SystemClock.elapsedRealtime() + 220L;
                         while (true) {
                             if (this.partDone[index]) {
                                 readyEnd = this.partEnd[index] + 1L;
@@ -2711,7 +2791,6 @@ final class MediaProxy {
                                 break;
                             }
                             if (!this.partRunning[index]) {
-                                stalled = true;
                                 readyEnd = progress;
                                 break;
                             }
@@ -2730,15 +2809,12 @@ final class MediaProxy {
                         }
                     }
                     if (readyEnd <= position) {
-                        // Prefetch fell behind: finish the remaining body
-                        // directly from the CDN so the player never sees a
-                        // truncated response or waits several seconds.
-                        if (stalled && MediaProxy.this.isActiveTrack(this.key)) {
-                            startPrefetch();
+                        if (isForegroundTrack(this.key)) {
+                            cancelPartCallsFrom(index);
                         }
                         streamUpstreamRange(out, position, end);
-                        position = end + 1L;
-                        break;
+                        out.flush();
+                        return true;
                     }
                     long target = Math.min(end, readyEnd - 1L);
                     raf.seek(position);
@@ -2755,9 +2831,12 @@ final class MediaProxy {
                         position += read;
                     }
                     if (shortRead) {
+                        if (isForegroundTrack(this.key)) {
+                            cancelPartCallsFrom(index);
+                        }
                         streamUpstreamRange(out, position, end);
-                        position = end + 1L;
-                        break;
+                        out.flush();
+                        return true;
                     }
                     long now = SystemClock.elapsedRealtime();
                     if (now - lastFlushAt >= 200L) {
