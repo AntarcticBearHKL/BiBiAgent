@@ -32,6 +32,7 @@ final class SearchView extends FrameLayout {
     private final BiliApi api;
     private final FrameLayout contentHost;
     private final Context context;
+    private final ImageView clear;
     private final EditText field;
     private final FrostedBackdropView headerBlur;
     private final View headerTint;
@@ -104,9 +105,29 @@ final class SearchView extends FrameLayout {
         this.field.setTextSize(2, 16.0f);
         this.field.setTypeface(NativeTheme.bodyTypeface());
         this.field.setImeOptions(3);
-        this.field.setPadding(NativeTheme.dp(context, 46.0f), 0, NativeTheme.dp(context, 16.0f), 0);
+        this.field.setPadding(NativeTheme.dp(context, 46.0f), 0, NativeTheme.dp(context, 52.0f), 0);
         this.field.setBackgroundColor(0);
         searchGlass.addView(this.field, new FrameLayout.LayoutParams(-1, -1));
+        this.clear = new ImageView(context);
+        this.clear.setImageResource(R.drawable.ic_input_clear);
+        this.clear.setColorFilter(NativeTheme.secondary(context));
+        this.clear.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        this.clear.setPadding(NativeTheme.dp(context, 11.0f), NativeTheme.dp(context, 11.0f),
+                NativeTheme.dp(context, 11.0f), NativeTheme.dp(context, 11.0f));
+        this.clear.setBackgroundColor(0);
+        this.clear.setContentDescription("清空搜索");
+        this.clear.setClickable(true);
+        this.clear.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                SearchView.this.clearSearchText();
+            }
+        });
+        FrameLayout.LayoutParams clearParams = new FrameLayout.LayoutParams(
+                NativeTheme.dp(context, 40.0f), NativeTheme.dp(context, 40.0f));
+        clearParams.gravity = 8388629;
+        clearParams.rightMargin = NativeTheme.dp(context, 6.0f);
+        searchGlass.addView(this.clear, clearParams);
         this.status = new TextView(context);
         this.status.setTextColor(NativeTheme.secondary(context));
         this.status.setTextSize(2, 11.0f);
@@ -166,6 +187,7 @@ final class SearchView extends FrameLayout {
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 SearchView.this.main.removeCallbacks(SearchView.this.suggestRunnable);
                 SearchView.this.main.postDelayed(SearchView.this.suggestRunnable, 250L);
+                SearchView.this.updateClearState();
             }
 
             @Override // android.text.TextWatcher
@@ -180,6 +202,7 @@ final class SearchView extends FrameLayout {
             }
         });
         applySearchChrome();
+        updateClearState();
         loadHot();
         setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
         final SearchView f$0 = SearchView.this; // from class: com.bibiagent.app.SearchView$$ExternalSyntheticLambda4
@@ -261,6 +284,28 @@ final class SearchView extends FrameLayout {
     void prepareForClose() {
         hideKeyboard();
         this.field.clearFocus();
+    }
+
+    private void updateClearState() {
+        boolean hasText = this.field.getText().length() > 0;
+        this.clear.setAlpha(hasText ? 1.0f : 0.45f);
+    }
+
+    private void clearSearchText() {
+        this.main.removeCallbacks(this.suggestRunnable);
+        this.token++;
+        this.adapter.setItems(new ArrayList());
+        this.status.setText("");
+        this.status.setVisibility(8);
+        this.mode = 0;
+        this.field.setText("");
+        this.field.setSelection(0);
+        this.main.removeCallbacks(this.suggestRunnable);
+        this.list.scrollToPosition(0);
+        this.suggestionList.scrollToPosition(0);
+        showHot();
+        updateClearState();
+        this.field.requestFocus();
     }
 
     void resetForClose() {

@@ -21,6 +21,7 @@ final class SearchViewController: UIViewController, UITextFieldDelegate,
   private let fieldWrap = UIView()
   private let fieldBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
   private let field = UITextField()
+  private let clearButton = UIButton(type: .system)
   private let table = UITableView(frame: .zero, style: .plain)
   private let statusLabel = UILabel()
   private var items: [SearchEntry] = []
@@ -113,12 +114,21 @@ final class SearchViewController: UIViewController, UITextFieldDelegate,
       attributes: [.foregroundColor: NativeTheme.tertiary,
                    .font: NativeTheme.bodyFont(14)])
     field.returnKeyType = .search
-    field.clearButtonMode = .whileEditing
+    field.clearButtonMode = .never
     field.autocorrectionType = .no
     field.delegate = self
     field.addTarget(self, action: #selector(textChanged), for: .editingChanged)
     fieldWrap.addSubview(field)
     field.translatesAutoresizingMaskIntoConstraints = false
+
+    let clearConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+    clearButton.setImage(UIImage(systemName: "xmark", withConfiguration: clearConfig),
+                         for: .normal)
+    clearButton.tintColor = NativeTheme.secondary
+    clearButton.accessibilityLabel = "清空搜索"
+    clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
+    fieldWrap.addSubview(clearButton)
+    clearButton.translatesAutoresizingMaskIntoConstraints = false
 
     table.backgroundColor = .clear
     table.separatorStyle = .none
@@ -159,9 +169,14 @@ final class SearchViewController: UIViewController, UITextFieldDelegate,
       fieldWrap.heightAnchor.constraint(equalToConstant: 52),
 
       field.leadingAnchor.constraint(equalTo: fieldWrap.leadingAnchor, constant: 4),
-      field.trailingAnchor.constraint(equalTo: fieldWrap.trailingAnchor, constant: -10),
+      field.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -2),
       field.topAnchor.constraint(equalTo: fieldWrap.topAnchor),
       field.bottomAnchor.constraint(equalTo: fieldWrap.bottomAnchor),
+
+      clearButton.trailingAnchor.constraint(equalTo: fieldWrap.trailingAnchor, constant: -4),
+      clearButton.centerYAnchor.constraint(equalTo: fieldWrap.centerYAnchor),
+      clearButton.widthAnchor.constraint(equalToConstant: 40),
+      clearButton.heightAnchor.constraint(equalToConstant: 40),
 
       table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -279,6 +294,31 @@ final class SearchViewController: UIViewController, UITextFieldDelegate,
     fieldBlur.contentView.backgroundColor = NativeTheme.inputGlass
     applySearchGlass()
     updateTypeDock()
+    updateClearState()
+  }
+
+  private func updateClearState() {
+    let hasText = !(field.text ?? "").isEmpty
+    clearButton.alpha = hasText ? 1 : 0.45
+  }
+
+  @objc private func clearTapped() {
+    requestToken += 1
+    loading = false
+    workItem?.cancel()
+    workItem = nil
+    term = ""
+    page = 1
+    hasMore = true
+    searchType = .all
+    field.text = ""
+    updateTypeDock()
+    textChanged()
+    updateClearState()
+    if hot.isEmpty {
+      loadHot()
+    }
+    field.becomeFirstResponder()
   }
 
   private func applySearchGlass() {
@@ -319,6 +359,7 @@ final class SearchViewController: UIViewController, UITextFieldDelegate,
     workItem = nil
     loading = false
     field.text = ""
+    updateClearState()
     field.resignFirstResponder()
     mode = .hot
     items = []
@@ -357,6 +398,7 @@ final class SearchViewController: UIViewController, UITextFieldDelegate,
     requestToken += 1
     loading = false
     workItem?.cancel()
+    updateClearState()
     let term = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !term.isEmpty else {
       mode = .hot
@@ -747,6 +789,7 @@ final class SearchViewController: UIViewController, UITextFieldDelegate,
     }
     let term = mode == .hot ? hot[indexPath.row] : suggestions[indexPath.row]
     field.text = term
+    updateClearState()
     field.resignFirstResponder()
     performSearch(term)
   }
