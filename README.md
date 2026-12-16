@@ -72,6 +72,12 @@ WebView, HTML, CSS, JavaScript, local web server, or bundled web UI**.
   renders as the same native video row used by search results and opens the
   player on tap.
 - Settings: theme system/light/dark, default quality, account, about.
+- First-visit guides are mask overlays over the real pages instead of a
+  standalone tutorial page: the home feed shows a gesture-only scrim that
+  blocks taps and asks the user to swipe up to expand the real bottom toolbar
+  live (swipe down closes); other pages spotlight the relevant real controls
+  with a compact coach card. Settings › 外观 › 使用教程 replays any page guide
+  or resets all first-visit markers.
 - Light theme pure `#FFFFFF`; dark theme pure `#000000`.
 
 The iPhone build is the current reference for the toolbar, drawer, search,

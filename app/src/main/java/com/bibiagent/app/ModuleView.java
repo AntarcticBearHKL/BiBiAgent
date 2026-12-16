@@ -32,6 +32,8 @@ final class ModuleView extends FrameLayout {
     private final String[] filterLabels;
     private final int[] filterValues;
     private final LinearLayout filters;
+    private final LinearLayout headerBar;
+    private final View filterScrollView;
     private boolean hasMore;
     private final String initialTitle;
     private long lastBarChange;
@@ -99,6 +101,7 @@ final class ModuleView extends FrameLayout {
         setBackgroundColor(NativeTheme.background(context));
         setClickable(true);
         LinearLayout linearLayout = new LinearLayout(context);
+        this.headerBar = linearLayout;
         linearLayout.setOrientation(1);
         linearLayout.setBackground(NativeTheme.glassHeader(context));
         linearLayout.setPadding(NativeTheme.dp(context, 8.0f), embedded ? NativeTheme.dp(context, 8.0f) : TopBlur.insetTop(this) + NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 8.0f), 0);
@@ -167,6 +170,7 @@ final class ModuleView extends FrameLayout {
         this.filters.setGravity(16);
         this.filters.setPadding(0, 0, 0, NativeTheme.dp(context, 4.0f));
         HorizontalScrollView filterScroll = new HorizontalScrollView(context);
+        this.filterScrollView = filterScroll;
         filterScroll.setHorizontalScrollBarEnabled(false);
         filterScroll.addView(this.filters, new FrameLayout.LayoutParams(-2, -2));
         linearLayout.addView(filterScroll, new LinearLayout.LayoutParams(-1, -2));
@@ -508,6 +512,14 @@ final class ModuleView extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$apply$5(View v) {
         this.listener.onLogin();
+    }
+
+    View tourHeader() {
+        return this.headerBar;
+    }
+
+    boolean hasFilters() {
+        return this.filterLabels != null && this.filterLabels.length > 0;
     }
 
     void destroy() {

@@ -1812,6 +1812,10 @@ final class FeedView extends FrameLayout {
         return this.searchOpen;
     }
 
+    SearchView searchView() {
+        return this.searchView;
+    }
+
     boolean isFeedPaused() {
         return this.feedPaused;
     }

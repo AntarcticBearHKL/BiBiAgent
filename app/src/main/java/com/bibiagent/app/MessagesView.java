@@ -1935,6 +1935,18 @@ final class MessagesView extends FrameLayout {
         }
     }
 
+    View tourDmTab() {
+        return this.dmTab;
+    }
+
+    View tourNoticeTab() {
+        return this.noticeTab;
+    }
+
+    View tourDock() {
+        return this.dock;
+    }
+
     void destroy() {
         this.destroyed = true;
         stopLoading();

@@ -50,6 +50,8 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private int buildingSection = -1;
     private final int[] sectionStarts = new int[8];
     private final int[] sectionEnds = new int[8];
+    private View appearanceRow;
+    private View tutorialRow;
     private SettingsToggle sideLyingToggle;
     private final String[] themeLabels;
     private TextView themeValue;
@@ -152,6 +154,8 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private void rebuild() {
         final int keepY = this.scroll.getScrollY();
         this.list.removeAllViews();
+        this.appearanceRow = null;
+        this.tutorialRow = null;
         this.buildingSection = -1;
         int rootStart = this.list.getChildCount();
         addRoot();
@@ -164,12 +168,13 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 this.f$0.showThemeDrawer();
             }
         });
-        addNavigation("使用教程", "重新查看", new Runnable() {
+        addNavigation("使用教程", "按页面查看", new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
                 SettingsHomeView.this.host.settingsOpenTutorial();
             }
         });
+        this.tutorialRow = this.list.getChildAt(this.list.getChildCount() - 1);
         this.sideLyingToggle = addToggle("侧躺模式", SideLyingMode.enabled(this.context), new SettingsToggle.OnCheckedChangeListener() {
         final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda3
             @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
@@ -358,7 +363,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         title.setTextColor(NativeTheme.foreground(this.context));
         title.setPadding(dp(8.0f), dp(4.0f), dp(8.0f), dp(10.0f));
         this.list.addView(title, new LinearLayout.LayoutParams(-1, -2));
-        addCategory("外观", 0);
+        this.appearanceRow = addCategory("外观", 0);
         addCategory("播放", 1);
         addCategory("音效", 2);
         addCategory("存储", 3);
@@ -368,7 +373,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addCategory("更新", 7);
     }
 
-    private void addCategory(String title, final int target) {
+    private LinearLayout addCategory(String title, final int target) {
         LinearLayout row = row();
         TextView titleView = new TextView(this.context);
         titleView.setText(title);
@@ -393,6 +398,17 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(56.0f));
         params.bottomMargin = dp(4.0f);
         this.list.addView(row, params);
+        return row;
+    }
+
+    View tourAnchor() {
+        if (this.tutorialRow != null && this.tutorialRow.isAttachedToWindow() && this.tutorialRow.isShown()) {
+            return this.tutorialRow;
+        }
+        if (this.appearanceRow != null) {
+            return this.appearanceRow;
+        }
+        return this.scroll;
     }
 
     private void openSection(int target) {

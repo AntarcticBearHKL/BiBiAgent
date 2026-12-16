@@ -2532,6 +2532,18 @@ final class FishView extends FrameLayout {
     // --------------------------------------------------------------- public
 
     /** Consume back for internal sub-views; false lets the host close the page. */
+    View tourHeader() {
+        return this.headerBar;
+    }
+
+    View tourThread() {
+        return this.threadScroll;
+    }
+
+    View tourComposer() {
+        return this.composerWrap;
+    }
+
     boolean handleBack() {
         if (lightbox != null) {
             hideLightbox();

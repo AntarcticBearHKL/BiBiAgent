@@ -53,6 +53,12 @@ final class SearchView extends FrameLayout {
     private int token;
     private final FrameLayout top;
     private int topInset;
+    private final Runnable focusRunnable = new Runnable() {
+        @Override
+        public void run() {
+            SearchView.this.lambda$focus$3();
+        }
+    };
 
     interface OnOpen {
         void open(VideoItem videoItem);
@@ -262,15 +268,30 @@ final class SearchView extends FrameLayout {
         this.suggestionList.setPadding(0, headerHeight, 0, NativeTheme.dp(this.context, 24.0f));
     }
 
+    View tourField() {
+        return this.field;
+    }
+
+    View tourContentAnchor() {
+        if (this.list.getVisibility() == View.VISIBLE && this.list.getChildCount() > 0) {
+            return this.list.getChildAt(0);
+        }
+        if (this.suggestionList.getVisibility() == View.VISIBLE && this.suggestionList.getChildCount() > 0) {
+            return this.suggestionList.getChildAt(0);
+        }
+        return null;
+    }
+
+    void dismissKeyboardForTour() {
+        this.field.removeCallbacks(this.focusRunnable);
+        hideKeyboard();
+        this.field.clearFocus();
+    }
+
     void focus() {
         this.field.requestFocus();
-        this.field.postDelayed(new Runnable() {
-        final SearchView f$0 = SearchView.this; // from class: com.bibiagent.app.SearchView$$ExternalSyntheticLambda1
-            @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.lambda$focus$3();
-            }
-        }, 120L);
+        this.field.removeCallbacks(this.focusRunnable);
+        this.field.postDelayed(this.focusRunnable, 120L);
     }
 
     /* JADX INFO: Access modifiers changed from: private */

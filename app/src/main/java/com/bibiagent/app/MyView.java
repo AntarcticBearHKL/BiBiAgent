@@ -35,6 +35,8 @@ final class MyView extends FrameLayout {
     private long mid;
     private final TextView name;
     private final ExecutorService pool;
+    private View tourFirstRow;
+    private View tourAccountBar;
     private boolean vip;
 
     interface Host {
@@ -153,10 +155,12 @@ final class MyView extends FrameLayout {
                 this.f$0.lambda$new$3();
             }
         });
+        this.tourFirstRow = list.getChildAt(0);
         View accountLine = new View(context);
         accountLine.setBackgroundColor(NativeTheme.hairline(context));
         linearLayout.addView(accountLine, new LinearLayout.LayoutParams(-1, Math.max(1, NativeTheme.dp(context, 0.5f))));
         LinearLayout linearLayout2 = new LinearLayout(context);
+        this.tourAccountBar = linearLayout2;
         linearLayout2.setOrientation(0);
         linearLayout2.setGravity(16);
         linearLayout2.setPadding(NativeTheme.dp(context, 18.0f), NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 18.0f), bottomInset() + NativeTheme.dp(context, 12.0f));
@@ -463,6 +467,14 @@ final class MyView extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$showAccount$12(DialogInterface dialog, int which) {
         this.host.logout();
+    }
+
+    View tourFirstRow() {
+        return this.tourFirstRow;
+    }
+
+    View tourAccountBar() {
+        return this.tourAccountBar;
     }
 
     void destroy() {

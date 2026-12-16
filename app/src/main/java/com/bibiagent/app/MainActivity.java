@@ -37,6 +37,8 @@ import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedCallback;
 import androidx.core.view.ViewCompat;
 import androidx.media3.extractor.metadata.dvbsi.AppInfoTableDecoder;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -60,7 +62,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private View fourthView;
     private ModuleView moduleView;
     private MessagesView messagesView;
-    private TutorialView tutorialView;
+    private PageTourView tutorialView;
+    private String pendingTourKey = "";
+    private boolean feedTourExpanded = false;
     private ImageButton myButton;
     private MyView myView;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -410,17 +414,18 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                     return;
                 }
                 MainActivity.this.tabBar.setHidden(MainActivity.this.toolbarHidden || MainActivity.this.hasModuleOverlay(), false);
-                if (!TutorialSettings.completed(MainActivity.this)) {
-                    root.postDelayed(new Runnable() {
-                        @Override // java.lang.Runnable
-                        public void run() {
-                            if (generation == MainActivity.this.authGeneration
-                                    && MainActivity.this.root == root && MainActivity.this.loginGateView == null) {
-                                MainActivity.this.maybeShowTutorial();
-                            }
+                root.postDelayed(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        if (generation == MainActivity.this.authGeneration
+                                && MainActivity.this.root == root && MainActivity.this.loginGateView == null
+                                && MainActivity.this.currentTabIndex == 0 && MainActivity.this.currentView == MainActivity.this.feed
+                                && MainActivity.this.overlay == null && MainActivity.this.myView == null
+                                && !MainActivity.this.hasModuleOverlay() && !MainActivity.this.isAgentVisible()) {
+                            MainActivity.this.maybeShowPageTour(PageTourView.TOUR_FEED, "");
                         }
-                    }, 450L);
-                }
+                    }
+                }, 450L);
             }
         }, 300L);
     }
@@ -488,6 +493,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         refreshHomeStatusBar();
         refreshSystemEdgeGestures();
         refreshPageOrientation();
+        maybeShowPageTour(PageTourView.TOUR_AGENT, "");
     }
 
     private void closeAgentView() {
@@ -595,6 +601,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         refreshHomeStatusBar();
         refreshPageOrientation();
+        if (index == 0) {
+            if (this.feedReady) maybeShowPageTour(PageTourView.TOUR_FEED, "");
+        } else if (index == 1) {
+            maybeShowPageTour(PageTourView.TOUR_DYNAMIC, "");
+        }
     }
 
     private void refreshHomeStatusBar() {
@@ -739,6 +750,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.fourthView = view;
         this.tabBar.setFourth(title, iconRes, id);
         showTab(3);
+        maybeShowPageTour(tourKeyForEntry(id), title);
     }
 
     private void openHomeModuleView(ModuleView.Type type, String title, int iconRes) {
@@ -874,6 +886,16 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         this.tabBar.setHidden(visible || this.toolbarHidden || this.overlay != null || this.playerOpening, true);
         refreshSystemEdgeGestures();
+        if (visible && this.root != null) {
+            this.root.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (MainActivity.this.searchVisible && MainActivity.this.overlay == null) {
+                        MainActivity.this.maybeShowPageTour(PageTourView.TOUR_SEARCH, "");
+                    }
+                }
+            });
+        }
     }
 
     @Override // com.bibiagent.app.FeedView.Host
@@ -986,6 +1008,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             beginPlayerOrientationTracking();
             schedulePlayerOrientation(550L);
             refreshPageOrientation();
+            this.root.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (MainActivity.this.overlay == view && MainActivity.this.tutorialView == null
+                        && MainActivity.this.loginGateView == null) {
+                        MainActivity.this.maybeShowPageTour(PageTourView.TOUR_PLAYER, "");
+                    }
+                }
+            }, 650L);
         }
     }
 
@@ -1411,7 +1442,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     @Override // com.bibiagent.app.MyView.Host
     public void openFish() {
         closeMyView();
-        showTab(2);
+        openAgentView();
     }
 
     @Override // com.bibiagent.app.MyView.Host
@@ -1446,6 +1477,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.feed.onPauseFeed();
         }
         refreshHomeStatusBar();
+        maybeShowPageTour(PageTourView.TOUR_MY, "");
     }
 
     private void closeMyView() {
@@ -1527,6 +1559,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.feed.onPauseFeed();
         }
         refreshHomeStatusBar();
+        maybeShowPageTour(tourKeyForModule(type), title);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1599,6 +1632,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (talkerId > 0) {
             view.openConversation(talkerId, name, face);
         }
+        maybeShowPageTour(PageTourView.TOUR_MESSAGES, "");
     }
 
     private void closeMessagesView() {
@@ -1648,46 +1682,398 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         updateTabBarStyle();
     }
 
-    private void showTutorial() {
-        if (this.tutorialView != null) {
+    private String tourKeyForEntry(String id) {
+        if (id == null || id.isEmpty()) return "";
+        switch (id) {
+            case "settings":
+                return PageTourView.TOUR_SETTINGS;
+            case "favorites":
+                return PageTourView.TOUR_FAVORITES;
+            case "history":
+                return PageTourView.TOUR_HISTORY;
+            case "watch_later":
+                return PageTourView.TOUR_WATCH_LATER;
+            case "messages":
+                return PageTourView.TOUR_MESSAGES;
+            default:
+                return "module_" + id;
+        }
+    }
+
+    private String tourKeyForModule(ModuleView.Type type) {
+        if (type == null) return "";
+        switch (type) {
+            case FAVORITES:
+                return PageTourView.TOUR_FAVORITES;
+            case HISTORY:
+                return PageTourView.TOUR_HISTORY;
+            case WATCH_LATER:
+                return PageTourView.TOUR_WATCH_LATER;
+            case MESSAGES:
+                return PageTourView.TOUR_MESSAGES;
+            default:
+                return "module_" + type.name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    private void maybeShowPageTour(String key, String title) {
+        if (key == null || key.isEmpty() || this.loginGateView != null
+            || this.root == null || isFinishing() || isDestroyed()) {
             return;
         }
-        TutorialView view = new TutorialView(this, new TutorialView.Listener() {
-            @Override // com.bibiagent.app.TutorialView.Listener
-            public void onClose() {
-                MainActivity.this.closeTutorial();
+        boolean force = key.equals(this.pendingTourKey);
+        if (!this.pendingTourKey.isEmpty() && !force) {
+            // A replay from Settings is navigating to its target; don't let
+            // intermediate pages steal the guide.
+            return;
+        }
+        if (!force && (this.tutorialView != null || TutorialSettings.seen(this, key))) {
+            return;
+        }
+        if (force) {
+            this.pendingTourKey = "";
+        }
+        showPageTourNow(key, title, true);
+    }
+
+    private void showPageTourNow(final String key, String title, final boolean markSeen) {
+        if (key == null || key.isEmpty() || this.root == null || this.loginGateView != null
+            || isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (this.tutorialView != null) discardTutorial();
+        if (PageTourView.TOUR_FEED.equals(key) && this.tabBar != null) {
+            this.tabBar.setExpanded(false, false);
+            this.feedTourExpanded = false;
+        }
+        if (PageTourView.TOUR_SEARCH.equals(key) && this.feed != null && this.feed.searchView() != null) {
+            this.feed.searchView().dismissKeyboardForTour();
+        }
+        List<PageTourView.Step> steps = buildTourSteps(key, title);
+        PageTourView view = new PageTourView(this, key, title, steps, new PageTourView.Listener() {
+            @Override
+            public void onDismiss(String dismissedKey) {
+                MainActivity.this.finishPageTour(dismissedKey, markSeen);
             }
 
-            @Override // com.bibiagent.app.TutorialView.Listener
-            public void onLayoutChanged(int mode) {
-                MainActivity.this.settingsLayoutChanged(mode);
+            @Override
+            public void onSwipeProgress(String k, float progress) {
+                if (PageTourView.TOUR_FEED.equals(k) && MainActivity.this.tabBar != null
+                    && MainActivity.this.currentView == MainActivity.this.feed
+                    && MainActivity.this.overlay == null) {
+                    if (progress <= 0.001f) {
+                        MainActivity.this.tabBar.setExpanded(false, true);
+                    } else {
+                        MainActivity.this.tabBar.previewExpansion(progress);
+                    }
+                }
+            }
+
+            @Override
+            public void onSwipeUp(String k) {
+                if (!PageTourView.TOUR_FEED.equals(k)) return;
+                MainActivity.this.feedTourExpanded = true;
+                if (MainActivity.this.tabBar != null) {
+                    MainActivity.this.tabBar.setExpanded(true, true);
+                }
+                if (MainActivity.this.tutorialView != null) {
+                    MainActivity.this.finishPageTour(k, true);
+                }
             }
         });
         this.tutorialView = view;
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
-        view.setElevation(NativeTheme.dp(this, 30.0f));
+        view.setElevation(NativeTheme.dp(this, 40.0f));
         this.root.bringChildToFront(view);
-        if (this.feed != null && this.currentView == this.feed) {
+        if (this.overlay != null) {
+            this.overlay.pauseForProfile();
+        } else if (this.feed != null && this.currentView == this.feed && !isAgentVisible()) {
             this.feed.onPauseFeed();
         }
     }
 
-    private void closeTutorial() {
-        if (this.tutorialView == null) {
+    private List<PageTourView.Step> buildTourSteps(String key, String title) {
+        List<PageTourView.Step> steps = new ArrayList<>();
+        switch (key) {
+            case PageTourView.TOUR_FEED:
+                if (this.tabBar != null) {
+                    steps.add(new PageTourView.Step(
+                        "上滑展开更多页面",
+                        "按住向上滑，展开搜索、收藏夹、稍后再看、播放历史、消息、设置等全部页面入口。",
+                        this.tabBar));
+                }
+                break;
+            case PageTourView.TOUR_DYNAMIC:
+                if (this.tabBar != null) {
+                    steps.add(new PageTourView.Step(
+                        "动态",
+                        "按时间汇总关注的 UP 主投稿和图文动态；上下滑动浏览，再次点底部「动态」可回到顶部刷新。",
+                        this.tabBar));
+                }
+                break;
+            case PageTourView.TOUR_AGENT:
+                if (this.fish != null) {
+                    steps.add(new PageTourView.Step(
+                        "顶部按钮",
+                        "右上角是历史记录、新对话和 Agent 设置（API Key），点左上角返回首页。",
+                        this.fish.tourHeader()));
+                    steps.add(new PageTourView.Step(
+                        "折叠的过程与视频卡",
+                        "思考、工具调用、结果和回复默认折叠，点标题展开；支持 Markdown 表格，video 代码块会渲染成视频卡，点一下直接播放。",
+                        this.fish.tourThread()));
+                    steps.add(new PageTourView.Step(
+                        "输入与快捷问题",
+                        "点左下角「+」选择快捷问题；输入后点纸飞机发送，生成中可随时点停止。",
+                        this.fish.tourComposer()));
+                }
+                break;
+            case PageTourView.TOUR_SETTINGS:
+                if (this.fourthView instanceof SettingsHomeView) {
+                    SettingsHomeView settings = (SettingsHomeView) this.fourthView;
+                    View anchor = settings.tourAnchor();
+                    if (anchor != null) {
+                        steps.add(new PageTourView.Step(
+                            "设置与使用教程",
+                            "设置按外观、播放、音效、存储等分组收纳，点开分组即可调整；「使用教程」在「外观」分组里，可按页面重看引导或重置全部引导。",
+                            anchor));
+                    }
+                }
+                break;
+            case PageTourView.TOUR_PLAYER:
+                if (this.overlay != null) {
+                    View video = this.overlay.tourVideoAnchor();
+                    View dock = this.overlay.tourDockAnchor();
+                    View fullscreen = this.overlay.tourFullscreenAnchor();
+                    if (video != null) {
+                        steps.add(new PageTourView.Step(
+                            "画面手势",
+                            "左右拖动调进度，长按临时 2× 加速；左侧上下滑调亮度，右侧上下滑调音量。",
+                            video));
+                    }
+                    if (dock != null) {
+                        steps.add(new PageTourView.Step(
+                            "侧滑与底部标签",
+                            "左滑看相关推荐，右滑看视频详情；底部标签切换 详情 / AI / 评论 / 分集 / 推荐。",
+                            dock));
+                    }
+                    if (fullscreen != null) {
+                        steps.add(new PageTourView.Step(
+                            "全屏与侧躺",
+                            "右下角按钮切换横屏全屏，左下角切换侧躺模式；开启侧躺后画面会跟随手机方向旋转。",
+                            fullscreen));
+                    }
+                }
+                break;
+            case PageTourView.TOUR_SEARCH:
+                if (this.feed != null && this.feed.searchView() != null) {
+                    SearchView search = this.feed.searchView();
+                    steps.add(new PageTourView.Step(
+                        "搜索框",
+                        "输入关键词、BV 号或 UP 主名字，边输入边显示联想词；右侧 × 可清空输入。",
+                        search.tourField()));
+                    steps.add(new PageTourView.Step(
+                        "热搜与结果",
+                        "没有输入时这里显示热搜榜，搜索后显示视频、UP 主和番剧结果；点视频直接进入播放器。",
+                        search.tourContentAnchor()));
+                }
+                break;
+            case PageTourView.TOUR_FAVORITES:
+                addModuleTourSteps(steps, key, title,
+                    "收藏的视频都在下方列表中，上下滑动浏览，滑到底自动加载更多；点任意一行直接播放。");
+                break;
+            case PageTourView.TOUR_HISTORY:
+                addModuleTourSteps(steps, key, title,
+                    "看过的视频按时间排列在下方，显示封面、UP 主和观看进度；点任意一条接着看，滑到底加载更早记录。");
+                break;
+            case PageTourView.TOUR_WATCH_LATER:
+                addModuleTourSteps(steps, key, title,
+                    "想晚点看的视频都收在下方列表里，点任意一条直接播放，滑到底自动加载更多。");
+                break;
+            case PageTourView.TOUR_MESSAGES:
+                if (this.messagesView != null) {
+                    if (this.messagesView.tourDmTab() != null) {
+                        steps.add(new PageTourView.Step(
+                            "私信",
+                            "底部「私信」汇总最近联系人、最新消息和未读数，点开任意会话就能继续聊天。",
+                            this.messagesView.tourDmTab()));
+                    }
+                    if (this.messagesView.tourNoticeTab() != null) {
+                        steps.add(new PageTourView.Step(
+                            "通知",
+                            "底部「通知」集中展示回复、@、点赞等互动消息。",
+                            this.messagesView.tourNoticeTab()));
+                    }
+                }
+                break;
+            case PageTourView.TOUR_MY:
+                if (this.myView != null) {
+                    steps.add(new PageTourView.Step(
+                        "常用入口",
+                        "主页模块、播放、弹幕、外观、屏蔽、智能云屏蔽、优化都在列表里，点任意一行进入对应设置。",
+                        this.myView.tourFirstRow()));
+                    steps.add(new PageTourView.Step(
+                        "账号",
+                        "底部显示当前登录账号和昵称，点右侧按钮查看账号信息或登录 / 退出。",
+                        this.myView.tourAccountBar()));
+                }
+                break;
+            default:
+                if (key != null && key.startsWith("module_")) {
+                    addModuleTourSteps(steps, key, title,
+                        "上下滑动浏览，滑到底自动加载更多；点任意一行视频直接进入播放器。");
+                }
+                break;
+        }
+        if (steps.isEmpty()) {
+            String fallbackTitle = (title == null || title.trim().isEmpty())
+                ? PageTourView.replayLabel(key) : title.trim();
+            steps.add(new PageTourView.Step(fallbackTitle, "熟悉界面后就可以开始使用了。", null));
+        }
+        return steps;
+    }
+
+    private void addModuleTourSteps(List<PageTourView.Step> steps, String key, String title, String listDetail) {
+        ModuleView mv = null;
+        if (this.moduleView != null) {
+            mv = this.moduleView;
+        } else if (this.fourthView instanceof ModuleView) {
+            mv = (ModuleView) this.fourthView;
+        }
+        String label = (title == null || title.trim().isEmpty())
+            ? PageTourView.replayLabel(key) : title.trim();
+        if (mv != null && mv.tourHeader() != null) {
+            String detail = (mv.hasFilters()
+                ? "顶部是返回、标题和筛选标签；" : "顶部是返回和栏目标题；") + listDetail;
+            steps.add(new PageTourView.Step(label, detail, mv.tourHeader()));
+        } else {
+            steps.add(new PageTourView.Step(label, listDetail, null));
+        }
+    }
+
+    private void finishPageTour(String key, boolean markSeen) {
+        if (markSeen && key != null && !key.isEmpty()) {
+            TutorialSettings.markSeen(this, key);
+        }
+        boolean hadOverlay = this.overlay != null;
+        if (PageTourView.TOUR_FEED.equals(key)) {
+            boolean expandedBySwipe = this.feedTourExpanded;
+            this.feedTourExpanded = false;
+            if (!expandedBySwipe && this.tabBar != null && this.overlay == null && this.currentView == this.feed) {
+                this.tabBar.setExpanded(false, true);
+            }
+        }
+        discardTutorial();
+        if (hadOverlay && this.overlay != null) {
+            this.overlay.resumeAfterProfile();
             return;
         }
-        this.root.removeView(this.tutorialView);
-        this.tutorialView = null;
-        if (this.feed != null && this.currentView == this.feed) {
+        if (this.feed != null && this.currentView == this.feed && this.overlay == null
+            && this.myView == null && !hasModuleOverlay() && !isAgentVisible() && !this.searchVisible
+            && this.messagesView == null && this.moduleView == null) {
             this.feed.onResumeFeed();
         }
     }
 
-    private void maybeShowTutorial() {
-        if (TutorialSettings.completed(this) || this.tutorialView != null || isFinishing() || isDestroyed()) {
+    private void discardTutorial() {
+        if (this.tutorialView == null) return;
+        PageTourView view = this.tutorialView;
+        this.tutorialView = null;
+        if (this.root != null) this.root.removeView(view);
+        view.destroy();
+    }
+
+    private void showTutorialPicker() {
+        final String[] keys = PageTourView.replayKeys();
+        final String[] labels = new String[keys.length + 1];
+        for (int i = 0; i < keys.length; i += 1) labels[i] = PageTourView.replayLabel(keys[i]);
+        labels[keys.length] = "重置全部页面引导";
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("使用教程")
+            .setItems(labels, new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface d, int which) {
+                    if (which == keys.length) {
+                        MainActivity.this.pendingTourKey = "";
+                        TutorialSettings.resetAll(MainActivity.this);
+                        Toast.makeText(MainActivity.this, "已重置：进入各页面时会重新显示引导", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    MainActivity.this.replayPageTour(keys[which]);
+                }
+            })
+            .create();
+        dialog.show();
+    }
+
+    private void replayPageTour(final String key) {
+        if (key == null || key.isEmpty() || this.root == null) return;
+        if (PageTourView.TOUR_PLAYER.equals(key)) {
+            TutorialSettings.markUnseen(this, key);
+            Toast.makeText(this, "播放任意视频时会自动显示播放器引导", Toast.LENGTH_LONG).show();
             return;
         }
-        showTutorial();
+        this.pendingTourKey = key;
+        this.root.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (key.equals(MainActivity.this.pendingTourKey)) {
+                    MainActivity.this.pendingTourKey = "";
+                }
+            }
+        }, 4200L);
+        this.root.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed() || MainActivity.this.root == null
+                    || MainActivity.this.loginGateView != null) {
+                    MainActivity.this.pendingTourKey = "";
+                    return;
+                }
+                MainActivity.this.navigateForTourReplay(key);
+            }
+        }, 180L);
+    }
+
+    private void navigateForTourReplay(final String key) {
+        if (PageTourView.TOUR_FEED.equals(key)) {
+            showTab(0);
+            maybeShowPageTour(key, "");
+        } else if (PageTourView.TOUR_DYNAMIC.equals(key)) {
+            showTab(1);
+            maybeShowPageTour(key, "");
+        } else if (PageTourView.TOUR_AGENT.equals(key)) {
+            if (this.overlay == null && this.myView == null && !hasModuleOverlay()) {
+                openAgentView();
+                maybeShowPageTour(key, "");
+            }
+        } else if (PageTourView.TOUR_SETTINGS.equals(key)) {
+            maybeShowPageTour(key, "");
+        } else if (PageTourView.TOUR_SEARCH.equals(key)) {
+            openHomeSearchFromToolbar();
+            this.root.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (PageTourView.TOUR_SEARCH.equals(MainActivity.this.pendingTourKey)) {
+                        MainActivity.this.maybeShowPageTour(PageTourView.TOUR_SEARCH, "");
+                    }
+                }
+            }, 280L);
+        } else if (PageTourView.TOUR_FAVORITES.equals(key)) {
+            openHomeModuleView(ModuleView.Type.FAVORITES, "收藏夹", R.drawable.ic_nav_favorite);
+            maybeShowPageTour(key, "");
+        } else if (PageTourView.TOUR_HISTORY.equals(key)) {
+            openHomeModuleView(ModuleView.Type.HISTORY, "播放历史", R.drawable.ic_nav_history);
+            maybeShowPageTour(key, "");
+        } else if (PageTourView.TOUR_WATCH_LATER.equals(key)) {
+            openHomeModuleView(ModuleView.Type.WATCH_LATER, "稍后再看", R.drawable.ic_nav_watch_later);
+            maybeShowPageTour(key, "");
+        } else if (PageTourView.TOUR_MESSAGES.equals(key)) {
+            openMessagesView();
+            maybeShowPageTour(key, "");
+        } else if (PageTourView.TOUR_MY.equals(key)) {
+            openMyView();
+            maybeShowPageTour(key, "");
+        }
     }
 
     private void showSettings() {
@@ -1697,6 +2083,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         } else {
             showTab(3);
         }
+        maybeShowPageTour(PageTourView.TOUR_SETTINGS, "");
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
@@ -1849,12 +2236,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
         }
         this.fourthView = null;
-        if (this.tutorialView != null) {
-            if (this.root != null) {
-                this.root.removeView(this.tutorialView);
-            }
-            this.tutorialView = null;
-        }
+        discardTutorial();
         if (this.homeSkeleton != null) {
             if (this.root != null) {
                 this.root.removeView(this.homeSkeleton);
@@ -1985,7 +2367,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
     public void settingsOpenTutorial() {
-        showTutorial();
+        showTutorialPicker();
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
@@ -2008,6 +2390,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             showLoginSystemBars();
             return;
         }
+        discardTutorial();
         if (this.profileDialog != null) {
             this.profileDialog.dismiss();
             this.profileDialog = null;
@@ -2577,12 +2960,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.messagesView.destroy();
             this.messagesView = null;
         }
-        if (this.tutorialView != null) {
-            if (this.root != null) {
-                this.root.removeView(this.tutorialView);
-            }
-            this.tutorialView = null;
-        }
+        discardTutorial();
         if (this.overlay != null) {
             this.overlay.destroy();
             this.overlay = null;

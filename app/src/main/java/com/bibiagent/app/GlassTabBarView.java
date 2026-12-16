@@ -340,6 +340,14 @@ final class GlassTabBarView extends FrameLayout {
         requestLayout();
     }
 
+    void previewExpansion(float value) {
+        if (this.expansionAnimator != null) {
+            this.expansionAnimator.cancel();
+            this.expansionAnimator = null;
+        }
+        applyExpansion(value);
+    }
+
     boolean isExpanded() {
         return this.expansion > 0.01f;
     }

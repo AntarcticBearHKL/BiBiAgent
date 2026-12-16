@@ -4656,6 +4656,18 @@ final class PlayerOverlay extends FrameLayout {
         this.extras.reportHistory(aid, cid, seconds);
     }
 
+    View tourVideoAnchor() {
+        return this.videoStage;
+    }
+
+    View tourDockAnchor() {
+        return this.tabDock;
+    }
+
+    View tourFullscreenAnchor() {
+        return this.fullscreenButton;
+    }
+
     void destroy() {
         if (this.destroyed) {
             return;
