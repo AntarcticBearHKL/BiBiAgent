@@ -1,6 +1,8 @@
 package com.bibiagent.app;
 
 import android.animation.ValueAnimator;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.ColorStateList;
@@ -14,8 +16,13 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RotateDrawable;
+import android.media.MediaScannerConnection;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.GestureDetector;
@@ -32,6 +39,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -40,17 +48,29 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 import com.bumptech.glide.request.target.CustomTarget;
 import com.bumptech.glide.request.transition.Transition;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
+import okhttp3.Call;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -1601,10 +1621,61 @@ final class CommentsPanelView extends FrameLayout {
                 counter.setTypeface(NativeTheme.numberTypeface());
                 counter.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 4.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 4.0f));
                 counter.setBackground(NativeTheme.rounded(1711276032, NativeTheme.dp(context, 12.0f)));
+                final Handler main = new Handler(Looper.getMainLooper());
+                final ExecutorService downloadPool = Executors.newSingleThreadExecutor();
                 FrameLayout.LayoutParams counterParams = new FrameLayout.LayoutParams(-2, -2);
                 counterParams.gravity = 81;
-                counterParams.bottomMargin = NativeTheme.dp(context, 36.0f);
+                counterParams.bottomMargin = NativeTheme.dp(context, 92.0f);
                 root.addView(counter, counterParams);
+                final TextView download = new TextView(context);
+                download.setText("下载图片");
+                download.setTextColor(-1);
+                download.setTextSize(2, 14.0f);
+                download.setTypeface(NativeTheme.titleTypeface());
+                download.setGravity(17);
+                download.setPadding(NativeTheme.dp(context, 20.0f), NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 20.0f), NativeTheme.dp(context, 10.0f));
+                download.setBackground(NativeTheme.rounded(1711276032, NativeTheme.dp(context, 18.0f)));
+                FrameLayout.LayoutParams downloadParams = new FrameLayout.LayoutParams(-2, -2);
+                downloadParams.gravity = 81;
+                downloadParams.bottomMargin = NativeTheme.dp(context, 30.0f);
+                download.setOnClickListener(new View.OnClickListener() {
+                    @Override // android.view.View.OnClickListener
+                    public final void onClick(final View view) {
+                        if (view.getTag() != null) {
+                            return;
+                        }
+                        final int index = pager.getCurrentItem();
+                        if (index < 0 || index >= urls.size()) {
+                            return;
+                        }
+                        Haptics.tap(view);
+                        view.setTag(Boolean.TRUE);
+                        download.setEnabled(false);
+                        download.setAlpha(0.65f);
+                        download.setText("下载中…");
+                        final String target = originalImageUrl((String) urls.get(index));
+                        downloadPool.execute(new Runnable() {
+                            @Override // java.lang.Runnable
+                            public void run() {
+                                final boolean saved = saveImage(context, target);
+                                main.post(new Runnable() {
+                                    @Override // java.lang.Runnable
+                                    public void run() {
+                                        if (!sideLyingDialog.isShowing()) {
+                                            return;
+                                        }
+                                        download.setTag(null);
+                                        download.setEnabled(true);
+                                        download.setAlpha(1.0f);
+                                        download.setText(saved ? "已保存" : "下载图片");
+                                        Toast.makeText(context.getApplicationContext(), saved ? "图片已保存" : "图片保存失败", Toast.LENGTH_SHORT).show();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+                root.addView(download, downloadParams);
                 TextView close = new TextView(context);
                 close.setText("关闭");
                 close.setTextColor(-1);
@@ -1679,6 +1750,9 @@ final class CommentsPanelView extends FrameLayout {
                     @Override // androidx.viewpager2.widget.ViewPager2.OnPageChangeCallback
                     public void onPageSelected(int position) {
                         counter.setText((position + 1) + " / " + urls.size());
+                        if (download.getTag() == null) {
+                            download.setText("下载图片");
+                        }
                     }
                 });
                 root.setHost(new DismissRoot.Host() {
@@ -1698,9 +1772,200 @@ final class CommentsPanelView extends FrameLayout {
                     @Override // android.content.DialogInterface.OnDismissListener
                     public final void onDismiss(DialogInterface dialogInterface) {
                         CommentsPanelView.CommentImageViewer.lambda$show$1(pages, dialogInterface);
+                        downloadPool.shutdownNow();
+                        main.removeCallbacksAndMessages(null);
                     }
                 });
                 sideLyingDialog.show();
+            }
+        }
+
+        static String originalImageUrl(String url) {
+            if (url == null || url.isEmpty()) {
+                return url;
+            }
+            int query = url.indexOf('?');
+            String base = query >= 0 ? url.substring(0, query) : url;
+            String tail = query >= 0 ? url.substring(query) : "";
+            int at = base.lastIndexOf('@');
+            if (at > 0) {
+                String suffix = base.substring(at + 1);
+                if (suffix.matches("[0-9]+w_[0-9]+h\\.webp")) {
+                    return base.substring(0, at) + tail;
+                }
+            }
+            return url;
+        }
+
+        static boolean saveImage(Context context, String url) {
+            if (context == null || url == null || url.isEmpty()) {
+                return false;
+            }
+            Context app = context.getApplicationContext();
+            Response response = null;
+            try {
+                OkHttpClient client = MediaProxy.get(app).client();
+                Request request = new Request.Builder()
+                        .url(url)
+                        .get()
+                        .header("User-Agent", MediaProxy.MEDIA_UA)
+                        .header("Referer", "https://www.bilibili.com/")
+                        .header("Accept-Encoding", "identity")
+                        .build();
+                Call call = client.newCall(request);
+                call.timeout().timeout(30000L, TimeUnit.MILLISECONDS);
+                response = call.execute();
+                if (!response.isSuccessful()) {
+                    return false;
+                }
+                ResponseBody body = response.body();
+                if (body == null) {
+                    return false;
+                }
+                String mime = imageMime(response.header("Content-Type"), url);
+                String fileName = "BiBiAgent_" + System.currentTimeMillis() + "." + imageExtension(mime);
+                ContentResolver resolver = app.getContentResolver();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/BiBiAgent");
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                    Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) {
+                        return false;
+                    }
+                    OutputStream out = null;
+                    try {
+                        out = resolver.openOutputStream(uri);
+                        if (out == null) {
+                            throw new IOException("open output failed");
+                        }
+                        copyImage(body.byteStream(), out);
+                        out.flush();
+                    } catch (Throwable error) {
+                        try {
+                            resolver.delete(uri, null, null);
+                        } catch (Throwable ignored) {
+                        }
+                        return false;
+                    } finally {
+                        if (out != null) {
+                            try {
+                                out.close();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    ContentValues done = new ContentValues();
+                    done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    try {
+                        resolver.update(uri, done, null, null);
+                    } catch (Throwable ignored) {
+                    }
+                    return true;
+                }
+                File dir = app.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
+                if (dir == null) {
+                    return false;
+                }
+                if (!dir.exists() && !dir.mkdirs()) {
+                    return false;
+                }
+                File file = new File(dir, fileName);
+                FileOutputStream out = null;
+                try {
+                    out = new FileOutputStream(file);
+                    copyImage(body.byteStream(), out);
+                    out.flush();
+                } finally {
+                    if (out != null) {
+                        try {
+                            out.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                MediaScannerConnection.scanFile(app, new String[]{file.getAbsolutePath()}, new String[]{mime}, null);
+                return true;
+            } catch (Throwable error) {
+                Log.w(TAG, "image download failed", error);
+                return false;
+            } finally {
+                if (response != null) {
+                    try {
+                        response.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+
+        static String imageMime(String contentType, String url) {
+            String mime = contentType == null ? "" : contentType.trim().toLowerCase(Locale.ROOT);
+            int semi = mime.indexOf(';');
+            if (semi >= 0) {
+                mime = mime.substring(0, semi).trim();
+            }
+            if (mime.startsWith("image/")) {
+                return mime;
+            }
+            String path = url == null ? "" : url;
+            int query = path.indexOf('?');
+            if (query >= 0) {
+                path = path.substring(0, query);
+            }
+            String lower = path.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".png")) {
+                return "image/png";
+            }
+            if (lower.endsWith(".gif")) {
+                return "image/gif";
+            }
+            if (lower.endsWith(".webp")) {
+                return "image/webp";
+            }
+            if (lower.endsWith(".bmp")) {
+                return "image/bmp";
+            }
+            return "image/jpeg";
+        }
+
+        static String imageExtension(String mime) {
+            if ("image/png".equals(mime)) {
+                return "png";
+            }
+            if ("image/gif".equals(mime)) {
+                return "gif";
+            }
+            if ("image/webp".equals(mime)) {
+                return "webp";
+            }
+            if ("image/bmp".equals(mime)) {
+                return "bmp";
+            }
+            if ("image/jpeg".equals(mime) || "image/jpg".equals(mime)) {
+                return "jpg";
+            }
+            if (mime != null && mime.startsWith("image/")) {
+                String ext = mime.substring(6).replaceAll("[^a-z0-9]", "");
+                if (!ext.isEmpty()) {
+                    return ext;
+                }
+            }
+            return "jpg";
+        }
+
+        static void copyImage(InputStream in, OutputStream out) throws IOException {
+            byte[] buffer = new byte[65536];
+            while (true) {
+                int read = in.read(buffer);
+                if (read < 0) {
+                    break;
+                }
+                if (read > 0) {
+                    out.write(buffer, 0, read);
+                }
             }
         }
 

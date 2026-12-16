@@ -1,3 +1,4 @@
+import Photos
 import UIKit
 
 /// A compact comment picture flow. Every tile has the same fixed height but
@@ -153,6 +154,8 @@ final class CommentImageViewer: UIViewController, UIScrollViewDelegate,
   private var pages: [ZoomPageView] = []
   private var didSetInitialPage = false
   private var dismissPan: UIPanGestureRecognizer?
+  private let downloadButton = UIButton(type: .system)
+  private var downloading = false
 
   init(images: [String], startIndex: Int) {
     self.images = images
@@ -192,6 +195,16 @@ final class CommentImageViewer: UIViewController, UIScrollViewDelegate,
     pager.isUserInteractionEnabled = false
     view.addSubview(pager)
 
+    downloadButton.setTitle("下载图片", for: .normal)
+    downloadButton.setTitleColor(.white, for: .normal)
+    downloadButton.titleLabel?.font = NativeTheme.font(14, weight: .semibold)
+    downloadButton.backgroundColor = UIColor(white: 0, alpha: 0.42)
+    downloadButton.layer.cornerRadius = 18
+    downloadButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
+    downloadButton.addTarget(self, action: #selector(downloadTapped), for: .touchUpInside)
+    view.addSubview(downloadButton)
+    view.bringSubviewToFront(downloadButton)
+
     let pan = UIPanGestureRecognizer(target: self, action: #selector(handleDismissPan(_:)))
     pan.delegate = self
     view.addGestureRecognizer(pan)
@@ -208,7 +221,20 @@ final class CommentImageViewer: UIViewController, UIScrollViewDelegate,
       page.frame = CGRect(x: size.width * CGFloat(index), y: 0,
                           width: size.width, height: size.height)
     }
-    pager.frame = CGRect(x: 0, y: size.height - view.safeAreaInsets.bottom - 34,
+    let buttonHeight: CGFloat = 44
+    let buttonWidth = max(
+      120,
+      downloadButton.sizeThatFits(
+        CGSize(width: CGFloat.greatestFiniteMagnitude, height: buttonHeight)
+      ).width
+    )
+    downloadButton.frame = CGRect(
+      x: (size.width - buttonWidth) / 2,
+      y: size.height - view.safeAreaInsets.bottom - 30 - buttonHeight,
+      width: buttonWidth,
+      height: buttonHeight
+    )
+    pager.frame = CGRect(x: 0, y: downloadButton.frame.minY - 10 - 20,
                          width: size.width, height: 20)
     if !didSetInitialPage {
       didSetInitialPage = true
@@ -220,6 +246,59 @@ final class CommentImageViewer: UIViewController, UIScrollViewDelegate,
     guard scrollView.bounds.width > 0 else { return }
     let page = Int((scrollView.contentOffset.x / scrollView.bounds.width).rounded())
     pager.currentPage = max(0, min(images.count - 1, page))
+    if !downloading {
+      downloadButton.setTitle("下载图片", for: .normal)
+    }
+  }
+
+  @objc private func downloadTapped() {
+    guard !downloading, images.indices.contains(pager.currentPage) else { return }
+    let target = Self.originalImageURL(images[pager.currentPage])
+    guard let url = URL(string: target) else { return }
+    Haptics.tap()
+    downloading = true
+    downloadButton.isEnabled = false
+    downloadButton.alpha = 0.65
+    downloadButton.setTitle("下载中…", for: .normal)
+    var request = URLRequest(url: url)
+    request.setValue(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+      forHTTPHeaderField: "User-Agent"
+    )
+    request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+    URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
+      guard let owner = self, let data = data, !data.isEmpty else {
+        DispatchQueue.main.async { self?.finishDownload(false) }
+        return
+      }
+      PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+        guard status == .authorized || status == .limited else {
+          DispatchQueue.main.async { owner.finishDownload(false) }
+          return
+        }
+        PHPhotoLibrary.shared().performChanges({
+          let request = PHAssetCreationRequest.forAsset()
+          request.addResource(with: .photo, data: data, options: nil)
+        }) { success, error in
+          DispatchQueue.main.async { owner.finishDownload(success && error == nil) }
+        }
+      }
+    }.resume()
+  }
+
+  private func finishDownload(_ saved: Bool) {
+    downloading = false
+    downloadButton.isEnabled = true
+    downloadButton.alpha = 1
+    downloadButton.setTitle(saved ? "已保存" : "下载失败", for: .normal)
+  }
+
+  private static func originalImageURL(_ urlString: String) -> String {
+    var value = urlString
+    if let range = value.range(of: "@[0-9]+w_[0-9]+h\\.webp", options: .regularExpression) {
+      value.removeSubrange(range)
+    }
+    return value
   }
 
   @objc private func handleDismissPan(_ gesture: UIPanGestureRecognizer) {
