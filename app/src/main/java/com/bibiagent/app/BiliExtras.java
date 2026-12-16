@@ -742,6 +742,7 @@ final class BiliExtras {
             JSONObject data = json.optJSONObject("data");
             JSONArray rawRows = data == null ? null : data.optJSONArray("messages");
             List<JSONObject> rows = new ArrayList<>();
+            JSONObject emotes = dmEmotes(data == null ? null : data.optJSONArray("e_infos"));
             if (rawRows != null) {
                 for (int i = 0; i < rawRows.length(); i += 1) {
                     JSONObject raw = rawRows.optJSONObject(i);
@@ -749,6 +750,8 @@ final class BiliExtras {
                     String content = raw.optString("content", "");
                     int type = raw.optInt("msg_type", 1);
                     int status = raw.optInt("msg_status", 0);
+                    mergeDmEmotes(emotes, dmEmotes(raw.optJSONArray("e_infos")));
+                    mergeDmEmotes(emotes, dmContentEmotes(content));
                     JSONObject row = new JSONObject();
                     row.put("senderUid", raw.optLong("sender_uid", 0L));
                     row.put("text", dmContentText(content));
@@ -771,6 +774,7 @@ final class BiliExtras {
             for (JSONObject row : rows) items.put(row);
             out.put("ok", true);
             out.put("items", items);
+            out.put("emotes", emotes);
             out.put("hasMore", data != null && jsonFlag(data, "has_more", false));
             out.put("minSeqno", data == null ? 0L : data.optLong("min_seqno", 0L));
             out.put("maxSeqno", data == null ? 0L : data.optLong("max_seqno", 0L));
@@ -858,6 +862,103 @@ final class BiliExtras {
         return value;
     }
 
+    private static JSONObject dmEmotes(JSONArray infos) {
+        JSONObject out = new JSONObject();
+        if (infos == null) return out;
+        for (int i = 0; i < infos.length(); i += 1) {
+            JSONObject info = infos.optJSONObject(i);
+            if (info == null) continue;
+            String text = info.optString("text", "").trim();
+            String url = info.optString("url", "");
+            if (url.isEmpty()) url = info.optString("uri", "");
+            if (url.isEmpty()) url = info.optString("gif_url", "");
+            if (url.isEmpty()) url = info.optString("webp_url", "");
+            if (!text.isEmpty() && !url.isEmpty()) {
+                try {
+                    out.put(text, https(url));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void mergeDmEmotes(JSONObject target, JSONObject source) {
+        if (target == null || source == null) return;
+        Iterator<String> keys = source.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            String url = source.optString(key, "");
+            if (key.isEmpty() || url.isEmpty() || target.has(key)) continue;
+            try {
+                target.put(key, url);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static JSONObject dmContentJson(String raw) {
+        if (raw == null) return null;
+        String text = raw.trim();
+        if (text.isEmpty()) return null;
+        if (text.startsWith("\"")) {
+            try {
+                String unwrapped = new JSONArray("[" + text + "]").optString(0, text).trim();
+                if (!unwrapped.isEmpty() && !unwrapped.equals(text)) text = unwrapped;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!text.startsWith("{")) return null;
+        try {
+            return new JSONObject(text);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static JSONObject dmContentEmotes(String raw) {
+        JSONObject out = new JSONObject();
+        JSONObject object = dmContentJson(raw);
+        if (object == null) return out;
+        JSONObject emoteMap = object.optJSONObject("emote");
+        if (emoteMap != null) {
+            Iterator<String> keys = emoteMap.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                JSONObject emote = emoteMap.optJSONObject(key);
+                if (emote == null) continue;
+                String url = emote.optString("gif_url", "");
+                if (url.isEmpty()) url = emote.optString("url", "");
+                if (url.isEmpty()) url = emote.optString("webp_url", "");
+                if (!key.isEmpty() && !url.isEmpty()) {
+                    try {
+                        out.put(key, https(url));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        JSONArray emoteArr = object.optJSONArray("emote");
+        if (emoteArr != null) {
+            for (int i = 0; i < emoteArr.length(); i += 1) {
+                JSONObject emote = emoteArr.optJSONObject(i);
+                if (emote == null) continue;
+                String key = emote.optString("text", "").trim();
+                String url = emote.optString("url", "");
+                if (url.isEmpty()) url = emote.optString("uri", "");
+                if (url.isEmpty()) url = emote.optString("gif_url", "");
+                if (url.isEmpty()) url = emote.optString("webp_url", "");
+                if (!key.isEmpty() && !url.isEmpty()) {
+                    try {
+                        out.put(key, https(url));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
     private static String dmContentText(String raw) {
         if (raw == null) return "";
         String text = raw.trim();
@@ -916,12 +1017,29 @@ final class BiliExtras {
     private static String dmImageUrl(String raw, int type, int status) {
         if (status == 1 || status == 2 || status == 50) return "";
         if (type != 2 && type != 6 && type != 13) return "";
-        try {
-            JSONObject object = new JSONObject(raw);
-            return https(object.optString("url", object.optString("pic_url", "")));
-        } catch (Throwable ignored) {
-            return "";
+        String trimmed = raw == null ? "" : raw.trim();
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            return https(trimmed);
         }
+        JSONObject object = dmContentJson(raw);
+        if (object == null) return "";
+        String url = object.optString("url", "");
+        if (url.isEmpty()) url = object.optString("pic_url", "");
+        if (url.isEmpty()) url = object.optString("image_url", "");
+        if (url.isEmpty()) url = object.optString("cover", "");
+        if (url.isEmpty()) {
+            JSONObject nested = object.optJSONObject("content");
+            if (nested != null) {
+                url = nested.optString("url", nested.optString("pic_url", ""));
+            }
+        }
+        if (url.isEmpty()) {
+            JSONObject nested = dmContentJson(object.optString("content", ""));
+            if (nested != null) {
+                url = nested.optString("url", nested.optString("pic_url", ""));
+            }
+        }
+        return url.isEmpty() ? "" : https(url);
     }
 
     private static boolean jsonFlag(JSONObject object, String key, boolean fallback) {

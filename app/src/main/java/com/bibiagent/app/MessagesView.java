@@ -24,6 +24,7 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -105,6 +106,7 @@ final class MessagesView extends FrameLayout {
 
     private DmSession thread;
     private final List<DmMessage> threadMessages = new ArrayList<>();
+    private final Map<String, String> threadEmotes = new LinkedHashMap<>();
     private long minSeqno;
     private boolean threadHasMore;
     private boolean threadLoading;
@@ -416,6 +418,7 @@ final class MessagesView extends FrameLayout {
                         if (value == null || !value.optBoolean("ok", false)) {
                             return;
                         }
+                        MessagesView.this.mergeThreadEmotes(value);
                         List<DmMessage> rows = MessagesView.this.parseMessages(value);
                         boolean changed = false;
                         for (DmMessage row : rows) {
@@ -804,6 +807,7 @@ final class MessagesView extends FrameLayout {
         updateDockVisibility();
         this.sending = false;
         this.threadMessages.clear();
+        this.threadEmotes.clear();
         this.threadHasMore = false;
         this.minSeqno = 0L;
         this.threadLoading = true;
@@ -832,6 +836,7 @@ final class MessagesView extends FrameLayout {
                             }
                             return;
                         }
+                        MessagesView.this.mergeThreadEmotes(value);
                         List<DmMessage> rows = MessagesView.this.parseMessages(value);
                         MessagesView.this.threadMessages.addAll(rows);
                         MessagesView.this.threadHasMore = value.optBoolean("hasMore", false);
@@ -1041,13 +1046,20 @@ final class MessagesView extends FrameLayout {
         bubbleColumn.addView(bubble, bubbleParams);
 
         if (message.image != null && !message.image.isEmpty()) {
+            final boolean sticker = message.msgType == 6;
             FrameLayout thumb = new FrameLayout(this.context);
-            thumb.setBackground(NativeTheme.rounded(NativeTheme.mediaPlaceholder(this.context), NativeTheme.dp(this.context, 10.0f)));
-            thumb.setClipToOutline(true);
+            if (!sticker) {
+                thumb.setBackground(NativeTheme.rounded(NativeTheme.mediaPlaceholder(this.context), NativeTheme.dp(this.context, 10.0f)));
+                thumb.setClipToOutline(true);
+            }
             final ImageView image = new ImageView(this.context);
-            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setScaleType(sticker ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
             thumb.addView(image, new FrameLayout.LayoutParams(-1, -1));
-            Glide.with(this).load(message.image).centerCrop().into(image);
+            if (sticker) {
+                Glide.with(this).load(message.image).fitCenter().into(image);
+            } else {
+                Glide.with(this).load(message.image).centerCrop().into(image);
+            }
             final List<String> images = threadImages();
             final int index = imageIndex(message);
             thumb.setOnClickListener(new View.OnClickListener() {
@@ -1061,7 +1073,7 @@ final class MessagesView extends FrameLayout {
             bubble.addView(thumb, new LinearLayout.LayoutParams(imageSize, imageSize));
         } else {
             TextView text = new TextView(this.context);
-            text.setText(readableText(message.text));
+            text.setText(CommentText.build(this.context, readableText(message.text), this.threadEmotes, 20, text));
             text.setTextColor(mine ? -1 : NativeTheme.foreground(this.context));
             text.setTextSize(2, 14.0f);
             text.setTypeface(NativeTheme.bodyTypeface());
@@ -1105,6 +1117,7 @@ final class MessagesView extends FrameLayout {
                             MessagesView.this.renderThread(false);
                             return;
                         }
+                        MessagesView.this.mergeThreadEmotes(value);
                         List<DmMessage> rows = MessagesView.this.parseMessages(value);
                         MessagesView.this.threadMessages.addAll(0, rows);
                         MessagesView.this.threadHasMore = value.optBoolean("hasMore", false);
@@ -1114,6 +1127,19 @@ final class MessagesView extends FrameLayout {
                 });
             }
         });
+    }
+
+    private void mergeThreadEmotes(JSONObject value) {
+        JSONObject emotes = value == null ? null : value.optJSONObject("emotes");
+        if (emotes == null) return;
+        Iterator<String> keys = emotes.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            String url = emotes.optString(key, "");
+            if (!key.isEmpty() && !url.isEmpty()) {
+                this.threadEmotes.put(key, url);
+            }
+        }
     }
 
     private List<DmMessage> parseMessages(JSONObject value) {
