@@ -96,7 +96,8 @@ final class HomeGridCardView extends LinearLayout {
         media.addView(this.progress, progressParams);
         this.progressFill = new View(context);
         this.progressFill.setBackgroundColor(-53971);
-        progressTrack.addView(this.progressFill, new FrameLayout.LayoutParams(0, -1));
+        this.progressFill.setPivotX(0.0f);
+        progressTrack.addView(this.progressFill, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout info = new LinearLayout(context);
         info.setOrientation(1);
         info.setPadding(NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 10.0f));
@@ -175,17 +176,12 @@ final class HomeGridCardView extends LinearLayout {
         long localProgress = WatchStore.position(value.bvid, value.cid);
         long watchedSec = Math.max(value.progressSec, localProgress);
         if (watchedSec > 0 && value.durationSec > 0) {
-            final float ratio = Math.min(1.0f, watchedSec / value.durationSec);
+            float ratio = Math.min(1.0f, watchedSec / (float) value.durationSec);
             this.progress.setVisibility(0);
-            this.progress.post(new Runnable() {
-        final HomeGridCardView f$0 = HomeGridCardView.this; // from class: com.bibiagent.app.HomeGridCardView$$ExternalSyntheticLambda0
-                @Override // java.lang.Runnable
-                public final void run() {
-                    this.f$0.lambda$setItem$1(ratio);
-                }
-            });
+            this.progressFill.setScaleX(Math.max(0.0f, ratio));
         } else {
             this.progress.setVisibility(8);
+            this.progressFill.setScaleX(0.0f);
         }
         this.coverReady = false;
         this.coverLoading = false;
@@ -270,13 +266,6 @@ final class HomeGridCardView extends LinearLayout {
             return url.replace("://i2.hdslb.com/", "://i0.hdslb.com/");
         }
         return null;
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$setItem$1(float ratio) {
-        ViewGroup.LayoutParams lp = this.progressFill.getLayoutParams();
-        lp.width = Math.round(this.progress.getWidth() * ratio);
-        this.progressFill.setLayoutParams(lp);
     }
 
     VideoItem item() {

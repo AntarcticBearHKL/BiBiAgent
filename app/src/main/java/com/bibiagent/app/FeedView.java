@@ -21,7 +21,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -92,6 +95,7 @@ final class FeedView extends FrameLayout {
     private boolean trimming;
     private VelocityTracker velocityTracker;
     private final GridFeedBuffer gridBuffer = new GridFeedBuffer();
+    private final Set<String> prefetchedCoverUrls = new LinkedHashSet<>();
     private int gridQueueToken = 0;
     private int gridNextPage = 1;
     private int gridFreshIndex = 1;
@@ -196,7 +200,11 @@ final class FeedView extends FrameLayout {
         this.layoutManager = new GridLayoutManager(context, 2);
         this.list.setLayoutManager(this.layoutManager);
         this.list.setHasFixedSize(true);
-        this.list.setItemViewCacheSize(8);
+        this.list.setItemAnimator(null);
+        this.list.setItemViewCacheSize(18);
+        RecyclerView.RecycledViewPool recyclePool = new RecyclerView.RecycledViewPool();
+        recyclePool.setMaxRecycledViews(0, 24);
+        this.list.setRecycledViewPool(recyclePool);
         this.list.setBackgroundColor(feedPaper());
         this.list.setClipToPadding(false);
         this.list.setPadding(NativeTheme.dp(context, 2.0f), topInset(null), NativeTheme.dp(context, 2.0f), NativeTheme.dp(context, 104.0f) + bottomInset());
@@ -447,11 +455,44 @@ final class FeedView extends FrameLayout {
         int first = Math.max(0, Math.min(this.items.size() - 1, start));
         int end = Math.min(this.items.size(), first + count);
         for (int i = first; i < end; i++) {
-            VideoItem item = this.items.get(i);
-            if (item != null && ((item.pic != null && !item.pic.isEmpty()) || (item.pic43 != null && !item.pic43.isEmpty()))) {
-                Glide.with(this.context).downloadOnly().load(HomeGridCardView.coverUrl(item.pic, item.pic43)).diskCacheStrategy(DiskCacheStrategy.DATA).priority(com.bumptech.glide.Priority.LOW).preload();
+            prefetchCoverItem(this.items.get(i));
+        }
+    }
+
+    private void prefetchCoverItems(List<VideoItem> rows, int count) {
+        if (this.immersiveMode || this.feedPaused || rows == null || rows.isEmpty() || count <= 0) {
+            return;
+        }
+        int end = Math.min(rows.size(), count);
+        for (int i = 0; i < end; i++) {
+            prefetchCoverItem(rows.get(i));
+        }
+    }
+
+    private void prefetchCoverItem(VideoItem item) {
+        if (item == null || this.immersiveMode || this.feedPaused) {
+            return;
+        }
+        boolean hasPic = item.pic != null && !item.pic.isEmpty();
+        boolean hasPic43 = item.pic43 != null && !item.pic43.isEmpty();
+        if (!hasPic && !hasPic43) {
+            return;
+        }
+        String url = HomeGridCardView.coverUrl(item.pic, item.pic43);
+        if (url == null || url.isEmpty() || !this.prefetchedCoverUrls.add(url)) {
+            return;
+        }
+        if (this.prefetchedCoverUrls.size() > 96) {
+            Iterator<String> oldest = this.prefetchedCoverUrls.iterator();
+            if (oldest.hasNext()) {
+                oldest.next();
+                oldest.remove();
             }
         }
+        Glide.with(this.context).downloadOnly().load(url)
+            .diskCacheStrategy(DiskCacheStrategy.DATA)
+            .priority(com.bumptech.glide.Priority.LOW)
+            .preload();
     }
 
     private int bottomInset() {
@@ -1517,6 +1558,15 @@ final class FeedView extends FrameLayout {
             this.gridConsecutiveFetches = 0;
         }
         this.gridBuffer.enqueueItems(rows);
+        if (!rows.isEmpty()) {
+            final List<VideoItem> coverRows = new ArrayList<>(rows);
+            this.main.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    FeedView.this.prefetchCoverItems(coverRows, 12);
+                }
+            }, 160L);
+        }
         applyGridBufferProgress();
     }
 
@@ -1656,8 +1706,16 @@ final class FeedView extends FrameLayout {
         if (activeRows == GridFeedBuffer.QUEUE_ROWS && focus != null) {
             int deficit = Math.max(0, (focusRow + 1 + GridFeedBuffer.ROWS_AFTER_FOCUS) - activeRows);
             if (deficit > 0) {
-                if (this.gridBuffer.pendingRowCount() >= deficit) {
-                    applyGridShift(deficit, focus);
+                int pending = this.gridBuffer.pendingRowCount();
+                int shift = deficit;
+                if (pending >= GridFeedBuffer.GROUP_ROWS) {
+                    // Shift a whole group at once: fewer relayouts / rebinds while scrolling.
+                    shift = Math.max(deficit, GridFeedBuffer.GROUP_ROWS);
+                } else if (pending > deficit) {
+                    shift = Math.min(pending, deficit + 2);
+                }
+                if (pending >= shift) {
+                    applyGridShift(shift, focus);
                 } else {
                     maybePrefetchGridBuffer();
                 }
@@ -1670,6 +1728,13 @@ final class FeedView extends FrameLayout {
             if (!appended.isEmpty()) {
                 this.items.addAll(appended);
                 this.adapter.append(appended);
+                final List<VideoItem> appendedRows = appended;
+                this.main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        FeedView.this.prefetchCoverItems(appendedRows, appendedRows.size());
+                    }
+                });
             }
         }
         maybePrefetchGridBuffer();
@@ -1680,7 +1745,7 @@ final class FeedView extends FrameLayout {
             return;
         }
         this.gridBuffer.removeFirstRows(rows);
-        List<VideoItem> appended = this.gridBuffer.appendPendingRows(rows);
+        final List<VideoItem> appended = this.gridBuffer.appendPendingRows(rows);
         if (appended.isEmpty()) {
             return;
         }
@@ -1703,6 +1768,7 @@ final class FeedView extends FrameLayout {
         this.main.post(new Runnable() {
             @Override // java.lang.Runnable
             public final void run() {
+                FeedView.this.prefetchCoverItems(appended, appended.size());
                 FeedView.this.prefetchSources();
                 if (!FeedView.this.feedPaused && FeedView.this.host != null
                         && !FeedView.this.immersiveMode && !FeedView.this.items.isEmpty()) {
