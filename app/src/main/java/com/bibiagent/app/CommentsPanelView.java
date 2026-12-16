@@ -2184,8 +2184,6 @@ final class CommentsPanelView extends FrameLayout {
                 }
             };
             setOnClickListener(rowToggle);
-            linearLayout.setOnClickListener(rowToggle);
-            body.setOnClickListener(rowToggle);
         }
 
         static TextView metric(Context context) {
@@ -2233,11 +2231,15 @@ final class CommentsPanelView extends FrameLayout {
             ViewGroup.LayoutParams params = getLayoutParams();
             if (params instanceof RecyclerView.LayoutParams) {
                 RecyclerView.LayoutParams rowParams = (RecyclerView.LayoutParams) params;
-                int target = showsTopSeparator ? NativeTheme.dp(getContext(), 18.0f) : 0;
-                if (rowParams.topMargin != target) {
-                    rowParams.topMargin = target;
+                if (rowParams.topMargin != 0) {
+                    rowParams.topMargin = 0;
                     setLayoutParams(rowParams);
                 }
+            }
+            int side = NativeTheme.dp(getContext(), 14.0f);
+            int top = showsTopSeparator ? NativeTheme.dp(getContext(), 18.0f) : 0;
+            if (getPaddingLeft() != side || getPaddingTop() != top || getPaddingRight() != side || getPaddingBottom() != 0) {
+                setPadding(side, top, side, 0);
             }
             this.name.setText((item.user == null || item.user.isEmpty()) ? "用户" : item.user);
             this.location.setText(normalizeLocation(item.location));
