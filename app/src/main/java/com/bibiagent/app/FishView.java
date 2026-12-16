@@ -15,9 +15,13 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.method.LinkMovementMethod;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
+import android.text.style.UnderlineSpan;
+import android.text.style.URLSpan;
 import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -25,6 +29,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -64,6 +69,12 @@ final class FishView extends FrameLayout {
     private static final int COLOR_ERR = 0xFFE5484D;
     private static final int COLOR_WARN = 0xFFD97706;
     private static final int COLOR_TOOL_CALL = 0xFFC08A3E;
+
+    /** Inline markdown spans: bold, strikethrough, code, links and italics. */
+    private static final Pattern INLINE_MARKDOWN = Pattern.compile(
+        "\\*\\*([^*\\n]+)\\*\\*|__([^_\\n]+)__|~~([^~\\n]+)~~|`([^`\\n]+)`"
+            + "|\\[([^\\]\\n]*)\\]\\(([^)\\s]+)\\)"
+            + "|(?<![A-Za-z0-9])\\*([^*\\n]+)\\*|(?<![A-Za-z0-9])_([^_\\n]+)_(?![A-Za-z0-9])");
 
     private static final String[] QUICK_LABELS = {"今日推荐", "全站排行", "稍后再看", "我的动态", "整理收藏夹"};
     private static final String[] QUICK_PROMPTS = {
@@ -107,7 +118,8 @@ final class FishView extends FrameLayout {
 
     // Rendering state
     private final Map<String, RowHolder> rows = new HashMap<>();
-    private final Set<String> collapsed = new HashSet<>();
+    // Every reply / thinking / tool row starts folded; ids here are the rows the user opened.
+    private final Set<String> expanded = new HashSet<>();
     private final LruCache<String, Bitmap> bitmaps = new LruCache<>(24);
     private View welcomeView;
     private TextView waitingView;
@@ -988,7 +1000,7 @@ final class FishView extends FrameLayout {
         if (!renderedChatId.equals(snap.chatId)) {
             renderedChatId = snap.chatId;
             rows.clear();
-            collapsed.clear();
+            expanded.clear();
             welcomeView = null;
             waitingView = null;
             threadStack.removeAllViews();
@@ -1039,7 +1051,7 @@ final class FishView extends FrameLayout {
             AgentModels.Step step = steps.get(i);
             if (step == null) continue;
             alive.add(step.id);
-            boolean open = !collapsed.contains(step.id);
+            boolean open = expanded.contains(step.id);
             String signature = stepSignature(step, open);
             RowHolder holder = rows.get(step.id);
             if (holder == null || !signature.equals(holder.signature)) {
@@ -1291,8 +1303,11 @@ final class FishView extends FrameLayout {
             @Override
             public void onClick(View view) {
                 Haptics.tap(view);
-                if (collapsed.contains(stepId)) collapsed.remove(stepId);
-                else collapsed.add(stepId);
+                // A manual fold toggle stops tail-following so a live turn does
+                // not yank the newly opened content away.
+                stick = false;
+                if (expanded.contains(stepId)) expanded.remove(stepId);
+                else expanded.add(stepId);
                 scheduleRender();
             }
         });
@@ -1375,8 +1390,9 @@ final class FishView extends FrameLayout {
             @Override
             public void onClick(View view) {
                 Haptics.tap(view);
-                if (collapsed.contains(step.id)) collapsed.remove(step.id);
-                else collapsed.add(step.id);
+                stick = false;
+                if (expanded.contains(step.id)) expanded.remove(step.id);
+                else expanded.add(step.id);
                 scheduleRender();
             }
         });
@@ -1453,7 +1469,7 @@ final class FishView extends FrameLayout {
         LinearLayout wrapper = new LinearLayout(context);
         wrapper.setOrientation(LinearLayout.VERTICAL);
         wrapper.setPadding(0, dp(4), 0, dp(6));
-        boolean open = !collapsed.contains(step.id);
+        boolean open = expanded.contains(step.id);
         String message = step.thinking != null && !step.thinking.isEmpty() ? step.thinking : step.detail;
         if (message == null) message = "未知错误";
         LinearLayout header = buildFoldHeader(COLOR_ERR,
@@ -1728,15 +1744,18 @@ final class FishView extends FrameLayout {
     private View buildRichText(String text) {
         LinearLayout column = new LinearLayout(context);
         column.setOrientation(LinearLayout.VERTICAL);
-        String[] lines = (text == null ? "" : text).replace("\r\n", "\n").split("\n", -1);
+        String normalized = (text == null ? "" : text).replace("\r\n", "\n").replace('\r', '\n');
+        String[] lines = normalized.split("\n", -1);
         List<String> paragraph = new ArrayList<>();
         List<String> bulletItems = new ArrayList<>();
         List<String> orderedItems = new ArrayList<>();
         boolean ordered = false;
         List<String> code = null;
 
-        for (String raw : lines) {
-            String line = raw.endsWith(" ") || raw.endsWith("\t") ? raw.replaceAll("[ \\t]+$", "") : raw;
+        int i = 0;
+        while (i < lines.length) {
+            String raw = lines[i];
+            String line = raw.replaceAll("[ \\t]+$", "");
             if (line.trim().startsWith("```")) {
                 if (code != null) {
                     addCodeBlock(column, code);
@@ -1748,10 +1767,12 @@ final class FishView extends FrameLayout {
                     orderedItems = new ArrayList<>();
                     code = new ArrayList<>();
                 }
+                i += 1;
                 continue;
             }
             if (code != null) {
                 code.add(raw);
+                i += 1;
                 continue;
             }
             if (line.trim().isEmpty()) {
@@ -1759,51 +1780,236 @@ final class FishView extends FrameLayout {
                 addList(column, bulletItems, orderedItems, ordered);
                 bulletItems = new ArrayList<>();
                 orderedItems = new ArrayList<>();
+                i += 1;
                 continue;
             }
-            Matcher heading = Pattern.compile("^#{1,6}\\s+(.+)$").matcher(line);
+            if (isTableStart(lines, i)) {
+                addParagraph(column, paragraph);
+                addList(column, bulletItems, orderedItems, ordered);
+                bulletItems = new ArrayList<>();
+                orderedItems = new ArrayList<>();
+                i = addTable(column, lines, i);
+                continue;
+            }
+            if (isHorizontalRule(line)) {
+                addParagraph(column, paragraph);
+                addList(column, bulletItems, orderedItems, ordered);
+                bulletItems = new ArrayList<>();
+                orderedItems = new ArrayList<>();
+                addHorizontalRule(column);
+                i += 1;
+                continue;
+            }
+            Matcher heading = Pattern.compile("^\\s{0,3}#{1,6}\\s+(.+?)\\s*#*\\s*$").matcher(line);
             if (heading.find()) {
                 addParagraph(column, paragraph);
                 addList(column, bulletItems, orderedItems, ordered);
                 bulletItems = new ArrayList<>();
                 orderedItems = new ArrayList<>();
                 addHeading(column, heading.group(1));
+                i += 1;
                 continue;
             }
-            Matcher bullet = Pattern.compile("^\\s*[-*•]\\s+(.+)$").matcher(line);
+            Matcher bullet = Pattern.compile("^(\\s*)[-*+•]\\s+(.+)$").matcher(line);
             if (bullet.find()) {
                 addParagraph(column, paragraph);
-                if (!orderedItems.isEmpty()) addList(column, new ArrayList<>(), orderedItems, true);
+                if (!orderedItems.isEmpty()) {
+                    addList(column, new ArrayList<>(), orderedItems, true);
+                    orderedItems = new ArrayList<>();
+                }
                 ordered = false;
-                bulletItems.add(bullet.group(1));
+                bulletItems.add(indentPrefix(bullet.group(1)) + bullet.group(2));
+                i += 1;
                 continue;
             }
-            Matcher numbered = Pattern.compile("^\\s*\\d+[.)]\\s+(.+)$").matcher(line);
+            Matcher numbered = Pattern.compile("^(\\s*)\\d+[.)]\\s+(.+)$").matcher(line);
             if (numbered.find()) {
                 addParagraph(column, paragraph);
-                if (!bulletItems.isEmpty()) addList(column, bulletItems, new ArrayList<>(), false);
+                if (!bulletItems.isEmpty()) {
+                    addList(column, bulletItems, new ArrayList<>(), false);
+                    bulletItems = new ArrayList<>();
+                }
                 ordered = true;
-                orderedItems.add(numbered.group(1));
+                orderedItems.add(indentPrefix(numbered.group(1)) + numbered.group(2));
+                i += 1;
                 continue;
             }
-            Matcher quote = Pattern.compile("^>\\s?(.*)$").matcher(line);
+            Matcher quote = Pattern.compile("^\\s*>\\s?(.*)$").matcher(line);
             if (quote.find()) {
                 addParagraph(column, paragraph);
                 addList(column, bulletItems, orderedItems, ordered);
                 bulletItems = new ArrayList<>();
                 orderedItems = new ArrayList<>();
                 addQuote(column, quote.group(1));
+                i += 1;
                 continue;
             }
             addList(column, bulletItems, orderedItems, ordered);
             bulletItems = new ArrayList<>();
             orderedItems = new ArrayList<>();
             paragraph.add(line);
+            i += 1;
         }
         if (code != null) addCodeBlock(column, code);
         addParagraph(column, paragraph);
         addList(column, bulletItems, orderedItems, ordered);
         return column;
+    }
+
+    private static String indentPrefix(String indent) {
+        if (indent == null) return "";
+        String expanded = indent.replace("\t", "  ");
+        return expanded.length() >= 2 ? "\u0001" : "";
+    }
+
+    private static boolean isHorizontalRule(String line) {
+        String t = line.trim();
+        if (t.length() < 3) return false;
+        return t.matches("(\\*\\s*){3,}") || t.matches("(-\\s*){3,}") || t.matches("(_\\s*){3,}");
+    }
+
+    private void addHorizontalRule(LinearLayout column) {
+        View rule = new View(context);
+        rule.setBackgroundColor(NativeTheme.hairline(context));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f)));
+        params.topMargin = dp(8);
+        params.bottomMargin = dp(8);
+        column.addView(rule, params);
+    }
+
+    // ---- GitHub-flavoured Markdown tables ----
+
+    private static boolean isTableStart(String[] lines, int index) {
+        if (index + 1 >= lines.length) return false;
+        String header = lines[index];
+        if (!header.contains("|")) return false;
+        String separator = lines[index + 1];
+        String t = separator.trim();
+        if (t.isEmpty() || !t.contains("-")) return false;
+        if (t.startsWith("|")) t = t.substring(1);
+        if (t.endsWith("|")) t = t.substring(0, t.length() - 1);
+        String[] cells = t.split("\\|", -1);
+        if (cells.length == 0) return false;
+        for (String cell : cells) {
+            String c = cell.trim();
+            if (!c.matches(":?-+:?")) return false;
+        }
+        return true;
+    }
+
+    private static String[] splitTableRow(String line) {
+        String t = line.trim();
+        if (t.startsWith("|")) t = t.substring(1);
+        if (t.endsWith("|") && !t.endsWith("\\|")) t = t.substring(0, t.length() - 1);
+        t = t.replace("\\|", "\u0002");
+        String[] parts = t.split("\\|", -1);
+        for (int i = 0; i < parts.length; i += 1) {
+            parts[i] = parts[i].replace("\u0002", "|").trim();
+        }
+        return parts;
+    }
+
+    private static int[] parseTableAligns(String separator, int cols) {
+        int[] aligns = new int[cols];
+        String t = separator.trim();
+        if (t.startsWith("|")) t = t.substring(1);
+        if (t.endsWith("|")) t = t.substring(0, t.length() - 1);
+        String[] cells = t.split("\\|", -1);
+        for (int i = 0; i < cols; i += 1) {
+            String c = i < cells.length ? cells[i].trim() : "";
+            if (c.startsWith(":") && c.endsWith(":")) aligns[i] = Gravity.CENTER_HORIZONTAL;
+            else if (c.endsWith(":")) aligns[i] = Gravity.END;
+            else aligns[i] = Gravity.START;
+        }
+        return aligns;
+    }
+
+    /** Renders one markdown table and returns the line index right after it. */
+    private int addTable(LinearLayout column, String[] lines, int start) {
+        String[] header = splitTableRow(lines[start]);
+        int cols = Math.max(1, header.length);
+        int[] aligns = parseTableAligns(lines[start + 1], cols);
+        List<String[]> rows = new ArrayList<>();
+        int i = start + 2;
+        while (i < lines.length) {
+            String raw = lines[i];
+            String t = raw.trim();
+            if (t.isEmpty() || !t.contains("|")) break;
+            if (t.startsWith("```") || t.startsWith("#")) break;
+            if (isTableStart(lines, i)) break;
+            String[] parts = splitTableRow(raw);
+            if (parts.length > cols) cols = parts.length;
+            rows.add(parts);
+            i += 1;
+        }
+        // Normalise every row/alignment to the widest column count.
+        String[] headerNorm = new String[cols];
+        for (int c = 0; c < cols; c += 1) headerNorm[c] = c < header.length ? header[c] : "";
+        int[] alignNorm = new int[cols];
+        for (int c = 0; c < cols; c += 1) alignNorm[c] = c < aligns.length ? aligns[c] : Gravity.START;
+        List<String[]> rowNorm = new ArrayList<>();
+        for (String[] parts : rows) {
+            String[] norm = new String[cols];
+            for (int c = 0; c < cols; c += 1) norm[c] = c < parts.length ? parts[c] : "";
+            rowNorm.add(norm);
+        }
+
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int usable = screenWidth - dp(14) * 2 - dp(18) - dp(12);
+        int colWidth = Math.max(dp(96), usable / Math.max(1, cols));
+        int tableWidth = colWidth * cols;
+
+        LinearLayout table = new LinearLayout(context);
+        table.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable frame = NativeTheme.rounded(NativeTheme.isDark(context) ? 0x10FFFFFF : 0x07000000, dp(10));
+        frame.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(context));
+        table.setBackground(frame);
+        table.setClipToOutline(true);
+
+        addTableRow(table, headerNorm, alignNorm, colWidth, true);
+        View headerLine = new View(context);
+        headerLine.setBackgroundColor(NativeTheme.hairline(context));
+        table.addView(headerLine, new LinearLayout.LayoutParams(tableWidth, Math.max(1, dp(0.5f))));
+        for (int r = 0; r < rowNorm.size(); r += 1) {
+            if (r > 0) {
+                View line = new View(context);
+                line.setBackgroundColor(NativeTheme.hairline(context));
+                table.addView(line, new LinearLayout.LayoutParams(tableWidth, Math.max(1, dp(0.4f))));
+            }
+            addTableRow(table, rowNorm.get(r), alignNorm, colWidth, false);
+        }
+
+        HorizontalScrollView scroll = new HorizontalScrollView(context);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+        scroll.addView(table, new HorizontalScrollView.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(6);
+        params.bottomMargin = dp(6);
+        column.addView(scroll, params);
+        return i;
+    }
+
+    private void addTableRow(LinearLayout table, String[] cells, int[] aligns, int colWidth, boolean header) {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBaselineAligned(false);
+        if (header) {
+            row.setBackgroundColor(NativeTheme.isDark(context) ? 0x14FFFFFF : 0x0A000000);
+        }
+        for (int c = 0; c < cells.length; c += 1) {
+            TextView cell = new TextView(context);
+            setRichText(cell, cells[c] == null ? "" : cells[c]);
+            cell.setTextColor(header ? NativeTheme.foreground(context) : NativeTheme.secondary(context));
+            cell.setTextSize(TypedValue.COMPLEX_UNIT_SP, header ? 12.5f : 13f);
+            cell.setTypeface(header ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+            cell.setLineSpacing(dp(2), 1.3f);
+            cell.setPadding(dp(10), dp(8), dp(10), dp(8));
+            int align = aligns[c];
+            cell.setGravity(Gravity.TOP | align);
+            row.addView(cell, new LinearLayout.LayoutParams(colWidth, -2));
+        }
+        table.addView(row, new LinearLayout.LayoutParams(-2, -2));
     }
 
     private void addParagraph(LinearLayout column, List<String> lines) {
@@ -1815,12 +2021,11 @@ final class FishView extends FrameLayout {
         }
         lines.clear();
         TextView view = new TextView(context);
-        view.setText(inline(joined.toString()));
+        setRichText(view, joined.toString());
         view.setTextColor(NativeTheme.foreground(context));
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         view.setTypeface(NativeTheme.bodyTypeface());
         view.setLineSpacing(dp(3), 1.35f);
-        view.setTextIsSelectable(true);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(4);
         params.bottomMargin = dp(2);
@@ -1829,12 +2034,11 @@ final class FishView extends FrameLayout {
 
     private void addHeading(LinearLayout column, String text) {
         TextView view = new TextView(context);
-        view.setText(inline(text));
+        setRichText(view, text);
         view.setTextColor(NativeTheme.foreground(context));
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         view.setTypeface(NativeTheme.titleTypeface());
         view.setLineSpacing(dp(3), 1.3f);
-        view.setTextIsSelectable(true);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(8);
         params.bottomMargin = dp(2);
@@ -1851,27 +2055,42 @@ final class FishView extends FrameLayout {
         listParams.topMargin = dp(2);
         listParams.bottomMargin = dp(2);
         listParams.leftMargin = dp(2);
+        int counter = 0;
         for (int i = 0; i < items.size(); i += 1) {
+            String rawItem = items.get(i) == null ? "" : items.get(i);
+            boolean nested = rawItem.startsWith("\u0001");
+            String itemText = nested ? rawItem.substring(1) : rawItem;
+            counter += 1;
+            boolean taskOpen = itemText.startsWith("[ ] ") || itemText.equals("[ ]");
+            boolean taskDone = itemText.startsWith("[x] ") || itemText.startsWith("[X] ")
+                || itemText.equals("[x]") || itemText.equals("[X]");
+            if (taskOpen) itemText = itemText.length() > 4 ? itemText.substring(4) : "";
+            else if (taskDone) itemText = itemText.length() > 4 ? itemText.substring(4) : "";
             LinearLayout row = new LinearLayout(context);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.TOP);
             TextView marker = new TextView(context);
-            marker.setText(ordered ? (i + 1) + "." : "•");
-            marker.setTextColor(NativeTheme.secondary(context));
-            marker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            String markerText;
+            if (taskOpen) markerText = "☐";
+            else if (taskDone) markerText = "☑";
+            else if (ordered) markerText = counter + ".";
+            else markerText = nested ? "◦" : "•";
+            marker.setText(markerText);
+            marker.setTextColor(taskDone ? NativeTheme.BLUE : NativeTheme.secondary(context));
+            marker.setTextSize(TypedValue.COMPLEX_UNIT_SP, ordered || taskOpen || taskDone ? 13f : 13f);
             marker.setTypeface(NativeTheme.bodyTypeface());
             marker.setPadding(0, dp(2), dp(8), 0);
-            row.addView(marker, new LinearLayout.LayoutParams(dp(ordered ? 24 : 14), -2));
+            row.addView(marker, new LinearLayout.LayoutParams(dp(ordered ? 24 : 16), -2));
             TextView content = new TextView(context);
-            content.setText(inline(items.get(i)));
+            setRichText(content, itemText);
             content.setTextColor(NativeTheme.foreground(context));
             content.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             content.setTypeface(NativeTheme.bodyTypeface());
             content.setLineSpacing(dp(3), 1.32f);
-            content.setTextIsSelectable(true);
             row.addView(content, new LinearLayout.LayoutParams(0, -2, 1f));
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
             rowParams.topMargin = dp(2);
+            if (nested) rowParams.leftMargin = dp(16);
             list.addView(row, rowParams);
         }
         column.addView(list, listParams);
@@ -1899,13 +2118,12 @@ final class FishView extends FrameLayout {
         bar.setBackgroundColor(NativeTheme.isDark(context) ? 0x55FFFFFF : 0x33000000);
         row.addView(bar, new LinearLayout.LayoutParams(dp(3), -1));
         TextView view = new TextView(context);
-        view.setText(inline(text));
+        setRichText(view, text);
         view.setTextColor(NativeTheme.secondary(context));
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         view.setTypeface(NativeTheme.bodyTypeface());
         view.setLineSpacing(dp(3), 1.3f);
         view.setPadding(dp(10), dp(2), 0, dp(2));
-        view.setTextIsSelectable(true);
         row.addView(view, new LinearLayout.LayoutParams(0, -2, 1f));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(4);
@@ -1916,24 +2134,66 @@ final class FishView extends FrameLayout {
     private CharSequence inline(String source) {
         String text = source == null ? "" : source;
         SpannableStringBuilder out = new SpannableStringBuilder();
-        Matcher matcher = Pattern.compile("\\*\\*([^*]+)\\*\\*|`([^`]+)`").matcher(text);
+        Matcher matcher = INLINE_MARKDOWN.matcher(text);
         int last = 0;
         while (matcher.find()) {
             out.append(text, last, matcher.start());
-            if (matcher.group(1) != null) {
+            if (matcher.group(1) != null || matcher.group(2) != null) {
+                String value = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
                 int start = out.length();
-                out.append(matcher.group(1));
+                out.append(value);
                 out.setSpan(new StyleSpan(Typeface.BOLD), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            } else {
+            } else if (matcher.group(3) != null) {
                 int start = out.length();
-                out.append(matcher.group(2));
+                out.append(matcher.group(3));
+                out.setSpan(new StrikethroughSpan(), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (matcher.group(4) != null) {
+                int start = out.length();
+                out.append(matcher.group(4));
                 out.setSpan(new TypefaceSpan("monospace"), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 out.setSpan(new ForegroundColorSpan(NativeTheme.BLUE), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (matcher.group(5) != null) {
+                String label = matcher.group(5);
+                String url = matcher.group(6) == null ? "" : matcher.group(6);
+                int start = out.length();
+                out.append(label.isEmpty() ? url : label);
+                if (!url.isEmpty()) {
+                    out.setSpan(new URLSpan(url), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                } else {
+                    out.setSpan(new UnderlineSpan(), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                out.setSpan(new ForegroundColorSpan(NativeTheme.BLUE), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new StyleSpan(Typeface.NORMAL), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (matcher.group(7) != null || matcher.group(8) != null) {
+                String value = matcher.group(7) != null ? matcher.group(7) : matcher.group(8);
+                int start = out.length();
+                out.append(value);
+                out.setSpan(new StyleSpan(Typeface.ITALIC), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             last = matcher.end();
         }
         out.append(text, last, text.length());
         return out;
+    }
+
+    /** Set inline markdown on a TextView; link-bearing text gets clickable spans. */
+    private void setRichText(TextView view, String text) {
+        CharSequence value = inline(text);
+        view.setText(value);
+        boolean hasLink = false;
+        CharSequence raw = view.getText();
+        if (raw instanceof Spanned) {
+            URLSpan[] links = ((Spanned) raw).getSpans(0, raw.length(), URLSpan.class);
+            hasLink = links != null && links.length > 0;
+        }
+        if (hasLink) {
+            view.setTextIsSelectable(false);
+            view.setMovementMethod(LinkMovementMethod.getInstance());
+            view.setHighlightColor(0x00000000);
+        } else {
+            view.setMovementMethod(null);
+            view.setTextIsSelectable(true);
+        }
     }
 
     // --------------------------------------------------------------- helpers
