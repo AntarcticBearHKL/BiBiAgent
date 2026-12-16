@@ -1908,7 +1908,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         Log.i("BiBiAgentStart", "start cid=" + this.item.cid + " at=" + startMs + " started=" + this.started);
         this.mediaRequested = true;
-        this.engine.load(url, "", audio, "", true, false, this.loopOn, startMs, value);
+        this.engine.load(url, "", audio, "", !this.profilePaused, false, this.loopOn, startMs, value);
         if (this.detailView != null) {
             this.detailView.setPlaybackState(this.qualityQn, this.danmakuOn, this.loopOn);
         }
@@ -4121,10 +4121,11 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         this.profilePaused = true;
-        this.profileWasPlaying = this.engine.isPlaying();
-        if (this.profileWasPlaying) {
-            this.engine.pause();
-        }
+        // Treat a still-loading video as "wants to play" so it does not start
+        // in the background behind the profile page and resumes on return.
+        this.profileWasPlaying = this.engine.isPlaying() || this.engine.isWantPlay()
+            || (!this.mediaRequested && !this.errorMode);
+        this.engine.pause();
     }
 
     void resumeAfterProfile() {
@@ -4132,7 +4133,9 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         this.profilePaused = false;
-        if (this.profileWasPlaying) {
+        boolean resume = this.profileWasPlaying;
+        this.profileWasPlaying = false;
+        if (resume) {
             this.engine.play();
         }
     }

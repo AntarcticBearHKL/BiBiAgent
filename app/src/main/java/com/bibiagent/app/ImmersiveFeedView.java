@@ -620,6 +620,9 @@ final class ImmersiveFeedView extends FrameLayout {
         if (requestToken != this.token) {
             return;
         }
+        if (!this.active || this.suspended) {
+            return;
+        }
         if (value == null || !value.optBoolean("ok", false) || value.optString("url", "").isEmpty()) {
             page.hideLoading();
             if (requestToken == this.token && this.currentIndex >= 0 && this.currentIndex < this.items.size()) {

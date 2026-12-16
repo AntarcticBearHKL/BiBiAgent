@@ -65,6 +65,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private PageTourView tutorialView;
     private String pendingTourKey = "";
     private boolean feedTourExpanded = false;
+    private boolean profilePausedFeed = false;
     private ImageButton myButton;
     private MyView myView;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -1085,6 +1086,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         NativeTheme.applySystemBars(this);
         Log.i("BiBiAgentBack", "closeOverlay bars");
         boolean agentVisible = isAgentVisible();
+        boolean restoringProfile = allowHandback && this.profileHiddenForPlayer != null
+            && this.profileHiddenForPlayer == this.profileDialog;
         if (agentVisible) {
             this.tabBar.setHidden(true, false);
         } else if (hasModuleOverlay()) {
@@ -1092,7 +1095,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         } else {
             this.tabBar.setHidden(this.toolbarHidden || (this.feed != null && this.feed.isSearchOpen()), false);
         }
-        if (!agentVisible && this.feed != null && this.currentView == this.feed) {
+        if (!agentVisible && this.feed != null && this.currentView == this.feed && !restoringProfile) {
             this.feed.onResumeFeed();
         }
         refreshHomeStatusBar();
@@ -1110,7 +1113,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             view.destroy();
             Log.i("BiBiAgentBack", "closeOverlay destroyed view");
         }
-        if (allowHandback && this.profileHiddenForPlayer != null && this.profileHiddenForPlayer == this.profileDialog) {
+        if (restoringProfile) {
             Dialog dialog = this.profileHiddenForPlayer;
             this.profileHiddenForPlayer = null;
             try {
@@ -1118,6 +1121,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                     dialog.show();
                 }
             } catch (Throwable th) {
+            }
+            if (this.feed != null && this.currentView == this.feed) {
+                if (!this.feed.isFeedPaused()) {
+                    this.feed.onPauseFeed();
+                }
+                this.profilePausedFeed = true;
             }
         }
         refreshPageOrientation();
@@ -1371,6 +1380,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.sideLyingGesture == null || !this.sideLyingGesture.isSuppressingTap()) {
             if (this.overlay != null) {
                 this.overlay.pauseForProfile();
+            } else if (this.feed != null && this.currentView == this.feed && !this.feed.isFeedPaused()) {
+                this.feed.onPauseFeed();
+                this.profilePausedFeed = true;
             }
             final VideoListView view = new VideoListView(this, this.extras, VideoListView.Mode.SPACE, mid, new VideoListView.OnOpen() {
         final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda20
@@ -1422,6 +1434,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.overlay != null) {
             this.overlay.resumeAfterProfile();
+        } else if (this.profilePausedFeed) {
+            this.profilePausedFeed = false;
+            if (this.feed != null && this.currentView == this.feed && this.myView == null
+                && !hasModuleOverlay() && !this.searchVisible && !isAgentVisible()) {
+                this.feed.onResumeFeed();
+            }
         }
         refreshPageOrientation();
     }
