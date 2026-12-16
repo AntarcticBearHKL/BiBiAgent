@@ -55,6 +55,18 @@ final class FeedViewController: UIViewController,
   /// that halted a fling/cruise so its card tap cannot open a video.
   private var suppressCardTapForTouch = false
   private var edgeSwipeSuppressUntil: CFTimeInterval = 0
+  private let gridBuffer = GridFeedBuffer()
+  private var gridToken = 0
+  private var gridNextPage = 1
+  private var gridFresh = RecommendSeedStore.next
+  private var gridHasMore = true
+  private var gridFetching = false
+  private var gridPendingReplace = false
+  private var gridResetRetries = 0
+  private var gridConsecutiveFetches = 0
+  private var gridCheckScheduled = false
+  private var gridLastFocusRow = 0
+  private var gridShifting = false
 
   /// Called by the host as soon as a horizontal edge swipe is recognised.
   /// The tap recognisers underneath must not open a card for the same touch.
@@ -309,7 +321,19 @@ final class FeedViewController: UIViewController,
   }
 
   private func load(reset: Bool) {
+    if HomeFeedLayout.isGrid && homeSource != "none" && homeSource != "dynamic" && homeSource != "fish" {
+      if reset {
+        resetGridQueue()
+      } else {
+        scheduleGridQueueCheck()
+      }
+      return
+    }
     if reset {
+      gridToken += 1
+      gridFetching = false
+      gridPendingReplace = false
+      gridBuffer.clear()
       // A refresh replaces the stream instead of piling another page on top of
       // it. Invalidate any request that is still in flight before the old rows
       // disappear.
@@ -592,33 +616,7 @@ final class FeedViewController: UIViewController,
   /// content; the anchor item is restored to the same screen y after reload.
   private func trimIfNeeded() {
     if HomeFeedLayout.isImmersive { return }
-    guard items.count > maxFeedItems, !loading,
-          !table.isDragging, !table.isDecelerating, !table.isTracking,
-          !isFrictionlessScrolling,
-          table.window != nil else { return }
-    guard let anchor = captureFeedAnchor(),
-          let anchorIndex = items.firstIndex(where: {
-            "\($0.bvid)-\($0.roomId)" == anchor.key
-          }) else { return }
-    let keepAbove = max(0, anchorIndex - 20)
-    let overflow = items.count - maxFeedItems
-    var remove = min(overflow, keepAbove)
-    remove -= remove % 2
-    guard remove >= 10 else { return }
-    let oldOffset = table.contentOffset.y
-    BiBiAgentTrace.mark(
-      "feed",
-      "trim begin remove=\(remove) items=\(items.count) anchor=\(anchor.key) offset=\(String(format: "%.0f", oldOffset))")
-    UIView.performWithoutAnimation {
-      items.removeFirst(remove)
-      table.reloadData()
-      table.layoutIfNeeded()
-      restoreFeedAnchor(anchor, reason: "trim")
-    }
-    BiBiAgentTrace.mark(
-      "feed",
-      "trim end items=\(items.count) offset=\(String(format: "%.0f", table.contentOffset.y)) size=\(String(format: "%.0f", table.contentSize.height))")
-    lastOffset = table.contentOffset.y
+    scheduleGridQueueCheck()
   }
 
   private func appendLoadedRows(from oldCount: Int) {    let newCount = items.count
@@ -678,10 +676,7 @@ final class FeedViewController: UIViewController,
 
   private func loadMoreIfNeeded() {
     if HomeFeedLayout.isImmersive { return }
-    guard !loading, hasMore, !searchOpen, !items.isEmpty else { return }
-    let threshold = table.contentSize.height - table.bounds.height * 2.2
-    guard table.contentOffset.y > threshold else { return }
-    load(reset: false)
+    scheduleGridQueueCheck()
   }
 
   private func showEmpty(_ text: String) {
@@ -704,6 +699,289 @@ final class FeedViewController: UIViewController,
     guard items.isEmpty, !loading else { return }
     statusLabel.isHidden = true
     load(reset: true)
+  }
+
+  // MARK: - Grid queue (18 rows = 3 groups x 6 rows)
+
+  private struct GridFocusAnchor {
+    let row: Int
+    let screenTop: CGFloat
+  }
+
+  private func resetGridQueue() {
+    sourceToken += 1
+    gridToken += 1
+    gridFetching = false
+    gridNextPage = 1
+    gridFresh = RecommendSeedStore.next
+    gridHasMore = true
+    gridResetRetries = 0
+    gridConsecutiveFetches = 0
+    gridLastFocusRow = 0
+    gridPendingReplace = true
+    gridBuffer.clear()
+    loading = false
+    filterFillPasses = 0
+    filterFilling = false
+    filterFillBase = 0
+    items = []
+    statusLabel.text = "正在加载\(sourceTitle)…"
+    statusLabel.isHidden = false
+    table.reloadData()
+    table.setContentOffset(CGPoint(x: 0, y: -table.contentInset.top), animated: false)
+    lastOffset = table.contentOffset.y
+    requestGridPage(gridToken)
+  }
+
+  private func fetchGridSourcePage(_ page: Int, fresh: Int,
+                                   completion: @escaping (Result<[VideoItem], Error>) -> Void) {
+    let done: (Result<[VideoItem], Error>) -> Void = { result in
+      if case .success(let values) = result {
+        WatchProgressStore.shared.mergeHistory(values)
+      }
+      completion(result)
+    }
+    switch homeSource {
+    case "hot":
+      BiliAPI.shared.popularItems(page: page, completion: done)
+    case "rank":
+      BiliAPI.shared.ranking(page: page, completion: done)
+    case "following":
+      BiliAPI.shared.following(page: page, completion: done)
+    case "favorites":
+      BiliAPI.shared.favorites(page: page, completion: done)
+    case "history":
+      BiliAPI.shared.history(page: page, completion: done)
+    case "zone":
+      BiliAPI.shared.zone(rid: 1, page: page, completion: done)
+    case "bangumi":
+      BiliAPI.shared.bangumi(page: page, seasonType: 1, completion: done)
+    case "movie":
+      BiliAPI.shared.bangumi(page: page, seasonType: 2, completion: done)
+    case "live":
+      BiliAPI.shared.live(page: page, completion: done)
+    default:
+      BiliAPI.shared.recommend(
+        page: page, fresh: fresh, fetchRow: recommendFetchRow(page: page)
+      ) { result in
+        switch result {
+        case .failure(let error):
+          done(.failure(error))
+        case .success(let feed):
+          done(.success(feed.items))
+        }
+      }
+    }
+  }
+
+  private func requestGridPage(_ token: Int) {
+    guard token == gridToken, !gridFetching, gridHasMore, HomeFeedLayout.isGrid else { return }
+    gridFetching = true
+    gridConsecutiveFetches += 1
+    let page = gridNextPage
+    let fresh = gridFresh
+    fetchGridSourcePage(page, fresh: fresh) { [weak self] result in
+      guard let self = self, token == self.gridToken, HomeFeedLayout.isGrid else { return }
+      self.gridFetching = false
+      switch result {
+      case .failure(let error):
+        if self.gridPendingReplace && self.gridBuffer.activeRowCount == 0 && self.gridResetRetries < 2 {
+          self.gridResetRetries += 1
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self = self, token == self.gridToken,
+                  self.gridPendingReplace, HomeFeedLayout.isGrid else { return }
+            self.requestGridPage(token)
+          }
+          return
+        }
+        if self.gridPendingReplace {
+          self.gridPendingReplace = false
+          if self.gridBuffer.activeRowCount > 0 {
+            self.replaceGridItemsFromBuffer(scrollTop: true)
+            self.prewarmCovers(from: 0, count: 20)
+            self.prefetchGridPlayURLs(force: true)
+          } else if self.items.isEmpty {
+            self.statusLabel.text = error.localizedDescription
+            self.statusLabel.isHidden = false
+          }
+          self.reportInitialLoadIfNeeded()
+        }
+      case .success(let rawValues):
+        let rows = FeedFilterSettings.isActive
+          ? rawValues.filter { FeedFilterSettings.allows($0) } : rawValues
+        self.gridHasMore = !rawValues.isEmpty
+        self.gridNextPage += 1
+        self.gridFresh += 1
+        RecommendSeedStore.advance(to: self.gridFresh)
+        BiliAPI.shared.prefetchRecommend(
+          page: self.gridNextPage, fresh: self.gridFresh,
+          fetchRow: self.recommendFetchRow(page: self.gridNextPage))
+        if !rows.isEmpty {
+          self.gridConsecutiveFetches = 0
+        }
+        self.gridBuffer.enqueue(rows)
+        self.applyGridBufferProgress()
+      }
+    }
+  }
+
+  private func replaceGridItemsFromBuffer(scrollTop: Bool) {
+    let snapshot = gridBuffer.snapshot()
+    items = snapshot
+    table.reloadData()
+    if scrollTop {
+      table.setContentOffset(CGPoint(x: 0, y: -table.contentInset.top), animated: false)
+    }
+    gridLastFocusRow = 0
+    lastOffset = table.contentOffset.y
+  }
+
+  private func applyGridBufferProgress() {
+    guard HomeFeedLayout.isGrid else { return }
+    let free = GridFeedBuffer.queueRows - gridBuffer.activeRowCount
+    if free > 0 && gridBuffer.pendingRowCount > 0 {
+      let take = min(free, gridBuffer.pendingRowCount)
+      gridBuffer.appendPendingRows(take)
+    }
+    if gridPendingReplace {
+      let full = gridBuffer.activeRowCount >= GridFeedBuffer.queueRows
+      let ended = !gridHasMore && !gridFetching && gridBuffer.pendingRowCount == 0
+      if full || ended {
+        gridPendingReplace = false
+        replaceGridItemsFromBuffer(scrollTop: true)
+        statusLabel.isHidden = true
+        reportInitialLoadIfNeeded()
+        if !items.isEmpty {
+          prewarmCovers(from: 0, count: 20)
+          prefetchGridPlayURLs(force: true)
+        }
+        scheduleGridQueueCheck()
+      }
+    } else {
+      ensureGridQueueWindow()
+    }
+    maybePrefetchGridBuffer()
+  }
+
+  private func maybePrefetchGridBuffer() {
+    guard HomeFeedLayout.isGrid, !gridFetching, gridHasMore else { return }
+    let active = gridBuffer.activeRowCount
+    let pending = gridBuffer.pendingRowCount
+    if gridPendingReplace || active < GridFeedBuffer.queueRows {
+      let free = max(0, GridFeedBuffer.queueRows - active)
+      if pending >= free { return }
+    } else {
+      if pending >= GridFeedBuffer.pendingTargetRows {
+        gridConsecutiveFetches = 0
+        return
+      }
+    }
+    if gridConsecutiveFetches >= 12 {
+      if gridPendingReplace && active == 0 && pending == 0 {
+        gridPendingReplace = false
+        replaceGridItemsFromBuffer(scrollTop: true)
+        reportInitialLoadIfNeeded()
+      }
+      return
+    }
+    requestGridPage(gridToken)
+  }
+
+  private func scheduleGridQueueCheck() {
+    guard HomeFeedLayout.isGrid, !gridCheckScheduled else { return }
+    gridCheckScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.gridCheckScheduled = false
+      self.ensureGridQueueWindow()
+    }
+  }
+
+  private func captureGridFocusAnchor() -> GridFocusAnchor? {
+    guard let visible = table.indexPathsForVisibleRows, !visible.isEmpty else { return nil }
+    let centerY = table.contentOffset.y + table.bounds.height / 2
+    var bestIndexPath: IndexPath?
+    var bestDistance = CGFloat.greatestFiniteMagnitude
+    for indexPath in visible {
+      let rect = table.rectForRow(at: indexPath)
+      let distance = abs(rect.midY - centerY)
+      if distance < bestDistance {
+        bestDistance = distance
+        bestIndexPath = indexPath
+      }
+    }
+    guard let best = bestIndexPath else { return nil }
+    let rect = table.rectForRow(at: best)
+    return GridFocusAnchor(row: best.row, screenTop: rect.minY - table.contentOffset.y)
+  }
+
+  private func ensureGridQueueWindow() {
+    guard HomeFeedLayout.isGrid else { return }
+    if gridPendingReplace {
+      maybePrefetchGridBuffer()
+      return
+    }
+    let activeRows = gridBuffer.activeRowCount
+    guard activeRows > 0 else {
+      maybePrefetchGridBuffer()
+      return
+    }
+    guard let focus = captureGridFocusAnchor() else {
+      maybePrefetchGridBuffer()
+      return
+    }
+    gridLastFocusRow = focus.row
+    let focusRow = min(max(focus.row, 0), activeRows - 1)
+    if activeRows == GridFeedBuffer.queueRows {
+      let deficit = max(0, (focusRow + 1 + GridFeedBuffer.rowsAfterFocus) - activeRows)
+      if deficit > 0 {
+        if gridBuffer.pendingRowCount >= deficit {
+          applyGridShift(rows: deficit, focus: focus)
+        } else {
+          maybePrefetchGridBuffer()
+        }
+      }
+    } else if activeRows < GridFeedBuffer.queueRows && gridBuffer.pendingRowCount > 0 {
+      let free = GridFeedBuffer.queueRows - activeRows
+      let take = min(free, gridBuffer.pendingRowCount)
+      let anchor = captureFeedAnchor()
+      let appended = gridBuffer.appendPendingRows(take)
+      if !appended.isEmpty {
+        items.append(contentsOf: appended)
+        table.reloadData()
+        table.layoutIfNeeded()
+        restoreFeedAnchor(anchor, reason: "gridFill")
+      }
+    }
+    maybePrefetchGridBuffer()
+  }
+
+  private func applyGridShift(rows: Int, focus: GridFocusAnchor) {
+    guard rows > 0, gridBuffer.pendingRowCount >= rows else { return }
+    let focusItemIndex = min(items.count - 1, max(0, focus.row * 2))
+    guard focusItemIndex >= 0, focusItemIndex < items.count else { return }
+    let focusItem = items[focusItemIndex]
+    let anchor = FeedAnchor(
+      key: "\(focusItem.bvid)-\(focusItem.roomId)",
+      screenY: focus.screenTop)
+    gridBuffer.removeFirstRows(rows)
+    let appended = gridBuffer.appendPendingRows(rows)
+    guard !appended.isEmpty else { return }
+    items = gridBuffer.snapshot()
+    gridShifting = true
+    UIView.performWithoutAnimation {
+      table.reloadData()
+      table.layoutIfNeeded()
+      restoreFeedAnchor(anchor, reason: "gridQueue")
+    }
+    gridShifting = false
+    lastOffset = table.contentOffset.y
+    gridLastFocusRow = max(0, focus.row - rows)
+    BiBiAgentTrace.mark(
+      "feed",
+      "gridQueue shift remove=\(rows) append=\(rows) activeRows=\(gridBuffer.activeRowCount) pendingRows=\(gridBuffer.pendingRowCount) focusRow=\(gridLastFocusRow)")
+    prefetchGridPlayURLs(force: true)
+    maybePrefetchGridBuffer()
   }
 
   // MARK: - table
@@ -821,6 +1099,10 @@ final class FeedViewController: UIViewController,
       lastOffset = scrollView.contentOffset.y
       return
     }
+    if gridShifting {
+      lastOffset = scrollView.contentOffset.y
+      return
+    }
     let delta = scrollView.contentOffset.y - lastOffset
     let cruising = isFrictionlessScrolling
     if cruising {
@@ -843,6 +1125,7 @@ final class FeedViewController: UIViewController,
     if !cruising {
       loadMoreIfNeeded()
     }
+    scheduleGridQueueCheck()
     if abs(delta) > 120, !scrollView.isTracking,
        !scrollView.isDragging, !scrollView.isDecelerating {
       BiBiAgentTrace.mark(
@@ -1037,7 +1320,11 @@ final class FeedViewController: UIViewController,
     frictionlessLastTickAt = tickNow
     // Prefetch the next page while there is still a comfortable runway. Waiting
     // until the visual bottom makes the cruise stop for the network request.
-    loadMoreIfNeeded()
+    if HomeFeedLayout.isGrid {
+      ensureGridQueueWindow()
+    } else {
+      loadMoreIfNeeded()
+    }
     let now = link.targetTimestamp > 0 ? link.targetTimestamp : CACurrentMediaTime()
     let elapsed = max(0, now - frictionlessAnchorTime)
     var target = frictionlessAnchorOffset + frictionlessSpeed * CGFloat(elapsed)
@@ -1058,6 +1345,13 @@ final class FeedViewController: UIViewController,
       // in flight, so loading never creates a catch-up jump afterwards.
       frictionlessAnchorTime = now
       frictionlessAnchorOffset = maxOffset
+      if HomeFeedLayout.isGrid {
+        maybePrefetchGridBuffer()
+        if !gridHasMore && !gridFetching && gridBuffer.pendingRowCount == 0 {
+          stopFrictionlessScroll(restartPreview: true)
+        }
+        return
+      }
       if hasMore {
         if !loading {
           if frictionlessLoadAttempts < 2 {
@@ -1194,6 +1488,10 @@ final class FeedViewController: UIViewController,
   func shutdown() {
     stopFrictionlessScroll(restartPreview: false)
     sourceToken += 1
+    gridToken += 1
+    gridFetching = false
+    gridPendingReplace = false
+    gridBuffer.clear()
     loading = false
     searchController?.view.isHidden = true
     searchOpen = false

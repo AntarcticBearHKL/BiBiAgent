@@ -90,6 +90,24 @@ final class FeedView extends FrameLayout {
     private boolean touching;
     private boolean trimming;
     private VelocityTracker velocityTracker;
+    private final GridFeedBuffer gridBuffer = new GridFeedBuffer();
+    private int gridQueueToken = 0;
+    private int gridNextPage = 1;
+    private int gridFreshIndex = 1;
+    private boolean gridHasMore = true;
+    private boolean gridFetchingPage = false;
+    private boolean gridPendingReplace = false;
+    private int gridResetRetries = 0;
+    private int gridConsecutiveFetches = 0;
+    private boolean gridQueueCheckPosted = false;
+    private int gridLastFocusRow = 0;
+    private final Runnable gridQueueCheckRunnable = new Runnable() {
+        @Override // java.lang.Runnable
+        public void run() {
+            FeedView.this.gridQueueCheckPosted = false;
+            FeedView.this.ensureGridQueueWindow();
+        }
+    };
 
     interface Host {
         void onFeedReady();
@@ -277,6 +295,9 @@ final class FeedView extends FrameLayout {
                 }
                 if (!FeedView.this.isFrictionless()) {
                     FeedView.this.maybeLoadMore();
+                }
+                if (!FeedView.this.immersiveMode) {
+                    FeedView.this.scheduleGridQueueCheck();
                 }
             }
 
@@ -589,6 +610,14 @@ final class FeedView extends FrameLayout {
 
     private void load(final boolean reset, final boolean allowCruise) {
         if (this.cookies != null && !this.cookies.loggedIn()) {
+            return;
+        }
+        if (!this.immersiveMode) {
+            if (reset) {
+                resetGridQueue();
+            } else {
+                scheduleGridQueueCheck();
+            }
             return;
         }
         if (this.loading && !reset) {
@@ -1208,6 +1237,18 @@ final class FeedView extends FrameLayout {
             }
             if (!this.list.canScrollVertically(1)) {
                 this.frictionlessRemainder = 0.0f;
+                if (!this.immersiveMode) {
+                    ensureGridQueueWindow();
+                    if (!this.list.canScrollVertically(1)) {
+                        maybePrefetchGridBuffer();
+                        if (!this.gridHasMore && !this.gridFetchingPage && this.gridBuffer.pendingRowCount() == 0) {
+                            stopFrictionless(true);
+                            return;
+                        }
+                        Choreographer.getInstance().postFrameCallback(this.driveFrame);
+                        return;
+                    }
+                }
                 if (!this.deferredRows.isEmpty()) {
                     List<VideoItem> rows = new ArrayList<>(this.deferredRows);
                     this.deferredRows.clear();
@@ -1280,8 +1321,8 @@ final class FeedView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void maybeLoadMore() {
-        if (!this.immersiveMode && this.adapter != null && this.layoutManager != null && !this.touching && !isFeedMoving() && this.deferredRows.isEmpty() && this.layoutManager.findLastVisibleItemPosition() >= this.adapter.getItemCount() - 3) {
-            load(false);
+        if (!this.immersiveMode) {
+            scheduleGridQueueCheck();
         }
     }
 
@@ -1329,36 +1370,296 @@ final class FeedView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void trimIfNeeded() {
-        View anchorView;
-        if (this.immersiveMode || this.loading || this.filterFilling || this.trimming || this.items.size() <= 100 || this.touching || isFeedMoving() || !this.deferredRows.isEmpty() || this.searchOpen || this.layoutManager == null || this.list.getWindowToken() == null) {
+        if (!this.immersiveMode) {
+            scheduleGridQueueCheck();
+        }
+    }
+
+    private static final class GridFocusAnchor {
+        int row;
+        int topOffset;
+    }
+
+    private void resetGridQueue() {
+        this.gridQueueToken++;
+        this.gridFetchingPage = false;
+        this.gridNextPage = 1;
+        this.gridFreshIndex = storedFresh();
+        this.gridHasMore = true;
+        this.gridResetRetries = 0;
+        this.gridConsecutiveFetches = 0;
+        this.gridLastFocusRow = 0;
+        this.gridPendingReplace = true;
+        this.gridBuffer.clear();
+        this.loading = false;
+        this.resetRetries = 0;
+        requestGridPage(this.gridQueueToken);
+    }
+
+    private void requestGridPage(final int token) {
+        if (token != this.gridQueueToken || this.gridFetchingPage || !this.gridHasMore || this.immersiveMode) {
             return;
         }
-        Log.d(TAG, "trim check items=" + this.items.size() + " moving=" + isFeedMoving() + " loading=" + this.loading);
-        int anchor = this.layoutManager.findFirstVisibleItemPosition();
-        if (anchor < 0 || anchor >= this.items.size() || (anchorView = this.layoutManager.findViewByPosition(anchor)) == null) {
+        this.gridFetchingPage = true;
+        this.gridConsecutiveFetches++;
+        final int page = this.gridNextPage;
+        final int fresh = this.gridFreshIndex;
+        final int fetchRow = ((Math.max(1, page) - 1) * 5) + 1;
+        this.feedLoadPool.execute(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                JSONObject selected = null;
+                try {
+                    JSONObject result = FeedView.this.api.recommend(page, 20, fresh, fetchRow);
+                    JSONObject value = (result == null || !result.optBoolean("ok", false))
+                            ? FeedView.this.api.popular(page, 20) : result;
+                    if (value == null || !value.optBoolean("ok", false)
+                            || value.optJSONArray("items") == null
+                            || value.optJSONArray("items").length() == 0) {
+                        JSONObject fallback = FeedView.this.api.popular(page, 20);
+                        if (fallback != null && fallback.optBoolean("ok", false)
+                                && fallback.optJSONArray("items") != null
+                                && fallback.optJSONArray("items").length() > 0) {
+                            value = fallback;
+                        }
+                    }
+                    selected = value;
+                } catch (Throwable ignored) {
+                }
+                final JSONObject loaded = selected;
+                FeedView.this.main.post(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        FeedView.this.onGridPageLoaded(token, page, loaded);
+                    }
+                });
+            }
+        });
+    }
+
+    private void onGridPageLoaded(final int token, int page, JSONObject value) {
+        if (token != this.gridQueueToken || this.immersiveMode) {
             return;
         }
-        int keepAbove = Math.max(0, anchor - 20);
-        int overflow = this.items.size() - 100;
-        int remove = Math.min(overflow, keepAbove);
-        remove -= remove % 2;
-        if (remove < 10) {
+        this.gridFetchingPage = false;
+        if (value == null || !value.optBoolean("ok", false)) {
+            if (this.gridPendingReplace && this.gridBuffer.activeRowCount() == 0 && this.gridResetRetries < 2) {
+                this.gridResetRetries++;
+                this.main.postDelayed(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        if (token == FeedView.this.gridQueueToken && FeedView.this.gridPendingReplace
+                                && !FeedView.this.immersiveMode) {
+                            FeedView.this.requestGridPage(token);
+                        }
+                    }
+                }, 700L);
+                return;
+            }
+            if (this.gridPendingReplace) {
+                this.gridPendingReplace = false;
+                if (this.gridBuffer.activeRowCount() > 0) {
+                    replaceGridItemsFromBuffer(true);
+                    prefetchCovers(0, 12);
+                    prefetchSources();
+                }
+                reportInitialReady();
+            }
             return;
         }
-        int anchorOffset = anchorView.getTop() - this.list.getPaddingTop();
-        this.trimming = true;
-        this.items.subList(0, remove).clear();
-        this.adapter.removeFirst(remove);
-        Log.d(TAG, "trim remove=" + remove + " anchor=" + anchor + " left=" + this.items.size());
-        int newAnchor = anchor - remove;
-        if (newAnchor >= 0 && newAnchor < this.adapter.getItemCount()) {
-            this.layoutManager.scrollToPositionWithOffset(newAnchor, anchorOffset);
+        List<VideoItem> rawRows = parseItems(value);
+        List<VideoItem> rows = FeedFilterSettings.filter(this.context, rawRows);
+        this.gridHasMore = !rawRows.isEmpty();
+        this.gridNextPage++;
+        this.gridFreshIndex++;
+        storeFresh(this.gridFreshIndex);
+        int warmPage = this.gridNextPage;
+        int warmFresh = this.gridFreshIndex;
+        this.api.prefetchRecommend(warmPage, 20, warmFresh, ((Math.max(1, warmPage) - 1) * 5) + 1);
+        if (!rows.isEmpty()) {
+            this.gridConsecutiveFetches = 0;
         }
-        this.trimming = false;
-        if (this.immersive != null) {
-            syncImmersive();
+        this.gridBuffer.enqueueItems(rows);
+        applyGridBufferProgress();
+    }
+
+    private void replaceGridItemsFromBuffer(boolean scrollTop) {
+        List<VideoItem> snapshot = this.gridBuffer.snapshot();
+        this.items.clear();
+        this.items.addAll(snapshot);
+        this.adapter.setItems(new ArrayList<>(snapshot));
+        if (scrollTop && this.list != null) {
+            this.list.scrollToPosition(0);
         }
-        this.main.postDelayed(new FeedView$$ExternalSyntheticLambda17(this), 140L);
+        this.gridLastFocusRow = 0;
+    }
+
+    private void applyGridBufferProgress() {
+        if (this.immersiveMode) {
+            return;
+        }
+        int free = GridFeedBuffer.QUEUE_ROWS - this.gridBuffer.activeRowCount();
+        if (free > 0 && this.gridBuffer.pendingRowCount() > 0) {
+            int take = Math.min(free, this.gridBuffer.pendingRowCount());
+            this.gridBuffer.appendPendingRows(take);
+        }
+        if (this.gridPendingReplace) {
+            boolean full = this.gridBuffer.activeRowCount() >= GridFeedBuffer.QUEUE_ROWS;
+            boolean ended = !this.gridHasMore && !this.gridFetchingPage && this.gridBuffer.pendingRowCount() == 0;
+            if (full || ended) {
+                this.gridPendingReplace = false;
+                replaceGridItemsFromBuffer(true);
+                reportInitialReady();
+                if (!this.items.isEmpty()) {
+                    prefetchCovers(0, 12);
+                    prefetchSources();
+                }
+                scheduleGridQueueCheck();
+            }
+        } else {
+            ensureGridQueueWindow();
+        }
+        maybePrefetchGridBuffer();
+    }
+
+    private void maybePrefetchGridBuffer() {
+        if (this.immersiveMode || this.gridFetchingPage || !this.gridHasMore) {
+            return;
+        }
+        int active = this.gridBuffer.activeRowCount();
+        int pending = this.gridBuffer.pendingRowCount();
+        if (this.gridPendingReplace || active < GridFeedBuffer.QUEUE_ROWS) {
+            int free = Math.max(0, GridFeedBuffer.QUEUE_ROWS - active);
+            if (pending >= free) {
+                return;
+            }
+        } else {
+            if (pending >= GridFeedBuffer.PENDING_TARGET_ROWS) {
+                this.gridConsecutiveFetches = 0;
+                return;
+            }
+        }
+        if (this.gridConsecutiveFetches >= 12) {
+            if (this.gridPendingReplace && active == 0 && pending == 0) {
+                this.gridPendingReplace = false;
+                replaceGridItemsFromBuffer(true);
+                reportInitialReady();
+            }
+            return;
+        }
+        requestGridPage(this.gridQueueToken);
+    }
+
+    private void scheduleGridQueueCheck() {
+        if (this.immersiveMode || this.gridQueueCheckPosted) {
+            return;
+        }
+        this.gridQueueCheckPosted = true;
+        this.main.post(this.gridQueueCheckRunnable);
+    }
+
+    private GridFocusAnchor captureGridFocusAnchor() {
+        if (this.layoutManager == null || this.list.getChildCount() == 0) {
+            return null;
+        }
+        int centerY = this.list.getHeight() / 2;
+        View best = null;
+        int bestPos = -1;
+        int bestDist = Integer.MAX_VALUE;
+        for (int i = 0; i < this.layoutManager.getChildCount(); i++) {
+            View child = this.layoutManager.getChildAt(i);
+            if (child == null) {
+                continue;
+            }
+            int pos = this.layoutManager.getPosition(child);
+            if (pos == RecyclerView.NO_POSITION) {
+                continue;
+            }
+            int childCenter = (child.getTop() + child.getBottom()) / 2;
+            int dist = Math.abs(childCenter - centerY);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = child;
+                bestPos = pos;
+            }
+        }
+        if (best == null || bestPos < 0) {
+            return null;
+        }
+        GridFocusAnchor anchor = new GridFocusAnchor();
+        anchor.row = bestPos / 2;
+        anchor.topOffset = best.getTop() - this.list.getPaddingTop();
+        return anchor;
+    }
+
+    private void ensureGridQueueWindow() {
+        if (this.immersiveMode || this.gridPendingReplace) {
+            maybePrefetchGridBuffer();
+            return;
+        }
+        int activeRows = this.gridBuffer.activeRowCount();
+        if (activeRows <= 0) {
+            maybePrefetchGridBuffer();
+            return;
+        }
+        GridFocusAnchor focus = captureGridFocusAnchor();
+        int focusRow = focus != null ? focus.row : this.gridLastFocusRow;
+        if (focus != null) {
+            this.gridLastFocusRow = focus.row;
+        }
+        if (focusRow < 0) {
+            focusRow = 0;
+        }
+        if (focusRow >= activeRows) {
+            focusRow = activeRows - 1;
+        }
+        if (activeRows == GridFeedBuffer.QUEUE_ROWS && focus != null) {
+            int deficit = Math.max(0, (focusRow + 1 + GridFeedBuffer.ROWS_AFTER_FOCUS) - activeRows);
+            if (deficit > 0) {
+                if (this.gridBuffer.pendingRowCount() >= deficit) {
+                    applyGridShift(deficit, focus);
+                } else {
+                    maybePrefetchGridBuffer();
+                }
+            }
+        } else if (activeRows < GridFeedBuffer.QUEUE_ROWS
+                && this.gridBuffer.pendingRowCount() > 0) {
+            int free2 = GridFeedBuffer.QUEUE_ROWS - activeRows;
+            List<VideoItem> appended = this.gridBuffer.appendPendingRows(
+                    Math.min(free2, this.gridBuffer.pendingRowCount()));
+            if (!appended.isEmpty()) {
+                this.items.addAll(appended);
+                this.adapter.append(appended);
+            }
+        }
+        maybePrefetchGridBuffer();
+    }
+
+    private void applyGridShift(int rows, GridFocusAnchor focus) {
+        if (rows <= 0 || focus == null || this.gridBuffer.pendingRowCount() < rows) {
+            return;
+        }
+        this.gridBuffer.removeFirstRows(rows);
+        List<VideoItem> appended = this.gridBuffer.appendPendingRows(rows);
+        if (appended.isEmpty()) {
+            return;
+        }
+        int removeCount = rows * 2;
+        if (this.items.size() >= removeCount) {
+            this.items.subList(0, removeCount).clear();
+        }
+        this.items.addAll(appended);
+        this.adapter.removeFirst(removeCount);
+        this.adapter.append(appended);
+        int newFocusRow = Math.max(0, focus.row - rows);
+        if (this.layoutManager != null) {
+            this.layoutManager.scrollToPositionWithOffset(newFocusRow * 2, focus.topOffset);
+        }
+        this.gridLastFocusRow = newFocusRow;
+        Log.i(TAG, "gridQueue shift remove=" + rows + " append=" + rows
+                + " activeRows=" + this.gridBuffer.activeRowCount()
+                + " pendingRows=" + this.gridBuffer.pendingRowCount()
+                + " focusRow=" + newFocusRow);
     }
 
     boolean isImmersiveMode() {
@@ -1416,8 +1717,13 @@ final class FeedView extends FrameLayout {
 
     void destroy() {
         stopFrictionless(false);
+        this.gridQueueToken++;
+        this.gridFetchingPage = false;
+        this.gridPendingReplace = false;
+        this.gridBuffer.clear();
         this.deferredRows.clear();
         this.main.removeCallbacksAndMessages(null);
+        this.gridQueueCheckPosted = false;
         this.pool.shutdownNow();
         this.feedLoadPool.shutdownNow();
         if (this.searchView != null) {
@@ -1439,6 +1745,11 @@ final class FeedView extends FrameLayout {
         if (this.immersiveMode == nextImmersive) {
             return;
         }
+        this.gridQueueToken++;
+        this.gridFetchingPage = false;
+        this.gridPendingReplace = false;
+        this.gridBuffer.clear();
+        this.gridQueueCheckPosted = false;
         showFeedSkeleton(nextImmersive ? HomeFeedLayout.IMMERSIVE : HomeFeedLayout.GRID);
         this.initialReadyReported = false;
         this.items.clear();
