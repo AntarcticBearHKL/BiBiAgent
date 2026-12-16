@@ -115,6 +115,8 @@ final class MediaProxy {
     private final Map<String, Long> warmed = new ConcurrentHashMap();
     private volatile String activeVideoKey = "";
     private volatile String activeAudioKey = "";
+    private volatile boolean backgroundPrefetchPaused = true;
+    private final Set<Call> backgroundPrefetchCalls = Collections.newSetFromMap(new ConcurrentHashMap<Call, Boolean>());
     private final AtomicInteger tokenSeq = new AtomicInteger(1);
     private static final AtomicLong NETWORK_BYTES = new AtomicLong();
     private static final AtomicInteger ACTIVE_UPSTREAMS = new AtomicInteger();
@@ -160,6 +162,49 @@ final class MediaProxy {
         for (LocalTrack track : this.localTracks.values()) {
             track.cancelPrefetch();
         }
+    }
+
+    void setBackgroundPrefetchPaused(boolean paused) {
+        this.backgroundPrefetchPaused = paused;
+        if (paused) {
+            for (Call call : this.backgroundPrefetchCalls) {
+                try {
+                    call.cancel();
+                } catch (Throwable ignored) {
+                }
+            }
+            this.backgroundPrefetchCalls.clear();
+        }
+    }
+
+    boolean prefetchStartupSync(String videoUrl, String audioUrl, Map<String, String> headers, JSONObject meta) {
+        if (!this.started || videoUrl == null || videoUrl.isEmpty() || meta == null) {
+            return false;
+        }
+        String videoInit = meta.optString("videoInit", "");
+        String videoIndex = meta.optString("videoIndex", "");
+        if (!validRange(videoInit) || !validRange(videoIndex)) {
+            return false;
+        }
+        LocalTrack video = localTrack(pathOf(videoUrl), videoUrl, headers, MimeTypes.VIDEO_MP4, LOCAL_VIDEO_BYTES, LOCAL_VIDEO_PARTS);
+        if (video == null) {
+            return false;
+        }
+        boolean videoOk = video.prefetchPartSync(0);
+        if (!videoOk || this.backgroundPrefetchPaused) {
+            return false;
+        }
+        if (audioUrl != null && !audioUrl.isEmpty()) {
+            String audioInit = meta.optString("audioInit", "");
+            String audioIndex = meta.optString("audioIndex", "");
+            if (validRange(audioInit) && validRange(audioIndex)) {
+                LocalTrack audio = localTrack(pathOf(audioUrl), audioUrl, headers, MimeTypes.AUDIO_MP4, LOCAL_AUDIO_BYTES, LOCAL_AUDIO_PARTS);
+                if (audio == null || !audio.prefetchPartSync(0)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     void setActiveTrack(String videoUrl, String audioUrl) {
@@ -374,7 +419,7 @@ final class MediaProxy {
     }
 
     private void trimLocalTracks() {
-        if (this.localTracks.size() <= 32) {
+        if (this.localTracks.size() <= 128) {
             return;
         }
         for (Map.Entry<String, LocalTrack> entry : this.localTracks.entrySet()) {
@@ -1979,6 +2024,146 @@ final class MediaProxy {
                 if (complete) {
                     long position = this.rollingPosition;
                     pumpRolling(position >= 0L ? position : start);
+                }
+            }
+        }
+
+        boolean prefetchPartSync(int index) {
+            if (index < 0 || index >= this.parts) {
+                return false;
+            }
+            synchronized (this) {
+                if (this.doneFile.exists() && this.file.exists() && this.file.length() >= this.targetBytes) {
+                    for (int i = 0; i < this.parts; i++) {
+                        this.partDone[i] = true;
+                        this.partProgress[i] = this.partEnd[i] + 1;
+                    }
+                    return true;
+                }
+                if (this.partDone[index]) {
+                    return true;
+                }
+                if (this.partRunning[index]) {
+                    return true;
+                }
+                if (MediaProxy.this.backgroundPrefetchPaused) {
+                    return false;
+                }
+                this.partRunning[index] = true;
+                this.partProgress[index] = this.partStart[index];
+            }
+            long start = this.partStart[index];
+            long end = this.partEnd[index];
+            RandomAccessFile raf = null;
+            Response response = null;
+            Call call = null;
+            boolean complete = false;
+            try {
+                Request request = request(this.url, "bytes=" + start + "-" + end);
+                call = MediaProxy.this.http.newCall(request);
+                call.timeout().timeout(15000L, TimeUnit.MILLISECONDS);
+                MediaProxy.this.backgroundPrefetchCalls.add(call);
+                synchronized (this) {
+                    this.partCalls[index] = call;
+                }
+                response = call.execute();
+                if (response.code() != 206 && response.code() != 200) {
+                    return false;
+                }
+                String contentRange = response.header(HttpHeaders.CONTENT_RANGE);
+                if (contentRange != null) {
+                    int slash = contentRange.lastIndexOf(47);
+                    if (slash >= 0 && slash < contentRange.length() - 1) {
+                        try {
+                            long total = Long.parseLong(contentRange.substring(slash + 1).trim());
+                            if (total > 0L) {
+                                this.total = total;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                if (this.total <= 0L && response.code() == 200) {
+                    String contentLength = response.header(HttpHeaders.CONTENT_LENGTH);
+                    if (contentLength != null) {
+                        try {
+                            long total = Long.parseLong(contentLength.trim());
+                            if (total > 0L) {
+                                this.total = total;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                ResponseBody body = response.body();
+                if (body == null) {
+                    return false;
+                }
+                InputStream in = body.byteStream();
+                if (response.code() == 200 && start > 0L) {
+                    MediaProxy.skipFully(in, start);
+                }
+                long want = (end - start) + 1L;
+                raf = new RandomAccessFile(this.file, "rw");
+                raf.seek(start);
+                byte[] buffer = new byte[32768];
+                long written = 0L;
+                while (written < want) {
+                    if (MediaProxy.this.backgroundPrefetchPaused) {
+                        return false;
+                    }
+                    int read = in.read(buffer, 0, (int) Math.min((long) buffer.length, want - written));
+                    if (read < 0) {
+                        break;
+                    }
+                    if (read > 0) {
+                        raf.write(buffer, 0, read);
+                        written += (long) read;
+                        NETWORK_BYTES.addAndGet(read);
+                    }
+                }
+                complete = written == want || (this.total > 0L && start + written >= this.total);
+                return complete;
+            } catch (Throwable error) {
+                String reason = error == null ? "" : String.valueOf(error.getMessage()).toLowerCase(Locale.ROOT);
+                boolean canceled = reason.contains("socket closed") || reason.contains("cancel") || reason.contains("closed") || reason.contains("interrupt");
+                if (!canceled && !MediaProxy.this.backgroundPrefetchPaused) {
+                    Log.w(TAG, "background prefix failed " + this.key + " part=" + index, error);
+                }
+                return false;
+            } finally {
+                if (call != null) {
+                    MediaProxy.this.backgroundPrefetchCalls.remove(call);
+                }
+                if (response != null) {
+                    try {
+                        response.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (raf != null) {
+                    try {
+                        raf.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                boolean restart;
+                synchronized (this) {
+                    if (this.partCalls[index] == call) {
+                        this.partCalls[index] = null;
+                    }
+                    this.partRunning[index] = false;
+                    if (complete) {
+                        this.partDone[index] = true;
+                        this.partProgress[index] = this.partEnd[index] + 1L;
+                    } else {
+                        this.partProgress[index] = this.partStart[index];
+                    }
+                    notifyAll();
+                    restart = !complete && isRollingTrack();
+                }
+                if (restart) {
+                    startPrefetch();
                 }
             }
         }

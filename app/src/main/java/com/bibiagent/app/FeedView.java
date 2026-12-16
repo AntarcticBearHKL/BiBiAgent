@@ -38,6 +38,7 @@ final class FeedView extends FrameLayout {
     private final List<VideoItem> deferredRows;
     private final Choreographer.FrameCallback driveFrame;
     private final BiliExtras extras;
+    private final FeedPrefetchManager prefetcher;
     private boolean feedMovingAtTouch;
     private boolean feedPaused;
     private int filterFillBase;
@@ -123,6 +124,10 @@ final class FeedView extends FrameLayout {
         void onSearchVisibility(boolean z);
 
         void onToolbarHidden(boolean z);
+
+        void onBackgroundPrepare(VideoItem videoItem, int qn);
+
+        void onBackgroundPrepareCancel();
     }
 
     FeedView(final Context context, final BiliApi api, BiliExtras extras, CookieStore cookies, final Host host) {
@@ -180,6 +185,7 @@ final class FeedView extends FrameLayout {
         this.extras = extras;
         this.cookies = cookies;
         this.host = host;
+        this.prefetcher = new FeedPrefetchManager(context, api, cookies);
         this.fresh = storedFresh();
         this.frictionlessSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         int initialLayout = HomeFeedLayout.mode(context);
@@ -204,7 +210,12 @@ final class FeedView extends FrameLayout {
                     View child = recyclerView.findChildViewUnder(event.getX(), event.getY());
                     int position = child == null ? -1 : recyclerView.getChildAdapterPosition(child);
                     if (position >= 0 && position < FeedView.this.items.size()) {
-                        api.promotePlayQuality((VideoItem) FeedView.this.items.get(position), NativeTheme.quality(context));
+                        VideoItem item = (VideoItem) FeedView.this.items.get(position);
+                        int touchQn = NativeTheme.quality(context);
+                        api.promotePlayQuality(item, touchQn);
+                        if (host != null && !FeedView.this.feedPaused && !FeedView.this.immersiveMode) {
+                            host.onBackgroundPrepare(item, touchQn);
+                        }
                         return false;
                     }
                     return false;
@@ -325,6 +336,7 @@ final class FeedView extends FrameLayout {
                     FeedView.this.maybeLoadMore();
                     FeedView.this.trimIfNeeded();
                     FeedView.this.saveFeedState();
+                    FeedView.this.updatePreparedTarget();
                 }
             }
         });
@@ -810,6 +822,7 @@ final class FeedView extends FrameLayout {
             fillFilteredFeed(appendStart);
         }
         prefetchSources();
+        updatePreparedTarget();
         if (!this.immersiveMode) {
             this.main.post(new FeedView$$ExternalSyntheticLambda17(this));
         }
@@ -909,23 +922,34 @@ final class FeedView extends FrameLayout {
                 || this.cookies == null || !this.cookies.loggedIn()) {
             return;
         }
-        int first = this.layoutManager == null ? 0 : this.layoutManager.findFirstVisibleItemPosition();
-        if (first < 0) {
-            first = 0;
+        this.prefetcher.setQueue(new ArrayList<>(this.items), NativeTheme.quality(this.context));
+    }
+
+    private VideoItem focusItemForPrepare() {
+        if (this.items.isEmpty()) {
+            return null;
         }
-        int last = this.layoutManager == null ? -1 : this.layoutManager.findLastVisibleItemPosition();
-        if (last < first) {
-            last = first;
+        int row = this.gridLastFocusRow;
+        GridFocusAnchor focus = captureGridFocusAnchor();
+        if (focus != null) {
+            row = focus.row;
+            this.gridLastFocusRow = row;
         }
-        int qn = NativeTheme.quality(this.context);
-        // Every card the viewer can actually tap gets both its signed play URL
-        // and its startup media prefix warmed. The odd indices beyond the last
-        // visible card are only URL-warmed for a fast next swipe.
-        int visibleEnd = Math.min(this.items.size(), Math.max(last + 1, first + 8));
-        int urlEnd = Math.min(this.items.size(), Math.min(first + 10, Math.max(last + 3, first + 8)));
-        for (int i = first; i < urlEnd; i++) {
-            boolean bytes = i < visibleEnd;
-            this.api.prefetchPlayQuality(this.items.get(i), qn, bytes, false);
+        int index = Math.max(0, row * 2);
+        if (index >= this.items.size()) {
+            index = this.items.size() - 1;
+        }
+        return this.items.get(index);
+    }
+
+    private void updatePreparedTarget() {
+        if (this.immersiveMode || this.feedPaused || this.host == null || this.items.isEmpty()
+                || this.api == null || this.cookies == null || !this.cookies.loggedIn()) {
+            return;
+        }
+        VideoItem target = focusItemForPrepare();
+        if (target != null) {
+            this.host.onBackgroundPrepare(target, NativeTheme.quality(this.context));
         }
     }
 
@@ -1163,7 +1187,9 @@ final class FeedView extends FrameLayout {
             }
             return;
         }
+        this.prefetcher.resume();
         prefetchSources();
+        updatePreparedTarget();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1319,6 +1345,7 @@ final class FeedView extends FrameLayout {
             return;
         }
         prefetchSources();
+        updatePreparedTarget();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1469,6 +1496,9 @@ final class FeedView extends FrameLayout {
                     replaceGridItemsFromBuffer(true);
                     prefetchCovers(0, 12);
                     prefetchSources();
+                    if (!this.items.isEmpty() && !this.feedPaused && this.host != null) {
+                        this.host.onBackgroundPrepare(this.items.get(0), NativeTheme.quality(this.context));
+                    }
                 }
                 reportInitialReady();
             }
@@ -1520,6 +1550,9 @@ final class FeedView extends FrameLayout {
                 if (!this.items.isEmpty()) {
                     prefetchCovers(0, 12);
                     prefetchSources();
+                    if (!this.feedPaused && this.host != null) {
+                        this.host.onBackgroundPrepare(this.items.get(0), NativeTheme.quality(this.context));
+                    }
                 }
                 scheduleGridQueueCheck();
             }
@@ -1671,6 +1704,12 @@ final class FeedView extends FrameLayout {
             @Override // java.lang.Runnable
             public final void run() {
                 FeedView.this.prefetchSources();
+                if (!FeedView.this.feedPaused && FeedView.this.host != null
+                        && !FeedView.this.immersiveMode && !FeedView.this.items.isEmpty()) {
+                    int index = Math.max(0, Math.min(newFocusRow * 2, FeedView.this.items.size() - 1));
+                    FeedView.this.host.onBackgroundPrepare(
+                            FeedView.this.items.get(index), NativeTheme.quality(FeedView.this.context));
+                }
             }
         });
     }
@@ -1710,13 +1749,19 @@ final class FeedView extends FrameLayout {
             return;
         }
         if (this.immersiveMode) {
+            this.prefetcher.pause();
+            if (this.host != null) {
+                this.host.onBackgroundPrepareCancel();
+            }
             if (this.immersive != null) {
                 this.immersive.resume();
                 return;
             }
             return;
         }
+        this.prefetcher.resume();
         prefetchSources();
+        updatePreparedTarget();
     }
 
     void onPauseFeed() {
@@ -1725,6 +1770,10 @@ final class FeedView extends FrameLayout {
 
     void onPauseFeed(boolean keepMediaPrefetch) {
         this.feedPaused = true;
+        this.prefetcher.pause();
+        if (this.host != null) {
+            this.host.onBackgroundPrepareCancel();
+        }
         this.api.setBackgroundPrefetchPaused(true);
         if (!keepMediaPrefetch) {
             this.api.suspendMediaPrefetch();
@@ -1737,6 +1786,10 @@ final class FeedView extends FrameLayout {
 
     void destroy() {
         stopFrictionless(false);
+        this.prefetcher.shutdown();
+        if (this.host != null) {
+            this.host.onBackgroundPrepareCancel();
+        }
         this.gridQueueToken++;
         this.gridFetchingPage = false;
         this.gridPendingReplace = false;
@@ -1757,6 +1810,10 @@ final class FeedView extends FrameLayout {
 
     boolean isSearchOpen() {
         return this.searchOpen;
+    }
+
+    boolean isFeedPaused() {
+        return this.feedPaused;
     }
 
     void applyFeedLayoutMode(int mode) {
@@ -1781,6 +1838,14 @@ final class FeedView extends FrameLayout {
         this.nextPage = 1;
         this.hasMore = true;
         this.immersiveMode = nextImmersive;
+        if (nextImmersive) {
+            this.prefetcher.pause();
+            if (this.host != null) {
+                this.host.onBackgroundPrepareCancel();
+            }
+        } else if (!this.feedPaused) {
+            this.prefetcher.resume();
+        }
         applyFeedPaper();
         if (this.host != null) {
             this.host.onImmersiveChanged(nextImmersive);

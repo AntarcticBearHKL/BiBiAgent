@@ -51,6 +51,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private CookieStore cookies;
     private View currentView;
     private DynamicView dynamic;
+    private BackgroundPreparedPlayer backgroundPrepared;
     private BiliExtras extras;
     private FeedView feed;
     private FeedSkeletonView homeSkeleton;
@@ -262,6 +263,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void buildShell() {
+        releaseBackgroundPrepared();
         this.root = new FrameLayout(this);
         this.root.setBackgroundColor(NativeTheme.background(this));
         setContentView(this.root);
@@ -333,6 +335,19 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.root.addView(this.myButton, myParams);
         this.settingsButton.setVisibility(8);
         this.myButton.setVisibility(8);
+        if (this.root != null && this.api != null && this.cookies != null) {
+            this.backgroundPrepared = new BackgroundPreparedPlayer(this.root, this.api, this.cookies);
+        }
+    }
+
+    private void releaseBackgroundPrepared() {
+        if (this.backgroundPrepared != null) {
+            try {
+                this.backgroundPrepared.release();
+            } catch (Throwable ignored) {
+            }
+            this.backgroundPrepared = null;
+        }
     }
 
     private void toggleSideLyingTarget() {
@@ -800,6 +815,24 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         refreshSystemEdgeGestures();
     }
 
+    @Override // com.bibiagent.app.FeedView.Host
+    public void onBackgroundPrepare(VideoItem item, int qn) {
+        if (item == null || this.backgroundPrepared == null || this.loginGateView != null
+                || this.overlay != null || this.playerOpening || this.root == null
+                || this.feed == null || this.currentView != this.feed
+                || this.feed.isImmersiveMode() || this.feed.isFeedPaused()) {
+            return;
+        }
+        this.backgroundPrepared.prepare(item, qn);
+    }
+
+    @Override // com.bibiagent.app.FeedView.Host
+    public void onBackgroundPrepareCancel() {
+        if (this.backgroundPrepared != null) {
+            this.backgroundPrepared.clear();
+        }
+    }
+
     /* JADX INFO: Access modifiers changed from: private */
     /* JADX INFO: renamed from: openPlayer, reason: merged with bridge method [inline-methods] and merged with bridge method [inline-methods] */
     public void lambda$showTab$7(VideoItem item, View source) {
@@ -830,6 +863,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
             if (this.overlay != null) {
                 closeOverlay(false);
+            }
+            if (handoff == null && item.epId <= 0 && this.backgroundPrepared != null && this.root != null) {
+                ImmersiveFeedView.Handoff prepared = this.backgroundPrepared.claim(
+                        item, NativeTheme.quality(this));
+                if (prepared != null) {
+                    handoff = prepared;
+                }
             }
             if (this.feed != null) {
                 this.feed.onPauseFeed(true);
@@ -1629,6 +1669,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void teardownAuthenticatedUi() {
+        releaseBackgroundPrepared();
         cancelScheduledPlayerOrientation();
         endPlayerOrientationTracking();
         try {
@@ -2413,6 +2454,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // android.app.Activity
     protected void onDestroy() {
+        releaseBackgroundPrepared();
         if (this.screenReceiver != null) {
             try {
                 unregisterReceiver(this.screenReceiver);

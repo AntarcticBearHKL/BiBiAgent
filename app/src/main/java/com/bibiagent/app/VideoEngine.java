@@ -47,6 +47,7 @@ final class VideoEngine {
     private String localToken = "";
     private volatile boolean firstFrameSeen = false;
     private volatile float videoAspect = 0.0f;
+    private boolean pauseOnFirstFrame = false;
     private final Runnable ticker = new Runnable() {
         final VideoEngine f$0 = VideoEngine.this; // from class: com.bibiagent.app.VideoEngine.1
         @Override // java.lang.Runnable
@@ -90,6 +91,7 @@ final class VideoEngine {
             value.firstFrameSeen = false;
             value.videoAspect = 0.0f;
             value.activeTrack = true;
+            value.pauseOnFirstFrame = false;
             value.releaseProxyTokens();
             return value;
         }
@@ -173,6 +175,10 @@ final class VideoEngine {
                 if (VideoEngine.this.prepareStartedAt > 0) {
                     Log.i("BiBiAgentStart", (preview ? "preview" : "player") + " first frame +" + (System.currentTimeMillis() - VideoEngine.this.prepareStartedAt) + "ms");
                 }
+                if (VideoEngine.this.pauseOnFirstFrame && !VideoEngine.this.wantPlay) {
+                    VideoEngine.this.pauseOnFirstFrame = false;
+                    VideoEngine.this.player.setPlayWhenReady(false);
+                }
                 if (VideoEngine.this.listener != null) {
                     VideoEngine.this.listener.onFirstFrame();
                 }
@@ -247,8 +253,17 @@ final class VideoEngine {
     }
 
     void adoptAsPlayer() {
+        this.activeTrack = true;
+        this.pauseOnFirstFrame = false;
         setFitMode();
         MediaProxy.get(this.context).setActiveTrack(this.currentUrl, this.currentAudioUrl);
+        if (this.preview) {
+            AudioFxController audioFx = AudioFxController.get(this.context);
+            int session = audioFx.ensureSession(this.context);
+            if (session > 0) {
+                audioFx.bind(session);
+            }
+        }
         requestAudioFocus(this.player);
         this.player.setVolume(1.0f);
         this.player.setRepeatMode(0);
@@ -310,6 +325,7 @@ final class VideoEngine {
         this.currentAudioUrl = str3 != null ? str3 : "";
         this.currentSource = jSONObject;
         this.firstFrameSeen = false;
+        this.pauseOnFirstFrame = false;
         this.pendingStartMs = Math.max(0L, j);
         this.wantPlay = z;
         this.player.setRepeatMode(z3 ? 1 : 0);
@@ -452,8 +468,17 @@ final class VideoEngine {
         this.player.setVolume(muted ? 0.0f : 1.0f);
     }
 
+    void primeFirstFrameForBackground() {
+        if (this.released || this.currentUrl.isEmpty() || this.player.getPlayerError() != null) {
+            return;
+        }
+        this.pauseOnFirstFrame = true;
+        this.player.setPlayWhenReady(true);
+    }
+
     void stop() {
         this.loadGeneration++;
+        this.pauseOnFirstFrame = false;
         this.player.setPlayWhenReady(false);
         this.player.stop();
         this.player.clearMediaItems();

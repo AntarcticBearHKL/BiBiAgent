@@ -702,6 +702,28 @@ final class BiliApi {
         return acceptableQuality(cached, quality) ? cached : null;
     }
 
+    JSONObject resolvePlayForPrefetch(VideoItem item, int qn) {
+        if (item == null || item.bvid == null || item.bvid.isEmpty()
+                || this.cookies == null || !this.cookies.loggedIn()) {
+            return null;
+        }
+        int quality = NativeTheme.clampQuality(qn);
+        JSONObject cached = cachedPlayQuality(item, quality);
+        if (cached != null) {
+            return cached;
+        }
+        this.prefetchThread.set(true);
+        try {
+            JSONObject value = playQuality(item.bvid, Math.max(0L, item.cid), quality, false);
+            return value != null && value.optBoolean("ok", false) ? value : null;
+        } catch (Throwable error) {
+            Log.w(TAG, "prefetch play failed " + item.bvid, error);
+            return null;
+        } finally {
+            this.prefetchThread.remove();
+        }
+    }
+
     void prefetchPlayQuality(VideoItem item, int qn) {
         prefetchPlayQuality(item, qn, false, false);
     }
