@@ -68,6 +68,9 @@ WebView, HTML, CSS, JavaScript, local web server, or bundled web UI**.
   saved local history and API-key settings; the conversational tool set covers
   Bilibili discovery, subtitles, danmaku, comments, frame contact-sheet clips,
   web search, account reads, workspace files, knowledge bases and poster drafts.
+  Final replies are Markdown; a `video` fenced code block (one BVID per line)
+  renders as the same native video row used by search results and opens the
+  player on tap.
 - Settings: theme system/light/dark, default quality, account, about.
 - Light theme pure `#FFFFFF`; dark theme pure `#000000`.
 

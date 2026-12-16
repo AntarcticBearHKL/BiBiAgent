@@ -42,6 +42,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
@@ -51,6 +52,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -63,6 +67,8 @@ import java.util.regex.Pattern;
 final class FishView extends FrameLayout {
     interface Host {
         void onClose();
+
+        void onOpenVideo(VideoItem item);
     }
 
     private static final int COLOR_OK = 0xFF30A46C;
@@ -88,6 +94,7 @@ final class FishView extends FrameLayout {
     private final Context context;
     private final AgentEngine engine;
     private final Host host;
+    private final CookieStore cookies;
     private final SharedPreferences prefs;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final int headerHeight;
@@ -132,6 +139,21 @@ final class FishView extends FrameLayout {
     private String deleteConfirmId = "";
     private Runnable deleteConfirmReset;
 
+    // ---- video card markdown (```video ... ```) ----
+    private static final Pattern BVID_PATTERN = Pattern.compile("BV[0-9A-Za-z]{10}");
+    private final Map<String, VideoItem> cardCache = new HashMap<>();
+    private final Set<String> loadingCards = new HashSet<>();
+    private final Set<String> failedCards = new HashSet<>();
+    private int cardVersion;
+    private final ExecutorService cardPool = Executors.newFixedThreadPool(2, new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "bibiagent-video-card");
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
+
     private static final class RowHolder {
         View view;
         String signature;
@@ -168,6 +190,7 @@ final class FishView extends FrameLayout {
         super(context);
         this.context = context;
         this.host = host;
+        this.cookies = cookies;
         this.prefs = context.getSharedPreferences("bibiagent_native_ui", 0);
         setBackgroundColor(NativeTheme.background(context));
         setClickable(true);
@@ -1008,6 +1031,7 @@ final class FishView extends FrameLayout {
         }
         updateHeader(snap);
         updateComposerButton();
+        prefetchVideoCards(snap.steps);
         renderSteps(snap);
         if (historyOpen) renderHistory(snap);
     }
@@ -1151,7 +1175,8 @@ final class FishView extends FrameLayout {
             + (step.thinking == null ? 0 : step.thinking.length()) + "|"
             + (step.output == null ? 0 : step.output.length()) + "|"
             + (step.arguments == null ? 0 : step.arguments.length()) + "|"
-            + (step.images == null ? 0 : step.images.size()) + "|" + step.ms + "|" + step.tokens;
+            + (step.images == null ? 0 : step.images.size()) + "|" + step.ms + "|" + step.tokens
+            + "|" + cardVersion;
     }
 
     private TextView buildWaitingFooter(String note) {
@@ -1751,12 +1776,24 @@ final class FishView extends FrameLayout {
         List<String> orderedItems = new ArrayList<>();
         boolean ordered = false;
         List<String> code = null;
+        List<String> videoLines = null;
 
         int i = 0;
         while (i < lines.length) {
             String raw = lines[i];
             String line = raw.replaceAll("[ \\t]+$", "");
-            if (line.trim().startsWith("```")) {
+            String trimmed = line.trim();
+            if (videoLines != null) {
+                if (trimmed.startsWith("```")) {
+                    addVideoFence(column, videoLines);
+                    videoLines = null;
+                } else {
+                    videoLines.add(raw);
+                }
+                i += 1;
+                continue;
+            }
+            if (trimmed.startsWith("```")) {
                 if (code != null) {
                     addCodeBlock(column, code);
                     code = null;
@@ -1765,7 +1802,10 @@ final class FishView extends FrameLayout {
                     addList(column, bulletItems, orderedItems, ordered);
                     bulletItems = new ArrayList<>();
                     orderedItems = new ArrayList<>();
-                    code = new ArrayList<>();
+                    String info = trimmed.length() > 3
+                        ? trimmed.substring(3).trim().toLowerCase(Locale.ROOT) : "";
+                    if (isVideoFenceLanguage(info)) videoLines = new ArrayList<>();
+                    else code = new ArrayList<>();
                 }
                 i += 1;
                 continue;
@@ -1850,10 +1890,250 @@ final class FishView extends FrameLayout {
             paragraph.add(line);
             i += 1;
         }
+        if (videoLines != null) addVideoFence(column, videoLines);
         if (code != null) addCodeBlock(column, code);
         addParagraph(column, paragraph);
         addList(column, bulletItems, orderedItems, ordered);
         return column;
+    }
+
+    // ---- ```video markdown blocks -> native search-style video rows ----
+
+    private static boolean isVideoFenceLanguage(String info) {
+        if (info == null) return false;
+        String value = info.trim().toLowerCase(Locale.ROOT);
+        return value.startsWith("video") || value.startsWith("bvid")
+            || value.startsWith("bili") || value.equals("bv");
+    }
+
+    private static void collectBvids(String text, List<String> out) {
+        if (text == null || text.isEmpty()) return;
+        Matcher matcher = BVID_PATTERN.matcher(text);
+        while (matcher.find()) {
+            String bvid = matcher.group();
+            if (!out.contains(bvid)) out.add(bvid);
+        }
+    }
+
+    /** All bvids inside closed (or still streaming) ```video blocks of a markdown text. */
+    private List<String> extractVideoBvids(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null || text.indexOf("```") < 0) return out;
+        String[] lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        boolean inVideo = false;
+        boolean inOtherFence = false;
+        for (String raw : lines) {
+            String t = raw.trim();
+            if (t.startsWith("```")) {
+                if (inVideo) {
+                    inVideo = false;
+                } else if (inOtherFence) {
+                    inOtherFence = false;
+                } else {
+                    String info = t.length() > 3 ? t.substring(3).trim().toLowerCase(Locale.ROOT) : "";
+                    if (isVideoFenceLanguage(info)) inVideo = true;
+                    else inOtherFence = true;
+                }
+                continue;
+            }
+            if (inVideo) collectBvids(t, out);
+        }
+        return out;
+    }
+
+    private void prefetchVideoCards(List<AgentModels.Step> steps) {
+        if (steps == null) return;
+        for (AgentModels.Step step : steps) {
+            if (step == null) continue;
+            if (step.thinking != null && step.thinking.indexOf("```") >= 0) {
+                for (String bvid : extractVideoBvids(step.thinking)) ensureVideoCard(bvid);
+            }
+            if (step.detail != null && step.detail.indexOf("```") >= 0) {
+                for (String bvid : extractVideoBvids(step.detail)) ensureVideoCard(bvid);
+            }
+        }
+    }
+
+    private void ensureVideoCard(final String bvid) {
+        if (bvid == null || bvid.isEmpty()) return;
+        if (cardCache.containsKey(bvid) || loadingCards.contains(bvid) || failedCards.contains(bvid)) return;
+        if (cookies == null) {
+            failedCards.add(bvid);
+            return;
+        }
+        loadingCards.add(bvid);
+        cardPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                VideoItem loaded = null;
+                try {
+                    String url = "https://api.bilibili.com/x/web-interface/view?bvid="
+                        + URLEncoder.encode(bvid, "UTF-8");
+                    String raw = cookies.request(url, null, null);
+                    if (raw != null && !raw.trim().isEmpty()) {
+                        JSONObject json = new JSONObject(raw);
+                        JSONObject data = json.optJSONObject("data");
+                        if (json.optInt("code", -1) == 0 && data != null) {
+                            loaded = toVideoItem(data, bvid);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                final VideoItem item = loaded;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (destroyed) return;
+                        loadingCards.remove(bvid);
+                        if (item != null) cardCache.put(bvid, item);
+                        else failedCards.add(bvid);
+                        cardVersion += 1;
+                        scheduleRender();
+                    }
+                });
+            }
+        });
+    }
+
+    private static VideoItem toVideoItem(JSONObject data, String fallbackBvid) {
+        VideoItem item = new VideoItem();
+        item.bvid = data.optString("bvid", fallbackBvid);
+        if (item.bvid == null || item.bvid.isEmpty()) item.bvid = fallbackBvid;
+        item.aid = data.optLong("aid", 0);
+        item.cid = data.optLong("cid", 0);
+        JSONObject owner = data.optJSONObject("owner");
+        if (owner != null) {
+            item.mid = owner.optLong("mid", 0);
+            String ownerName = htmlToText(owner.optString("name", ""));
+            item.owner = ownerName.isEmpty() ? "UP 主" : ownerName;
+            item.ownerFace = httpsUrl(owner.optString("face", ""));
+        }
+        String title = htmlToText(data.optString("title", ""));
+        item.title = title.isEmpty() ? fallbackBvid : title;
+        item.pic = httpsUrl(data.optString("pic", ""));
+        item.durationSec = data.optInt("duration", 0);
+        item.duration = formatCardDuration(item.durationSec);
+        JSONObject stat = data.optJSONObject("stat");
+        if (stat != null) {
+            item.play = stat.optLong("view", 0);
+            item.like = stat.optLong("like", 0);
+            item.coin = stat.optLong("coin", 0);
+            item.favorite = stat.optLong("favorite", 0);
+            item.reply = stat.optLong("reply", 0);
+        }
+        item.pubdate = data.optLong("pubdate", 0);
+        item.desc = htmlToText(data.optString("desc", ""));
+        return item;
+    }
+
+    private static String formatCardDuration(int seconds) {
+        int s = Math.max(0, seconds);
+        int h = s / 3600;
+        int m = (s % 3600) / 60;
+        int r = s % 60;
+        if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, r);
+        return String.format(Locale.US, "%02d:%02d", m, r);
+    }
+
+    private static String htmlToText(String html) {
+        if (html == null) return "";
+        String text = html.replaceAll("<[^>]+>", "");
+        return text.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+            .replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").trim();
+    }
+
+    private static String httpsUrl(String url) {
+        if (url == null) return "";
+        if (url.startsWith("//")) return "https:" + url;
+        if (url.startsWith("http://")) return "https://" + url.substring(7);
+        return url;
+    }
+
+    private void addVideoFence(LinearLayout column, List<String> lines) {
+        List<String> bvids = new ArrayList<>();
+        if (lines != null) {
+            for (String raw : lines) collectBvids(raw, bvids);
+        }
+        for (String bvid : bvids) {
+            VideoItem item = cardCache.get(bvid);
+            if (item != null) {
+                column.addView(buildVideoCard(item));
+            } else if (failedCards.contains(bvid)) {
+                column.addView(buildVideoFailed(bvid));
+            } else {
+                ensureVideoCard(bvid);
+                column.addView(buildVideoLoading(bvid));
+            }
+        }
+    }
+
+    private View buildVideoCard(final VideoItem item) {
+        final VideoRowView row = new VideoRowView(context);
+        row.setItem(item, new Runnable() {
+            @Override
+            public void run() {
+                Haptics.tap(row);
+                hideKeyboard();
+                if (host != null) host.onOpenVideo(item);
+            }
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(6);
+        params.bottomMargin = dp(2);
+        row.setLayoutParams(params);
+        return row;
+    }
+
+    private View buildVideoLoading(String bvid) {
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setMinimumHeight(dp(86));
+        box.setPadding(dp(4), dp(6), dp(4), dp(6));
+        TextView label = new TextView(context);
+        label.setText("正在加载视频 " + bvid + "…");
+        label.setTextColor(NativeTheme.tertiary(context));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        label.setTypeface(NativeTheme.bodyTypeface());
+        box.addView(label, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(4);
+        params.bottomMargin = dp(2);
+        box.setLayoutParams(params);
+        return box;
+    }
+
+    private View buildVideoFailed(final String bvid) {
+        TextView view = new TextView(context);
+        view.setText("视频 " + bvid + " 信息加载失败，点击重试");
+        view.setTextColor(NativeTheme.tertiary(context));
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        view.setTypeface(NativeTheme.bodyTypeface());
+        view.setPadding(dp(12), dp(10), dp(12), dp(10));
+        view.setBackground(NativeTheme.rounded(NativeTheme.inputGlass(context), dp(10)));
+        view.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                failedCards.remove(bvid);
+                scheduleRender();
+            }
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(4);
+        params.bottomMargin = dp(2);
+        view.setLayoutParams(params);
+        return view;
+    }
+
+    private void hideKeyboard() {
+        try {
+            composer.clearFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(composer.getWindowToken(), 0);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static String indentPrefix(String indent) {
@@ -2280,6 +2560,10 @@ final class FishView extends FrameLayout {
         } catch (Throwable ignored) {
         }
         main.removeCallbacksAndMessages(null);
+        try {
+            cardPool.shutdownNow();
+        } catch (Throwable ignored) {
+        }
         engine.destroy();
         bitmaps.evictAll();
     }

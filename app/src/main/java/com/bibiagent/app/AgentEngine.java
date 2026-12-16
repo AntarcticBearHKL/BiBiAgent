@@ -374,8 +374,17 @@ final class AgentEngine {
         }
     }
 
+    private static final String MOBILE_OUTPUT_RULES = "\n\n## 移动端输出格式\n"
+        + "- 最终回答必须使用 Markdown 格式（标题、段落、列表、表格、粗体、链接、代码块等都可以用）。\n"
+        + "- 推荐或展示具体视频时，必须把视频放进名为 video 的代码块：客户端会把它直接渲染成和搜索页一样的视频卡（自动读取封面、标题、UP 主、播放量和时长）。每个视频单独一个代码块，块内只写 bvid（每行一个；多个视频可以写多个 video 代码块）。代码块里不要写标题、封面、链接、JSON 或其它字段，也不要用表格或纯文本代替视频卡。标准写法：\n"
+        + "```video\n"
+        + "BV1TnCXzQEuY\n"
+        + "```\n"
+        + "- 推荐理由写在 video 代码块外面的 Markdown 文字里，可以用小标题、编号列表和加粗；一次推荐多个视频时，每个视频配一个 video 代码块。\n"
+        + "- 普通问答、工具结果汇总也统一用 Markdown 输出。";
+
     private String systemContent() {
-        String base = AgentAssets.systemPrompt();
+        String base = AgentAssets.systemPrompt() + MOBILE_OUTPUT_RULES;
         String tasteJson = prefs.getString("agent_taste_json", "");
         if (tasteJson == null || tasteJson.trim().isEmpty()) return base;
         try {

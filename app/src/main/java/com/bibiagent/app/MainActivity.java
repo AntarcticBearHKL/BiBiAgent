@@ -445,6 +445,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.tabBar.setForcedDark("recommend".equals(this.currentEntryId) && this.feed != null && this.feed.isImmersiveMode());
     }
 
+    private boolean isAgentVisible() {
+        return this.fish != null && this.fish.getVisibility() == View.VISIBLE;
+    }
+
     private void openAgentView() {
         if (this.loginGateView != null || this.root == null) {
             return;
@@ -460,6 +464,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 @Override
                 public void onClose() {
                     MainActivity.this.closeAgentView();
+                }
+
+                @Override
+                public void onOpenVideo(VideoItem item) {
+                    if (item == null) {
+                        return;
+                    }
+                    MainActivity.this.openPlayer(item, null, null);
                 }
             });
             this.fish = view;
@@ -1041,12 +1053,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         NativeTheme.applySystemBars(this);
         Log.i("BiBiAgentBack", "closeOverlay bars");
-        if (hasModuleOverlay()) {
+        boolean agentVisible = isAgentVisible();
+        if (agentVisible) {
+            this.tabBar.setHidden(true, false);
+        } else if (hasModuleOverlay()) {
             this.tabBar.setHidden(true, false);
         } else {
             this.tabBar.setHidden(this.toolbarHidden || (this.feed != null && this.feed.isSearchOpen()), false);
         }
-        if (this.feed != null && this.currentView == this.feed) {
+        if (!agentVisible && this.feed != null && this.currentView == this.feed) {
             this.feed.onResumeFeed();
         }
         refreshHomeStatusBar();
@@ -2391,12 +2406,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.tutorialView.handleBack();
             return;
         }
-        if (this.fish != null) {
-            if (!this.fish.handleBack()) {
-                closeAgentView();
-            }
-            return;
-        }
         if (this.myView != null) {
             closeMyView();
             return;
@@ -2414,6 +2423,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.overlay != null) {
             this.overlay.handleSystemBack();
+            return;
+        }
+        if (this.fish != null) {
+            if (!this.fish.handleBack()) {
+                closeAgentView();
+            }
             return;
         }
         if (this.feed != null && this.feed.isSearchOpen()) {
@@ -2452,12 +2467,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.tutorialView.handleBack();
             return;
         }
-        if (this.fish != null) {
-            if (!this.fish.handleBack()) {
-                closeAgentView();
-            }
-            return;
-        }
         if (this.myView != null) {
             closeMyView();
             return;
@@ -2475,6 +2484,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.overlay != null) {
             this.overlay.handleSystemBack();
+            return;
+        }
+        if (this.fish != null) {
+            if (!this.fish.handleBack()) {
+                closeAgentView();
+            }
             return;
         }
         if (this.feed != null && this.feed.isSearchOpen()) {
