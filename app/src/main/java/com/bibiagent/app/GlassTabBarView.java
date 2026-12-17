@@ -523,11 +523,11 @@ final class GlassTabBarView extends FrameLayout {
         float groupWidth = iconSize + rowGap + maxLabelWidth;
         float groupLeft = Math.max(18.0f * density, (width - groupWidth) / 2.0f);
         float rowIconCenterX = groupLeft + (iconSize / 2.0f);
-        float rowTextLeft = groupLeft + iconSize + rowGap;
+        float rowTextCenterX = groupLeft + iconSize + rowGap + (maxLabelWidth / 2.0f);
         int i = 0;
         while (i < this.items.length) {
             TabItem item = this.items[i];
-            item.setRowAnchors(rowIconCenterX, rowTextLeft);
+            item.setRowAnchors(rowIconCenterX, rowTextCenterX);
             int slot = this.compactSlots[i];
             if (slot >= 0) {
                 compactX = slot * quarter;
@@ -710,7 +710,7 @@ final class GlassTabBarView extends FrameLayout {
         private Drawable iconDrawable;
         private float morph;
         private float rowIconCenterX;
-        private float rowTextLeft;
+        private float rowTextCenterX;
         private int soft;
         private final Paint textPaint;
         private String title;
@@ -766,11 +766,11 @@ final class GlassTabBarView extends FrameLayout {
             }
         }
 
-        void setRowAnchors(float iconCenterX, float textLeft) {
+        void setRowAnchors(float iconCenterX, float textCenterX) {
             if (Math.abs(this.rowIconCenterX - iconCenterX) > 0.01f
-                    || Math.abs(this.rowTextLeft - textLeft) > 0.01f) {
+                    || Math.abs(this.rowTextCenterX - textCenterX) > 0.01f) {
                 this.rowIconCenterX = iconCenterX;
-                this.rowTextLeft = textLeft;
+                this.rowTextCenterX = textCenterX;
                 invalidate();
             }
         }
@@ -829,10 +829,11 @@ final class GlassTabBarView extends FrameLayout {
             float textSize = ((5.5f * m) + 10.5f) * getResources().getDisplayMetrics().scaledDensity;
             this.textPaint.setTextSize(textSize);
             float textWidth = this.textPaint.measureText(this.title);
-            float compactTextLeft = (width - textWidth) / 2.0f;
+            float compactTextCenterX = width / 2.0f;
             float compactTextCenterY = (height / 2.0f) + (11.0f * density);
-            float rowTextLeft = this.rowTextLeft;
-            float textLeft = compactTextLeft + ((rowTextLeft - compactTextLeft) * m);
+            float rowTextCenterX = this.rowTextCenterX;
+            float textCenterX = compactTextCenterX + ((rowTextCenterX - compactTextCenterX) * m);
+            float textLeft = textCenterX - (textWidth / 2.0f);
             float textCenterY = compactTextCenterY + (((height / 2.0f) - compactTextCenterY) * m);
             Paint.FontMetrics metrics = this.textPaint.getFontMetrics();
             float baseline = textCenterY - ((metrics.ascent + metrics.descent) / 2.0f);

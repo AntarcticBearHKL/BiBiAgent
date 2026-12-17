@@ -1814,8 +1814,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             case PageTourView.TOUR_FEED:
                 if (this.tabBar != null) {
                     steps.add(new PageTourView.Step(
-                        "上滑展开更多页面",
-                        "按住向上滑，展开搜索、收藏夹、稍后再看、播放历史、消息、设置等全部页面入口。",
+                        "上滑展示更多页面",
+                        "",
                         this.tabBar));
                 }
                 break;
