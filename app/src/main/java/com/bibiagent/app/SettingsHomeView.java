@@ -92,7 +92,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         void settingsLogout();
 
         void settingsThemeChanged();
-        void settingsOpenTutorial();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -194,12 +193,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             @Override // java.lang.Runnable
             public final void run() {
                 this.f$0.showThemeDrawer();
-            }
-        });
-        addNavigation("重置教程", "重新开启", new Runnable() {
-            @Override // java.lang.Runnable
-            public void run() {
-                SettingsHomeView.this.host.settingsResetTutorials();
             }
         });
         this.sideLyingToggle = addToggle("侧躺模式", SideLyingMode.enabled(this.context), new SettingsToggle.OnCheckedChangeListener() {
@@ -471,10 +464,10 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addCategory("存储", 3);
         addCategory("播放列表", 4);
         addCategory("弹幕", 5);
-        addRootNavigation("使用教程", "播放器手势", new Runnable() {
+        addRootNavigation("重置教程", "重新开启", new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
-                SettingsHomeView.this.host.settingsOpenTutorial();
+                SettingsHomeView.this.host.settingsResetTutorials();
             }
         });
         addCategory("账号", 6);
