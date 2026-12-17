@@ -23,11 +23,14 @@ import java.util.concurrent.TimeUnit;
 import okhttp3.Call;
 import okhttp3.ConnectionPool;
 import okhttp3.Dispatcher;
+import okhttp3.Headers;
 import okhttp3.Interceptor;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /* JADX INFO: loaded from: classes3.dex */
 @GlideModule
@@ -199,15 +202,30 @@ public final class ImageGlideModule extends AppGlideModule {
                     if (response.isSuccessful()) {
                         return response;
                     }
+                    // OkHttp does not allow another call on this chain while the
+                    // previous response is still open, so snapshot and close it
+                    // before trying the alternate image hosts.
+                    Request responseRequest = response.request();
+                    Protocol responseProtocol = response.protocol();
+                    int responseCode = response.code();
+                    String responseMessage = response.message();
+                    Headers responseHeaders = response.headers();
+                    response.close();
                     Response alternate = tryAlternateHosts(chain, request);
                     if (alternate != null) {
-                        response.close();
                         return alternate;
                     }
-                    if (response.code() >= 500 && attempt != 2) {
-                        response.close();
+                    if (responseCode >= 500 && attempt != 2) {
+                        continue;
                     }
-                    return response;
+                    return new Response.Builder()
+                        .request(responseRequest)
+                        .protocol(responseProtocol)
+                        .code(responseCode)
+                        .message(responseMessage)
+                        .headers(responseHeaders)
+                        .body(ResponseBody.create(MediaType.parse("image/*"), new byte[0]))
+                        .build();
                 } catch (IOException error) {
                     last = error;
                     Response alternate2 = tryAlternateHosts(chain, request);

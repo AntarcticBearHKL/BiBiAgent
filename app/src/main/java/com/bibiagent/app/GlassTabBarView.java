@@ -88,7 +88,16 @@ final class GlassTabBarView extends FrameLayout {
         this.forcedDark = false;
         this.pillAnimating = false;
         this.compactHeight = NativeTheme.dp(context, 76.0f);
-        this.rowHeight = NativeTheme.dp(context, 60.0f);
+        int statusBar = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        int navBar = context.getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        int statusPx = statusBar > 0 ? context.getResources().getDimensionPixelSize(statusBar) : NativeTheme.dp(context, 24.0f);
+        int navPx = navBar > 0 ? context.getResources().getDimensionPixelSize(navBar) : 0;
+        int available = context.getResources().getDisplayMetrics().heightPixels
+            - statusPx - navPx - NativeTheme.dp(context, 18.0f);
+        int desiredRow = NativeTheme.dp(context, 60.0f);
+        int fittedRow = available / this.entryTitles.length;
+        // Keep all nine rows reachable on short screens (e.g. 320x533dp).
+        this.rowHeight = Math.max(NativeTheme.dp(context, 42.0f), Math.min(desiredRow, fittedRow));
         this.expandedHeight = this.rowHeight * this.entryTitles.length;
         this.barRadius = NativeTheme.dp(context, 18.0f);
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
