@@ -495,7 +495,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         refreshHomeStatusBar();
         refreshSystemEdgeGestures();
         refreshPageOrientation();
-        maybeShowPageTour(PageTourView.TOUR_AGENT, "");
     }
 
     private void closeAgentView() {
@@ -603,10 +602,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         refreshHomeStatusBar();
         refreshPageOrientation();
-        if (index == 0) {
-            if (this.feedReady) maybeShowPageTour(PageTourView.TOUR_FEED, "");
-        } else if (index == 1) {
-            maybeShowPageTour(PageTourView.TOUR_DYNAMIC, "");
+        if (index == 0 && this.feedReady) {
+            maybeShowPageTour(PageTourView.TOUR_FEED, "");
         }
     }
 
@@ -1705,7 +1702,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (id == null || id.isEmpty()) return "";
         switch (id) {
             case "settings":
-                return PageTourView.TOUR_SETTINGS;
+                return "";
             case "favorites":
                 return PageTourView.TOUR_FAVORITES;
             case "history":
@@ -1820,42 +1817,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                         "上滑展开更多页面",
                         "按住向上滑，展开搜索、收藏夹、稍后再看、播放历史、消息、设置等全部页面入口。",
                         this.tabBar));
-                }
-                break;
-            case PageTourView.TOUR_DYNAMIC:
-                if (this.tabBar != null) {
-                    steps.add(new PageTourView.Step(
-                        "动态",
-                        "按时间汇总关注的 UP 主投稿和图文动态；上下滑动浏览，再次点底部「动态」可回到顶部刷新。",
-                        this.tabBar));
-                }
-                break;
-            case PageTourView.TOUR_AGENT:
-                if (this.fish != null) {
-                    steps.add(new PageTourView.Step(
-                        "顶部按钮",
-                        "右上角是历史记录、新对话和 Agent 设置（API Key），点左上角返回首页。",
-                        this.fish.tourHeader()));
-                    steps.add(new PageTourView.Step(
-                        "折叠的过程与视频卡",
-                        "思考、工具调用、结果和回复默认折叠，点标题展开；支持 Markdown 表格，video 代码块会渲染成视频卡，点一下直接播放。",
-                        this.fish.tourThread()));
-                    steps.add(new PageTourView.Step(
-                        "输入与快捷问题",
-                        "点左下角「+」选择快捷问题；输入后点纸飞机发送，生成中可随时点停止。",
-                        this.fish.tourComposer()));
-                }
-                break;
-            case PageTourView.TOUR_SETTINGS:
-                if (this.fourthView instanceof SettingsHomeView) {
-                    SettingsHomeView settings = (SettingsHomeView) this.fourthView;
-                    View anchor = settings.tourAnchor();
-                    if (anchor != null) {
-                        steps.add(new PageTourView.Step(
-                            "设置与使用教程",
-                            "设置按外观、播放、音效、存储等分组收纳，点开分组即可调整；设置首页的「使用教程」可直接按页面重看引导或重置全部引导。",
-                            anchor));
-                    }
                 }
                 break;
             case PageTourView.TOUR_PLAYER:
@@ -2057,16 +2018,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (PageTourView.TOUR_FEED.equals(key)) {
             showTab(0);
             maybeShowPageTour(key, "");
-        } else if (PageTourView.TOUR_DYNAMIC.equals(key)) {
-            showTab(1);
-            maybeShowPageTour(key, "");
-        } else if (PageTourView.TOUR_AGENT.equals(key)) {
-            if (this.overlay == null && this.myView == null && !hasModuleOverlay()) {
-                openAgentView();
-                maybeShowPageTour(key, "");
-            }
-        } else if (PageTourView.TOUR_SETTINGS.equals(key)) {
-            maybeShowPageTour(key, "");
         } else if (PageTourView.TOUR_SEARCH.equals(key)) {
             openHomeSearchFromToolbar();
             this.root.postDelayed(new Runnable() {
@@ -2102,7 +2053,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         } else {
             showTab(3);
         }
-        maybeShowPageTour(PageTourView.TOUR_SETTINGS, "");
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host

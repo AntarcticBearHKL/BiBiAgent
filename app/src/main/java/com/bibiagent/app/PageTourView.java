@@ -30,8 +30,9 @@ import java.util.List;
  * relevant control and shows a compact coach card next to it.
  *
  * The home (feed) guide is a gesture-only mask: nothing on the page can be
- * clicked; swiping up previews and expands the real bottom toolbar, swiping
- * down closes the guide.
+ * clicked; swiping up previews and expands the real bottom toolbar, and only
+ * completing that swipe finishes the guide. Taps, other gestures and back do
+ * not dismiss it.
  */
 final class PageTourView extends FrameLayout {
     interface Listener {
@@ -69,9 +70,8 @@ final class PageTourView extends FrameLayout {
     static final String TOUR_MY = "my";
 
     static final String[] REPLAY_KEYS = {
-        TOUR_FEED, TOUR_DYNAMIC, TOUR_AGENT, TOUR_PLAYER, TOUR_SEARCH,
-        TOUR_FAVORITES, TOUR_HISTORY, TOUR_WATCH_LATER, TOUR_MESSAGES,
-        TOUR_SETTINGS
+        TOUR_FEED, TOUR_PLAYER, TOUR_SEARCH, TOUR_FAVORITES, TOUR_HISTORY,
+        TOUR_WATCH_LATER, TOUR_MESSAGES
     };
 
     private static final int SCRIM_COLOR = 0xB80B0B12;
@@ -99,7 +99,6 @@ final class PageTourView extends FrameLayout {
     private TextView bubbleCounter;
     private TextView bubbleTitle;
     private TextView bubbleDetail;
-    private TextView bubbleSecondaryHint;
     private TextView bubblePrimary;
     private SwipeHintView swipeHint;
 
@@ -247,13 +246,7 @@ final class PageTourView extends FrameLayout {
         detailParams.topMargin = dp(6);
         bubble.addView(bubbleDetail, detailParams);
 
-        if (gestureMode) {
-            bubbleSecondaryHint = label("↓ 下滑关闭引导", 11.5f, NativeTheme.tertiary(context), false);
-            bubbleSecondaryHint.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
-            sp.topMargin = dp(10);
-            bubble.addView(bubbleSecondaryHint, sp);
-        } else {
+        if (!gestureMode) {
             LinearLayout row = new LinearLayout(context);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -576,6 +569,14 @@ final class PageTourView extends FrameLayout {
     // ------------------------------------------------------------------ touch
 
     @Override
+    public boolean onInterceptTouchEvent(MotionEvent event) {
+        if (gestureMode) {
+            return true;
+        }
+        return super.onInterceptTouchEvent(event);
+    }
+
+    @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (dismissed || destroyed) return true;
         if (gestureMode) return handleGestureTouch(event);
@@ -588,6 +589,9 @@ final class PageTourView extends FrameLayout {
             case MotionEvent.ACTION_DOWN:
                 downX = event.getX();
                 downY = event.getY();
+                if (lastProgress > 0f && listener != null) {
+                    listener.onSwipeProgress(key, 0f);
+                }
                 lastProgress = 0f;
                 draggingGesture = false;
                 bubble.animate().cancel();
@@ -643,17 +647,15 @@ final class PageTourView extends FrameLayout {
                     draggingGesture = false;
                     if (lastProgress >= 0.26f || dy < -dp(96) || vy < -420f) {
                         completeSwipeUp();
-                    } else if (dy > dp(52) || vy > 420f) {
-                        dismissTour();
                     } else {
-                        lastProgress = 0f;
-                        if (listener != null) listener.onSwipeProgress(key, 0f);
+                        if (lastProgress > 0f) {
+                            lastProgress = 0f;
+                            if (listener != null) listener.onSwipeProgress(key, 0f);
+                        }
                         pulseHint();
                     }
                 } else if (vy < -650f) {
                     completeSwipeUp();
-                } else if (vy > 650f) {
-                    dismissTour();
                 } else {
                     pulseHint();
                 }
@@ -737,7 +739,11 @@ final class PageTourView extends FrameLayout {
     /** Back key / gesture: previous step, or close on the first step. */
     boolean handleBack() {
         if (dismissed || destroyed) return true;
-        if (!gestureMode && stepIndex > 0) {
+        if (gestureMode) {
+            pulseHint();
+            return true;
+        }
+        if (stepIndex > 0) {
             goToStep(stepIndex - 1);
             return true;
         }
