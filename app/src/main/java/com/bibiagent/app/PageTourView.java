@@ -62,7 +62,6 @@ final class PageTourView extends FrameLayout {
     static final String TOUR_AGENT = "agent";
     static final String TOUR_SETTINGS = "settings";
     static final String TOUR_PLAYER = "player";
-    static final String TOUR_SEARCH = "search";
     static final String TOUR_FAVORITES = "favorites";
     static final String TOUR_HISTORY = "history";
     static final String TOUR_WATCH_LATER = "watch_later";
@@ -70,7 +69,7 @@ final class PageTourView extends FrameLayout {
     static final String TOUR_MY = "my";
 
     static final String[] REPLAY_KEYS = {
-        TOUR_FEED, TOUR_SEARCH, TOUR_FAVORITES, TOUR_HISTORY,
+        TOUR_FEED, TOUR_FAVORITES, TOUR_HISTORY,
         TOUR_WATCH_LATER, TOUR_MESSAGES
     };
 
@@ -195,7 +194,6 @@ final class PageTourView extends FrameLayout {
             case TOUR_DYNAMIC: return "动态";
             case TOUR_AGENT: return "Agent 对话";
             case TOUR_PLAYER: return "播放器";
-            case TOUR_SEARCH: return "搜索";
             case TOUR_FAVORITES: return "收藏夹";
             case TOUR_HISTORY: return "播放历史";
             case TOUR_WATCH_LATER: return "稍后再看";

@@ -1179,7 +1179,7 @@ final class FeedView extends FrameLayout {
                 }
                 // The left edge is reserved for the system back gesture; only the
                 // right edge drags the search panel open in-app.
-                if (rightZone && dx < 0.0f) {
+                if (rightZone && dx < 0.0f && PlaybackSettings.searchSwipe(this.context)) {
                     beginSearchDrag(false);
                     this.searchDragging = true;
                     return true;

@@ -268,26 +268,6 @@ final class SearchView extends FrameLayout {
         this.suggestionList.setPadding(0, headerHeight, 0, NativeTheme.dp(this.context, 24.0f));
     }
 
-    View tourField() {
-        return this.field;
-    }
-
-    View tourContentAnchor() {
-        if (this.list.getVisibility() == View.VISIBLE && this.list.getChildCount() > 0) {
-            return this.list.getChildAt(0);
-        }
-        if (this.suggestionList.getVisibility() == View.VISIBLE && this.suggestionList.getChildCount() > 0) {
-            return this.suggestionList.getChildAt(0);
-        }
-        return null;
-    }
-
-    void dismissKeyboardForTour() {
-        this.field.removeCallbacks(this.focusRunnable);
-        hideKeyboard();
-        this.field.clearFocus();
-    }
-
     void focus() {
         this.field.requestFocus();
         this.field.removeCallbacks(this.focusRunnable);
