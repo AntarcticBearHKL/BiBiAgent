@@ -68,7 +68,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private final int[] sectionStarts = new int[8];
     private final int[] sectionEnds = new int[8];
     private View appearanceRow;
-    private View tutorialRow;
     private SettingsToggle sideLyingToggle;
     private final String[] themeLabels;
     private TextView themeValue;
@@ -86,14 +85,11 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
 
         JSONObject settingsAccount();
 
-        void settingsResetTutorials();
-
         void settingsLogin();
 
         void settingsLogout();
 
         void settingsThemeChanged();
-        void settingsOpenTutorial();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -185,7 +181,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         final int keepY = this.scroll.getScrollY();
         this.list.removeAllViews();
         this.appearanceRow = null;
-        this.tutorialRow = null;
         this.buildingSection = -1;
         int rootStart = this.list.getChildCount();
         addRoot();
@@ -196,12 +191,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             @Override // java.lang.Runnable
             public final void run() {
                 this.f$0.showThemeDrawer();
-            }
-        });
-        addNavigation("重置教程", "重新开启", new Runnable() {
-            @Override // java.lang.Runnable
-            public void run() {
-                SettingsHomeView.this.host.settingsResetTutorials();
             }
         });
         this.sideLyingToggle = addToggle("侧躺模式", SideLyingMode.enabled(this.context), new SettingsToggle.OnCheckedChangeListener() {
@@ -473,12 +462,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addCategory("存储", 3);
         addCategory("播放列表", 4);
         addCategory("弹幕", 5);
-        this.tutorialRow = addRootNavigation("使用教程", "按页面查看", new Runnable() {
-            @Override // java.lang.Runnable
-            public void run() {
-                SettingsHomeView.this.host.settingsOpenTutorial();
-            }
-        });
         addCategory("账号", 6);
         addCategory("更新", 7);
     }
@@ -541,16 +524,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         params.bottomMargin = dp(4.0f);
         this.list.addView(row, params);
         return row;
-    }
-
-    View tourAnchor() {
-        if (this.tutorialRow != null && this.tutorialRow.isAttachedToWindow() && this.tutorialRow.isShown()) {
-            return this.tutorialRow;
-        }
-        if (this.appearanceRow != null) {
-            return this.appearanceRow;
-        }
-        return this.scroll;
     }
 
     private void openSection(int target) {

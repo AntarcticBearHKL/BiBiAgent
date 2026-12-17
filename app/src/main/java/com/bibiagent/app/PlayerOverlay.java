@@ -6,6 +6,7 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -64,6 +65,8 @@ import org.json.JSONObject;
 /* JADX INFO: loaded from: classes3.dex */
 final class PlayerOverlay extends FrameLayout {
     private static final float EDGE_LANE_DP = 64.0f;
+    private static final String PREF_GUIDE_EDGE = "player_guide_edge_v1";
+    private static final String PREF_GUIDE_FULLSCREEN = "player_guide_full_v1";
     private static final boolean SHOW_DANMAKU_LOG = false;
     private static final int TAB_AI = 1;
     private static final int TAB_COMMENTS = 2;
@@ -93,6 +96,15 @@ final class PlayerOverlay extends FrameLayout {
     private final TextView quickSideLyingLabel;
     private final ImageButton fullscreenButton;
     private final ImageButton sideLyingToggle;
+    private PlayerEdgeHandleView modeHandleLeft;
+    private PlayerEdgeHandleView modeHandleRight;
+    private PlayerVisualGuideView activeGuide;
+    private final Runnable guideCheckRunnable = new Runnable() {
+        @Override
+        public void run() {
+            maybeShowGuide();
+        }
+    };
     private boolean quickBarVisible;
     private final CookieStore cookies;
     private final ImageView coverBackdrop;
@@ -785,6 +797,20 @@ final class PlayerOverlay extends FrameLayout {
         sideLyingParams.leftMargin = NativeTheme.dp(context, 10.0f);
         sideLyingParams.bottomMargin = NativeTheme.dp(context, 10.0f);
         this.videoStage.addView(this.sideLyingToggle, sideLyingParams);
+        this.modeHandleLeft = new PlayerEdgeHandleView(context);
+        FrameLayout.LayoutParams leftHandleParams = new FrameLayout.LayoutParams(
+            NativeTheme.dp(context, 20.0f), NativeTheme.dp(context, 68.0f));
+        leftHandleParams.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        leftHandleParams.leftMargin = NativeTheme.dp(context, 2.0f);
+        this.videoStage.addView(this.modeHandleLeft, leftHandleParams);
+        this.modeHandleLeft.setOnTouchListener(new ModeHandleTouch());
+        this.modeHandleRight = new PlayerEdgeHandleView(context);
+        FrameLayout.LayoutParams rightHandleParams = new FrameLayout.LayoutParams(
+            NativeTheme.dp(context, 20.0f), NativeTheme.dp(context, 68.0f));
+        rightHandleParams.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        rightHandleParams.rightMargin = NativeTheme.dp(context, 2.0f);
+        this.videoStage.addView(this.modeHandleRight, rightHandleParams);
+        this.modeHandleRight.setOnTouchListener(new ModeHandleTouch());
         updateFullscreenButton();
         this.grid = new GridProgressView(context);
         LinearLayout.LayoutParams gridParams = new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 18.0f));
@@ -1440,6 +1466,7 @@ final class PlayerOverlay extends FrameLayout {
             this.sidePullProgress = 0.0f;
             this.contentSwipePending = false;
             this.landscapeStage = landscape;
+            updateModeHandles();
             updateBackdropCapture();
             updateCoverBackdrop(landscape);
             layoutVideoBackdrop(landscape);
@@ -1636,6 +1663,8 @@ final class PlayerOverlay extends FrameLayout {
         layoutStage();
         startOpeningTransition();
         updateGestureExclusion();
+        updateModeHandles();
+        scheduleGuideCheck(420L);
         scheduleLayoutSettle();
     }
 
@@ -1757,6 +1786,76 @@ final class PlayerOverlay extends FrameLayout {
                     this.f$0.lambda$start$17();
                 }
             }, 250L);
+        }
+        scheduleGuideCheck(820L);
+    }
+
+    private void scheduleGuideCheck(long delay) {
+        if (this.main == null) return;
+        this.main.removeCallbacks(this.guideCheckRunnable);
+        if (this.closing || this.destroyed) return;
+        this.main.postDelayed(this.guideCheckRunnable, delay);
+    }
+
+    private void maybeShowGuide() {
+        if (this.closing || this.destroyed || this.pipMode || this.activeGuide != null) {
+            return;
+        }
+        if (getWidth() <= 0 || getHeight() <= 0 || getWindowToken() == null || !isAttachedToWindow()
+            || this.openingTransition) {
+            scheduleGuideCheck(260L);
+            return;
+        }
+        SharedPreferences prefs = NativeTheme.prefs(getContext());
+        boolean landscape = this.landscapeStage || isLandscapeGestureStage();
+        boolean full = landscape || this.portraitFullscreen || this.portraitStageFraction >= 0.5f;
+        if (full) {
+            if (prefs.getBoolean(PREF_GUIDE_FULLSCREEN, false)) return;
+            showGuide(PlayerVisualGuideView.TYPE_FULLSCREEN, landscape);
+        } else {
+            if (!PlaybackSettings.modeSwipe(getContext())) return;
+            if (prefs.getBoolean(PREF_GUIDE_EDGE, false)) return;
+            showGuide(PlayerVisualGuideView.TYPE_EDGE_SWIPE, false);
+        }
+    }
+
+    private void showGuide(int type, boolean landscape) {
+        if (this.activeGuide != null || this.closing || this.destroyed) return;
+        PlayerVisualGuideView guide = new PlayerVisualGuideView(getContext(), type, landscape,
+            new PlayerVisualGuideView.Listener() {
+                @Override
+                public void onDismiss(PlayerVisualGuideView view) {
+                    handleGuideDismissed(view);
+                }
+            });
+        this.activeGuide = guide;
+        addView(guide, new FrameLayout.LayoutParams(-1, -1));
+        guide.setElevation(NativeTheme.dp(getContext(), 60.0f));
+        bringChildToFront(guide);
+    }
+
+    private void handleGuideDismissed(PlayerVisualGuideView view) {
+        if (view == null || this.activeGuide != view) return;
+        this.activeGuide = null;
+        removeView(view);
+        SharedPreferences prefs = NativeTheme.prefs(getContext());
+        if (view.getGuideType() == PlayerVisualGuideView.TYPE_FULLSCREEN) {
+            prefs.edit().putBoolean(PREF_GUIDE_FULLSCREEN, true).apply();
+        } else {
+            prefs.edit().putBoolean(PREF_GUIDE_EDGE, true).apply();
+        }
+        scheduleGuideCheck(280L);
+    }
+
+    private void discardActiveGuide(boolean markSeen) {
+        if (this.activeGuide == null) return;
+        PlayerVisualGuideView guide = this.activeGuide;
+        this.activeGuide = null;
+        removeView(guide);
+        if (markSeen) {
+            String key = guide.getGuideType() == PlayerVisualGuideView.TYPE_FULLSCREEN
+                ? PREF_GUIDE_FULLSCREEN : PREF_GUIDE_EDGE;
+            NativeTheme.prefs(getContext()).edit().putBoolean(key, true).apply();
         }
     }
 
@@ -2309,6 +2408,8 @@ final class PlayerOverlay extends FrameLayout {
         this.bottomPanel.setAlpha(this.controlsVisible ? 1.0f : 0.0f);
         updateSideLyingToggle();
         applyPlayButtonState(this.engine.isPlaying());
+        updateModeHandles();
+        scheduleGuideCheck(full ? 360L : 240L);
     }
 
     private void enterLandscape() {
@@ -2985,6 +3086,89 @@ final class PlayerOverlay extends FrameLayout {
         this.fullscreenButton.setContentDescription(description);
         this.fullscreenButton.setVisibility(show ? 0 : 8);
         updateSideLyingToggle();
+        updateModeHandles();
+    }
+
+    private void updateModeHandles() {
+        if (this.modeHandleLeft == null || this.modeHandleRight == null) {
+            return;
+        }
+        boolean show = !this.closing && !this.destroyed && !this.pipMode
+            && !this.landscapeStage && PlaybackSettings.modeSwipe(getContext());
+        int visibility = show ? VISIBLE : GONE;
+        this.modeHandleLeft.setVisibility(visibility);
+        this.modeHandleRight.setVisibility(visibility);
+        if (show) {
+            boolean full = this.portraitFullscreen || this.portraitStageFraction > 0.5f;
+            this.modeHandleLeft.setInFullscreen(full);
+            this.modeHandleRight.setInFullscreen(full);
+        }
+    }
+
+    private static boolean pointInView(View view, MotionEvent event, int extraX, int extraY) {
+        if (view == null || view.getVisibility() != VISIBLE) return false;
+        int[] location = new int[2];
+        view.getLocationInWindow(location);
+        float x = event.getRawX() - location[0];
+        float y = event.getRawY() - location[1];
+        return x >= -extraX && x <= view.getWidth() + extraX
+            && y >= -extraY && y <= view.getHeight() + extraY;
+    }
+
+    private final class ModeHandleTouch implements View.OnTouchListener {
+        private float startY;
+        private float startFraction;
+        private boolean moved;
+
+        @Override
+        public boolean onTouch(View v, MotionEvent event) {
+            if (closing || destroyed || pipMode || landscapeStage) {
+                return false;
+            }
+            int action = event.getActionMasked();
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                    cancelPortraitStageAnimation();
+                    startY = event.getRawY();
+                    startFraction = portraitStageFraction;
+                    moved = false;
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = event.getRawY() - startY;
+                    float slop = NativeTheme.dp(getContext(), 6.0f);
+                    if (Math.abs(dy) > slop) moved = true;
+                    if (moved) {
+                        float travel = Math.max(1.0f, Math.min(portraitStageTravel(),
+                            NativeTheme.dp(getContext(), 130.0f)));
+                        float distance = Math.max(0f, Math.min(1f, Math.abs(dy) / travel));
+                        float progress = startFraction > 0.5f ? (1.0f - distance) : distance;
+                        applyPortraitStageFraction(progress);
+                        updateFullscreenButton();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.getParent().requestDisallowInterceptTouchEvent(false);
+                    if (action == MotionEvent.ACTION_CANCEL && !moved) {
+                        animatePortraitStageTo(startFraction >= 0.5f ? 1.0f : 0.0f);
+                        return true;
+                    }
+                    float fraction = portraitStageFraction;
+                    boolean target;
+                    if (!moved) {
+                        target = startFraction < 0.5f;
+                    } else {
+                        target = fraction >= 0.5f;
+                    }
+                    animatePortraitStageTo(target ? 1.0f : 0.0f);
+                    performHapticFeedback(4);
+                    return true;
+                default:
+                    return true;
+            }
+        }
     }
 
     private void showQuickBar() {
@@ -4142,7 +4326,7 @@ final class PlayerOverlay extends FrameLayout {
 
     @Override // android.view.ViewGroup
     public boolean onInterceptTouchEvent(MotionEvent event) {
-        if (this.closing || this.destroyed) {
+        if (this.closing || this.destroyed || this.activeGuide != null) {
             return false;
         }
         int action = event.getActionMasked();
@@ -4155,6 +4339,9 @@ final class PlayerOverlay extends FrameLayout {
                 this.videoBottomPx = getHeight();
             }
             Log.d(TAG, "intercept down x=" + x + " y=" + y + " fs=" + this.portraitFullscreen + " land=" + this.landscapeStage + " bottom=" + this.videoBottomPx + " panel=" + this.panelTopPx);
+            if (inModeHandle(this.modeHandleLeft, event) || inModeHandle(this.modeHandleRight, event)) {
+                return false;
+            }
             if (this.quickBarVisible && y >= getHeight() - NativeTheme.dp(getContext(), 130.0f)) {
                 return false;
             }
@@ -4225,6 +4412,11 @@ final class PlayerOverlay extends FrameLayout {
         return false;
     }
 
+    private boolean inModeHandle(PlayerEdgeHandleView handle, MotionEvent event) {
+        if (handle == null || handle.getVisibility() != VISIBLE) return false;
+        return pointInView(handle, event, NativeTheme.dp(getContext(), 5.0f), NativeTheme.dp(getContext(), 8.0f));
+    }
+
     @Override // android.view.View
     public boolean onTouchEvent(MotionEvent event) {
         if (!this.videoGestureTracked) {
@@ -4240,6 +4432,7 @@ final class PlayerOverlay extends FrameLayout {
     void setPipMode(boolean pip) {
         if (pip) {
             this.pipMode = true;
+            discardActiveGuide(false);
             FrameLayout.LayoutParams stageParams = (FrameLayout.LayoutParams) this.videoStage.getLayoutParams();
             stageParams.topMargin = 0;
             stageParams.height = -1;
@@ -4259,11 +4452,13 @@ final class PlayerOverlay extends FrameLayout {
             this.coverBackdrop.setVisibility(8);
             this.fullscreenButton.setVisibility(8);
             this.sideLyingToggle.setVisibility(8);
+            updateModeHandles();
             setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
             return;
         }
         this.pipMode = false;
         layoutStage();
+        scheduleGuideCheck(380L);
         this.contentHost.setVisibility((this.portraitFullscreen || this.landscapeStage) ? 8 : 0);
         this.bottomPanel.setVisibility(this.controlsVisible ? 0 : 8);
         this.playButton.setVisibility(0);
@@ -4272,6 +4467,7 @@ final class PlayerOverlay extends FrameLayout {
         updateCoverBackdrop(this.landscapeStage);
         this.danmaku.setVisibility(this.danmakuOn ? 0 : 8);
         updateFullscreenButton();
+        updateModeHandles();
         setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
     }
 
@@ -4403,6 +4599,10 @@ final class PlayerOverlay extends FrameLayout {
     boolean handleSystemBack() {
         Log.i("BiBiAgentBack", "player back closing=" + this.closing + " w=" + getWidth() + " h=" + getHeight() + " land=" + this.landscapeStage + " connecting=" + this.connecting + " first=" + this.firstFrameRendered);
         if (this.closing) {
+            return true;
+        }
+        if (this.activeGuide != null) {
+            this.activeGuide.dismiss();
             return true;
         }
         close();
@@ -4659,23 +4859,13 @@ final class PlayerOverlay extends FrameLayout {
         this.extras.reportHistory(aid, cid, seconds);
     }
 
-    View tourVideoAnchor() {
-        return this.videoStage;
-    }
-
-    View tourDockAnchor() {
-        return this.tabDock;
-    }
-
-    View tourFullscreenAnchor() {
-        return this.fullscreenButton;
-    }
-
     void destroy() {
         if (this.destroyed) {
             return;
         }
         Log.i("BiBiAgentBack", "destroy start");
+        this.main.removeCallbacks(this.guideCheckRunnable);
+        discardActiveGuide(false);
         cancelLongPressSpeed();
         this.destroyed = true;
         clearVideoBrightness();
