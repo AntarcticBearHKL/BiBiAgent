@@ -198,13 +198,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 this.f$0.showThemeDrawer();
             }
         });
-        addNavigation("使用教程", "按页面查看", new Runnable() {
-            @Override // java.lang.Runnable
-            public void run() {
-                SettingsHomeView.this.host.settingsOpenTutorial();
-            }
-        });
-        this.tutorialRow = this.list.getChildAt(this.list.getChildCount() - 1);
         addNavigation("重置教程", "重新开启", new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
@@ -471,8 +464,46 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addCategory("存储", 3);
         addCategory("播放列表", 4);
         addCategory("弹幕", 5);
+        this.tutorialRow = addRootNavigation("使用教程", "按页面查看", new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                SettingsHomeView.this.host.settingsOpenTutorial();
+            }
+        });
         addCategory("账号", 6);
         addCategory("更新", 7);
+    }
+
+    private LinearLayout addRootNavigation(String title, String value, final Runnable action) {
+        LinearLayout row = row();
+        TextView titleView = new TextView(this.context);
+        titleView.setText(title);
+        titleView.setTextSize(2, 16.0f);
+        titleView.setTypeface(NativeTheme.titleTypeface());
+        titleView.setTextColor(NativeTheme.foreground(this.context));
+        titleView.setMaxLines(1);
+        row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView valueView = valueView(value);
+        LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(-2, -2);
+        valueParams.rightMargin = dp(4.0f);
+        row.addView(valueView, valueParams);
+        TextView chevron = new TextView(this.context);
+        chevron.setText("›");
+        chevron.setTextSize(2, 15.0f);
+        chevron.setTextColor(NativeTheme.tertiary(this.context));
+        chevron.setGravity(17);
+        row.addView(chevron, new LinearLayout.LayoutParams(dp(24.0f), -1));
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                action.run();
+            }
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(56.0f));
+        params.bottomMargin = dp(4.0f);
+        this.list.addView(row, params);
+        return row;
     }
 
     private LinearLayout addCategory(String title, final int target) {

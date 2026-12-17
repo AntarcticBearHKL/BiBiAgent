@@ -1853,7 +1853,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                     if (anchor != null) {
                         steps.add(new PageTourView.Step(
                             "设置与使用教程",
-                            "设置按外观、播放、音效、存储等分组收纳，点开分组即可调整；「使用教程」在「外观」分组里，可按页面重看引导或重置全部引导。",
+                            "设置按外观、播放、音效、存储等分组收纳，点开分组即可调整；设置首页的「使用教程」可直接按页面重看引导或重置全部引导。",
                             anchor));
                     }
                 }
