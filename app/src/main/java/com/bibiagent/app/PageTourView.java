@@ -235,16 +235,18 @@ final class PageTourView extends FrameLayout {
             bubble.addView(swipeHint, hp);
         }
 
-        bubbleTitle = label("", 17f, NativeTheme.foreground(context), true);
+        bubbleTitle = label("", gestureMode ? 22f : 17f, NativeTheme.foreground(context), true);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
-        titleParams.topMargin = dp(gestureMode ? 2 : 10);
+        titleParams.topMargin = dp(gestureMode ? 4 : 10);
         bubble.addView(bubbleTitle, titleParams);
 
         bubbleDetail = label("", 13.5f, NativeTheme.secondary(context), false);
         bubbleDetail.setLineSpacing(dp(2.5f), 1.25f);
-        LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-1, -2);
-        detailParams.topMargin = dp(6);
-        bubble.addView(bubbleDetail, detailParams);
+        if (!gestureMode) {
+            LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-1, -2);
+            detailParams.topMargin = dp(6);
+            bubble.addView(bubbleDetail, detailParams);
+        }
 
         if (!gestureMode) {
             LinearLayout row = new LinearLayout(context);
@@ -626,11 +628,8 @@ final class PageTourView extends FrameLayout {
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
-                float vy = 0f;
                 if (velocityTracker != null) {
                     velocityTracker.addMovement(event);
-                    velocityTracker.computeCurrentVelocity(1000);
-                    vy = velocityTracker.getYVelocity();
                     velocityTracker.recycle();
                     velocityTracker = null;
                 }
@@ -642,10 +641,9 @@ final class PageTourView extends FrameLayout {
                     }
                     return true;
                 }
-                float dy = event.getY() - downY;
                 if (draggingGesture) {
                     draggingGesture = false;
-                    if (lastProgress >= 0.26f || dy < -dp(96) || vy < -420f) {
+                    if (lastProgress >= 0.99f) {
                         completeSwipeUp();
                     } else {
                         if (lastProgress > 0f) {
@@ -654,8 +652,6 @@ final class PageTourView extends FrameLayout {
                         }
                         pulseHint();
                     }
-                } else if (vy < -650f) {
-                    completeSwipeUp();
                 } else {
                     pulseHint();
                 }
