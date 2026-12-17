@@ -28,6 +28,8 @@ final class DynamicView extends FrameLayout {
     private static final int ACTION_RETRY = 2;
     private final BiliExtras extras;
     private boolean failed;
+    private boolean barHidden;
+    private long lastBarChange;
     private boolean hasMore;
     private final List<DynamicItem> items;
     private boolean loading;
@@ -116,12 +118,35 @@ final class DynamicView extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$new$0(View v, int sx, int sy, int oldX, int oldY) {
         final DynamicView f$0 = DynamicView.this;
+        updateToolbar(sy - oldY, sy);
         if (this.loading || !this.hasMore || this.items.isEmpty()) {
             return;
         }
         int remaining = this.rowsView.getHeight() - (this.scroll.getHeight() + sy);
         if (remaining < dp(600.0f)) {
             load(false);
+        }
+    }
+
+    private void updateToolbar(int dy, int position) {
+        if (Math.abs(dy) < 3) {
+            return;
+        }
+        boolean hide = dy > 0 && position > dp(20.0f);
+        if (position <= 8) {
+            hide = false;
+        }
+        if (hide == this.barHidden) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (hide && now - this.lastBarChange < 120) {
+            return;
+        }
+        this.barHidden = hide;
+        this.lastBarChange = now;
+        if (getContext() instanceof MainActivity) {
+            ((MainActivity) getContext()).setBottomBarHidden(hide);
         }
     }
 
