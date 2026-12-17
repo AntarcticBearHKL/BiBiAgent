@@ -27,6 +27,7 @@ final class VideoItem {
     String desc = "";
     long epId = 0;
     int progressSec = 0;
+    float aspect = 0.0f;
 
     VideoItem() {
     }
@@ -57,6 +58,7 @@ final class VideoItem {
         item.pubdate = json.optLong("pubdate", 0L);
         item.desc = json.optString("desc", "");
         item.progressSec = json.optInt(NotificationCompat.CATEGORY_PROGRESS, 0);
+        item.aspect = (float) json.optDouble("aspect", 0.0d);
         if (item.title.isEmpty()) {
             item.title = "视频";
         }

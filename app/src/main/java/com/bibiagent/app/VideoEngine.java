@@ -73,6 +73,9 @@ final class VideoEngine {
 
         default void onVideoSizeChanged(float aspect) {
         }
+
+        default void onEnded() {
+        }
     }
 
     static VideoEngine acquire(Context context, CookieStore cookies) {
@@ -161,6 +164,9 @@ final class VideoEngine {
                 } else if (state == 4) {
                     VideoEngine.this.wantPlay = false;
                     VideoEngine.this.player.setPlayWhenReady(false);
+                    if (VideoEngine.this.listener != null) {
+                        VideoEngine.this.listener.onEnded();
+                    }
                 }
             }
 

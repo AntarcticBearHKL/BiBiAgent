@@ -61,6 +61,8 @@ final class ImmersiveFeedView extends FrameLayout {
     private static final int WINDOW_TRIM_DELAY_MS = 140;
     private boolean active;
     private boolean activeReady;
+    private boolean autoAdvancePending = false;
+    private int autoAdvanceGeneration = 0;
     private Runnable activateAfterScroll;
     private boolean userPaused;
     private final Adapter adapter;
@@ -245,6 +247,8 @@ final class ImmersiveFeedView extends FrameLayout {
         if (reset) {
             this.token++;
             this.userPaused = false;
+            this.autoAdvancePending = false;
+            this.autoAdvanceGeneration++;
             if (this.engine != null) {
                 this.engine.pause();
             }
@@ -264,6 +268,7 @@ final class ImmersiveFeedView extends FrameLayout {
             }
         }
         this.moreRequested = false;
+        schedulePendingAutoAdvance();
         if (this.active && !this.items.isEmpty() && this.currentIndex < 0) {
             post(new Runnable() {
         final ImmersiveFeedView f$0 = ImmersiveFeedView.this; // from class: com.bibiagent.app.ImmersiveFeedView$$ExternalSyntheticLambda4
@@ -273,6 +278,54 @@ final class ImmersiveFeedView extends FrameLayout {
                 }
             });
         }
+    }
+
+    private void schedulePendingAutoAdvance() {
+        if (!this.autoAdvancePending || !this.active || this.suspended || this.userPaused || this.currentIndex < 0) {
+            return;
+        }
+        final int next = this.currentIndex + 1;
+        if (next >= this.items.size()) {
+            return;
+        }
+        final int generation = ++this.autoAdvanceGeneration;
+        this.autoAdvancePending = false;
+        this.main.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (generation == ImmersiveFeedView.this.autoAdvanceGeneration
+                        && ImmersiveFeedView.this.active && !ImmersiveFeedView.this.suspended
+                        && !ImmersiveFeedView.this.userPaused
+                        && ImmersiveFeedView.this.currentIndex + 1 == next
+                        && ImmersiveFeedView.this.list.getScrollState() == 0) {
+                    Log.i("BiBiAgentStart", "auto next feed " + ImmersiveFeedView.this.currentIndex + " -> " + next);
+                    ImmersiveFeedView.this.list.smoothScrollToPosition(next);
+                }
+            }
+        }, 60L);
+    }
+
+    private void handlePlaybackEnded() {
+        if (!this.active || this.suspended || this.userPaused || this.currentIndex < 0 || this.currentIndex >= this.items.size()) {
+            return;
+        }
+        if (isScrolling()) {
+            return;
+        }
+        int visible = currentPosition();
+        if (visible != this.currentIndex) {
+            return;
+        }
+        int next = this.currentIndex + 1;
+        if (next < this.items.size()) {
+            this.autoAdvancePending = false;
+            this.autoAdvanceGeneration++;
+            Log.i("BiBiAgentStart", "auto next feed " + this.currentIndex + " -> " + next);
+            this.list.smoothScrollToPosition(next);
+            return;
+        }
+        this.autoAdvancePending = true;
+        maybeNeedMore();
     }
 
     private void scheduleWindowTrim() {
@@ -371,6 +424,8 @@ final class ImmersiveFeedView extends FrameLayout {
 
     void pause() {
         stopSpeedBoost(null);
+        this.autoAdvancePending = false;
+        this.autoAdvanceGeneration++;
         this.suspended = true;
         this.lastPlaybackPosition = -1L;
         this.lastPlaybackProgressAt = SystemClock.elapsedRealtime();
@@ -427,6 +482,8 @@ final class ImmersiveFeedView extends FrameLayout {
 
     void stop() {
         stopSpeedBoost(null);
+        this.autoAdvancePending = false;
+        this.autoAdvanceGeneration++;
         saveCurrentProgress();
         this.suspended = true;
         this.lastPlaybackPosition = -1L;
@@ -568,6 +625,8 @@ final class ImmersiveFeedView extends FrameLayout {
         }
         saveCurrentProgress();
         this.currentIndex = index;
+        this.autoAdvancePending = false;
+        this.autoAdvanceGeneration++;
         this.userPaused = false;
         this.token++;
         this.activeReady = false;
@@ -581,6 +640,7 @@ final class ImmersiveFeedView extends FrameLayout {
         if (child instanceof ImmersivePageView) {
             final ImmersivePageView page = (ImmersivePageView) child;
             final VideoItem item = this.items.get(index);
+            Log.i("BiBiAgentStart", "feed start index=" + index + " bvid=" + item.bvid + " cid=" + item.cid + " duration=" + item.duration);
             page.setPaused(false);
             page.showLoading();
             page.prepareActions();
@@ -703,7 +763,7 @@ final class ImmersiveFeedView extends FrameLayout {
         this.playerView.setClickable(false);
         this.playerView.setFocusable(false);
         this.engine.setFitMode();
-        this.engine.player().setRepeatMode(1);
+        this.engine.player().setRepeatMode(0);
         bindEngine(this.engine);
         View child = this.layoutManager.findViewByPosition(this.currentIndex);
         if (!(child instanceof ImmersivePageView)) {
@@ -753,6 +813,10 @@ final class ImmersiveFeedView extends FrameLayout {
 
     private int videoHeightForWidth(int width, int maxHeight) {
         float aspect = this.engine == null ? 0.0f : this.engine.videoAspect();
+        if (aspect <= 0.15f || aspect >= 8.0f) {
+            VideoItem item = currentItem();
+            aspect = item == null ? 0.0f : item.aspect;
+        }
         if (aspect <= 0.15f || aspect >= 8.0f) {
             aspect = 1.7777778f;
         }
@@ -822,6 +886,7 @@ final class ImmersiveFeedView extends FrameLayout {
             this.playerView = this.engine.view();
             this.engine.setFitMode();
             this.engine.setMuted(false);
+            this.engine.player().setRepeatMode(0);
             bindEngine(this.engine);
         } else {
             ensureEngine();
@@ -849,7 +914,7 @@ final class ImmersiveFeedView extends FrameLayout {
             revealPlayerAfter(this.engine, page, 160L);
             return;
         }
-        this.engine.load(url, backup, audio, audioBackup, true, false, true, resumeStartMs(item), value);
+        this.engine.load(url, backup, audio, audioBackup, true, false, false, resumeStartMs(item), value);
         revealPlayerAfter(this.engine, page, 360L);
     }
 
@@ -981,6 +1046,13 @@ final class ImmersiveFeedView extends FrameLayout {
                     immersiveFeedView.updateActiveVideoHeight();
                 }
             });
+        }
+
+        @Override // com.bibiagent.app.VideoEngine.Listener
+        public void onEnded() {
+            if (ImmersiveFeedView.this.engine == this.val$value) {
+                ImmersiveFeedView.this.handlePlaybackEnded();
+            }
         }
 
         @Override // com.bibiagent.app.VideoEngine.Listener

@@ -642,6 +642,7 @@ final class FeedView extends FrameLayout {
             out.put("ownerFace", item.ownerFace);
             out.put("duration", item.duration);
             out.put("durationSec", item.durationSec);
+            out.put("aspect", (double) item.aspect);
             out.put("play", item.play);
             out.put("like", item.like);
             out.put("coin", item.coin);

@@ -219,16 +219,21 @@ final class BiliApi {
                     if (cid <= 0L) {
                         continue;
                     }
-                    if (!isPortraitDimension(item.optJSONObject("dimension"))) {
+                    float aspect = portraitAspect(item.optJSONObject("dimension"));
+                    if (aspect <= 0.0f) {
                         continue;
                     }
                     long aid = args != null ? args.optLong("aid", 0L) : 0L;
                     if (aid <= 0L) {
                         aid = item.optLong("param", 0L);
                     }
+                    String ffCover = https(item.optString("ff_cover", ""));
                     try {
                         item.put("aid", aid);
                         item.put("cid", cid);
+                        if (!ffCover.isEmpty()) {
+                            item.put("pic", ffCover);
+                        }
                     } catch (Throwable ignored) {
                     }
                     JSONObject outItem = video(item, false);
@@ -238,6 +243,7 @@ final class BiliApi {
                             outItem.put("reply", stat.optLong("reply", 0L));
                         }
                         outItem.put("durationSec", Math.max(0, item.optInt("duration", 0)));
+                        outItem.put("aspect", (double) aspect);
                     } catch (Throwable ignored) {
                     }
                     items.put(outItem);
@@ -256,9 +262,9 @@ final class BiliApi {
         }
     }
 
-    private static boolean isPortraitDimension(JSONObject dimension) {
+    private static float portraitAspect(JSONObject dimension) {
         if (dimension == null) {
-            return false;
+            return 0.0f;
         }
         int width = dimension.optInt("width", 0);
         int height = dimension.optInt("height", 0);
@@ -268,7 +274,11 @@ final class BiliApi {
             width = height;
             height = swapped;
         }
-        return width > 0 && height > width;
+        if (width <= 0 || height <= width) {
+            return 0.0f;
+        }
+        float aspect = width / (float) height;
+        return (aspect > 0.15f && aspect < 8.0f) ? aspect : 0.0f;
     }
 
     private static long storyUriCid(String uri) {
