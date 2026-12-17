@@ -67,6 +67,7 @@ final class PlayerOverlay extends FrameLayout {
     private static final float EDGE_LANE_DP = 64.0f;
     static final String PREF_GUIDE_EDGE = "player_guide_edge_v1";
     static final String PREF_GUIDE_FULLSCREEN = "player_guide_full_v1";
+    static final String PREF_GUIDE_LANDSCAPE = "player_guide_landscape_v1";
     private static final boolean SHOW_DANMAKU_LOG = false;
     private static final int TAB_AI = 1;
     private static final int TAB_COMMENTS = 2;
@@ -97,6 +98,7 @@ final class PlayerOverlay extends FrameLayout {
     private final ImageButton fullscreenButton;
     private final ImageButton sideLyingToggle;
     private PlayerVisualGuideView activeGuide;
+    private PlayerFullscreenCoachView activeCoach;
     private final Runnable guideCheckRunnable = new Runnable() {
         @Override
         public void run() {
@@ -1780,7 +1782,8 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void maybeShowGuide() {
-        if (this.closing || this.destroyed || this.pipMode || this.activeGuide != null) {
+        if (this.closing || this.destroyed || this.pipMode || this.activeGuide != null
+            || this.activeCoach != null) {
             return;
         }
         if (getWidth() <= 0 || getHeight() <= 0 || getWindowToken() == null || !isAttachedToWindow()
@@ -1792,12 +1795,45 @@ final class PlayerOverlay extends FrameLayout {
         boolean landscape = this.landscapeStage || isLandscapeGestureStage();
         boolean full = landscape || this.portraitFullscreen || this.portraitStageFraction >= 0.5f;
         if (full) {
-            if (prefs.getBoolean(PREF_GUIDE_FULLSCREEN, false)) return;
-            showGuide(PlayerVisualGuideView.TYPE_FULLSCREEN, landscape);
+            if (!prefs.getBoolean(PREF_GUIDE_FULLSCREEN, false)) {
+                showCoach(PlayerFullscreenCoachView.PHASE_GENERAL);
+                return;
+            }
+            if (landscape && !prefs.getBoolean(PREF_GUIDE_LANDSCAPE, false)) {
+                showCoach(PlayerFullscreenCoachView.PHASE_LANDSCAPE_SWIPE);
+            }
         } else {
             if (prefs.getBoolean(PREF_GUIDE_EDGE, false)) return;
             showGuide(PlayerVisualGuideView.TYPE_EDGE_SWIPE, false);
         }
+    }
+
+    private void showCoach(int phase) {
+        if (this.activeCoach != null || this.activeGuide != null || this.closing || this.destroyed) return;
+        PlayerFullscreenCoachView coach = new PlayerFullscreenCoachView(getContext(), phase,
+            new PlayerFullscreenCoachView.Listener() {
+                @Override
+                public void onDone(PlayerFullscreenCoachView view) {
+                    handleCoachDismissed(view);
+                }
+            });
+        this.activeCoach = coach;
+        addView(coach, new FrameLayout.LayoutParams(-1, -1));
+        coach.setElevation(NativeTheme.dp(getContext(), 60.0f));
+        bringChildToFront(coach);
+    }
+
+    private void handleCoachDismissed(PlayerFullscreenCoachView coach) {
+        if (coach == null || this.activeCoach != coach) return;
+        this.activeCoach = null;
+        removeView(coach);
+        SharedPreferences prefs = NativeTheme.prefs(getContext());
+        if (coach.getPhase() == PlayerFullscreenCoachView.PHASE_GENERAL) {
+            prefs.edit().putBoolean(PREF_GUIDE_FULLSCREEN, true).apply();
+        } else {
+            prefs.edit().putBoolean(PREF_GUIDE_LANDSCAPE, true).apply();
+        }
+        scheduleGuideCheck(280L);
     }
 
     private void showGuide(int type, boolean landscape) {
@@ -1829,6 +1865,16 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void discardActiveGuide(boolean markSeen) {
+        if (this.activeCoach != null) {
+            PlayerFullscreenCoachView coach = this.activeCoach;
+            this.activeCoach = null;
+            removeView(coach);
+            if (markSeen) {
+                String key = coach.getPhase() == PlayerFullscreenCoachView.PHASE_GENERAL
+                    ? PREF_GUIDE_FULLSCREEN : PREF_GUIDE_LANDSCAPE;
+                NativeTheme.prefs(getContext()).edit().putBoolean(key, true).apply();
+            }
+        }
         if (this.activeGuide == null) return;
         PlayerVisualGuideView guide = this.activeGuide;
         this.activeGuide = null;
@@ -4223,7 +4269,7 @@ final class PlayerOverlay extends FrameLayout {
 
     @Override // android.view.ViewGroup
     public boolean onInterceptTouchEvent(MotionEvent event) {
-        if (this.closing || this.destroyed || this.activeGuide != null) {
+        if (this.closing || this.destroyed || this.activeGuide != null || this.activeCoach != null) {
             return false;
         }
         int action = event.getActionMasked();
@@ -4486,6 +4532,10 @@ final class PlayerOverlay extends FrameLayout {
     boolean handleSystemBack() {
         Log.i("BiBiAgentBack", "player back closing=" + this.closing + " w=" + getWidth() + " h=" + getHeight() + " land=" + this.landscapeStage + " connecting=" + this.connecting + " first=" + this.firstFrameRendered);
         if (this.closing) {
+            return true;
+        }
+        if (this.activeCoach != null) {
+            this.activeCoach.dismiss();
             return true;
         }
         if (this.activeGuide != null) {
