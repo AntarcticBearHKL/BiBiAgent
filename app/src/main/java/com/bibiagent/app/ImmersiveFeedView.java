@@ -762,6 +762,7 @@ final class ImmersiveFeedView extends FrameLayout {
         this.playerView = this.engine.view();
         this.playerView.setClickable(false);
         this.playerView.setFocusable(false);
+        resetPlayerSurfaceLayout();
         this.engine.setFitMode();
         this.engine.player().setRepeatMode(0);
         bindEngine(this.engine);
@@ -891,6 +892,7 @@ final class ImmersiveFeedView extends FrameLayout {
         } else {
             ensureEngine();
         }
+        resetPlayerSurfaceLayout();
         if (this.playerView.getParent() instanceof ViewGroup) {
             ((ViewGroup) this.playerView.getParent()).removeView(this.playerView);
         }
@@ -916,6 +918,33 @@ final class ImmersiveFeedView extends FrameLayout {
         }
         this.engine.load(url, backup, audio, audioBackup, true, false, false, resumeStartMs(item), value);
         revealPlayerAfter(this.engine, page, 360L);
+    }
+
+    private void resetPlayerSurfaceLayout() {
+        if (this.engine == null) {
+            return;
+        }
+        View surface = this.engine.videoSurface();
+        if (surface == null) {
+            return;
+        }
+        ViewGroup.LayoutParams raw = surface.getLayoutParams();
+        if (raw instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
+            if (params.width != -1 || params.height != -1 || params.gravity != 17
+                    || params.leftMargin != 0 || params.topMargin != 0) {
+                params.width = -1;
+                params.height = -1;
+                params.gravity = 17;
+                params.leftMargin = 0;
+                params.topMargin = 0;
+                surface.setLayoutParams(params);
+            }
+        } else if (raw != null && (raw.width != -1 || raw.height != -1)) {
+            raw.width = -1;
+            raw.height = -1;
+            surface.setLayoutParams(raw);
+        }
     }
 
     private void revealPlayerAfter(final VideoEngine target, final ImmersivePageView page, long delay) {
