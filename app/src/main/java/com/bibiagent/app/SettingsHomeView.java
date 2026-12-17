@@ -86,6 +86,8 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
 
         JSONObject settingsAccount();
 
+        void settingsResetTutorials();
+
         void settingsLogin();
 
         void settingsLogout();
@@ -203,6 +205,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             }
         });
         this.tutorialRow = this.list.getChildAt(this.list.getChildCount() - 1);
+        addNavigation("重置教程", "重新开启", new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                SettingsHomeView.this.host.settingsResetTutorials();
+            }
+        });
         this.sideLyingToggle = addToggle("侧躺模式", SideLyingMode.enabled(this.context), new SettingsToggle.OnCheckedChangeListener() {
         final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda3
             @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener

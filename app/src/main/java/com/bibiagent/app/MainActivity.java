@@ -2402,6 +2402,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsResetTutorials() {
+        this.pendingTourKey = "";
+        TutorialSettings.resetAll(this);
+        Toast.makeText(this, "已重置教程：进入各页面时会重新显示引导", Toast.LENGTH_LONG).show();
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
     public void settingsFeedFilterChanged() {
         if (this.feed != null) {
             this.feed.reloadWithFilters();
