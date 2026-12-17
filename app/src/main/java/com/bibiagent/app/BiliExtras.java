@@ -92,15 +92,42 @@ final class BiliExtras {
             out.put("mid", mid);
             out.put("level", level == null ? 0 : level.optInt("current_level", 0));
             out.put("vip", vip != null && vip.optInt("status", 0) == 1);
-            out.put("vipLabel", vip == null ? "" : vip.optString("label", ""));
-            out.put("coins", data == null ? 0 : data.optInt("coins", 0));
+            String vipLabel = "";
+            if (vip != null) {
+                JSONObject labelObj = vip.optJSONObject("label");
+                if (labelObj != null) {
+                    vipLabel = labelObj.optString("text", "");
+                }
+                if (vipLabel.isEmpty()) {
+                    vipLabel = vip.optString("label", "");
+                }
+                if (vipLabel.startsWith("{")) {
+                    vipLabel = "";
+                }
+            }
+            if (vipLabel.isEmpty() && data != null) {
+                vipLabel = data.optString("vip_label", "");
+            }
+            out.put("vipLabel", vipLabel);
+            out.put("coins", data == null ? 0 : data.optLong("money", 0L));
             out.put("sign", data == null ? "" : data.optString("sign", ""));
             if (mid > 0) {
                 try {
-                    JSONObject relation = fetch("https://api.bilibili.com/x/relation/stat?mid=" + mid)
+                    JSONObject stat = fetch("https://api.bilibili.com/x/web-interface/nav/stat").optJSONObject("data");
+                    if (stat == null) {
+                        stat = fetch("https://api.bilibili.com/x/relation/stat?vmid=" + mid).optJSONObject("data");
+                    }
+                    out.put("follower", stat == null ? 0 : stat.optLong("follower", 0));
+                    out.put("following", stat == null ? 0 : stat.optLong("following", 0));
+                } catch (Throwable ignored) {}
+                try {
+                    JSONObject cardData = fetch("https://api.bilibili.com/x/web-interface/card?mid=" + mid + "&photo=false")
                         .optJSONObject("data");
-                    out.put("follower", relation == null ? 0 : relation.optLong("follower", 0));
-                    out.put("following", relation == null ? 0 : relation.optLong("following", 0));
+                    JSONObject card = cardData == null ? null : cardData.optJSONObject("card");
+                    String sign = card == null ? "" : card.optString("sign", "");
+                    if (!sign.isEmpty() && !"-".equals(sign)) {
+                        out.put("sign", sign);
+                    }
                 } catch (Throwable ignored) {}
             }
         } catch (Throwable error) {

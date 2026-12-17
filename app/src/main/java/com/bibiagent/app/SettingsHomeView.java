@@ -10,6 +10,8 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.view.MotionEvent;
 import android.view.View;
@@ -24,10 +26,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.media3.extractor.metadata.dvbsi.AppInfoTableDecoder;
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.json.JSONObject;
 
 /* JADX INFO: loaded from: classes3.dex */
 final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listener {
@@ -47,6 +52,16 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private TextView qualityValue;
     private final int[] qualityValues;
     private final ScrollView scroll;
+    private final Handler accountMain = new Handler(Looper.getMainLooper());
+    private JSONObject accountInfo;
+    private long accountLoadedAt;
+    private int accountGeneration;
+    private boolean accountLoadFailed;
+    private ImageView accountAvatar;
+    private TextView accountName;
+    private TextView accountMeta;
+    private TextView accountStats;
+    private TextView accountSign;
     private boolean sectionAnimating;
     private int section = -1;
     private int buildingSection = -1;
@@ -68,6 +83,8 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         void settingsStoryModeChanged();
 
         boolean settingsLoggedIn();
+
+        JSONObject settingsAccount();
 
         void settingsLogin();
 
@@ -114,7 +131,13 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     }
 
     void refreshAccountState() {
+        this.accountInfo = null;
+        this.accountLoadedAt = 0L;
+        this.accountGeneration++;
         rebuild();
+        if (this.section == 6) {
+            loadAccount(false);
+        }
     }
 
     @Override // android.view.ViewGroup, android.view.View
@@ -369,6 +392,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             }
         });
         addSection("账号");
+        addAccountCard();
         addLogout();
         addSection("更新");
         addInfo("当前版本", UpdateManager.currentVersion(this.context));
@@ -506,6 +530,9 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         this.section = target;
         this.scroll.scrollTo(0, 0);
         rebuild();
+        if (target == 6) {
+            loadAccount(false);
+        }
     }
 
     boolean handleBack() {
@@ -818,6 +845,177 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         float raw2 = Math.max(min, Math.min(max, raw));
         bar.setValueText((String) format.apply(Float.valueOf(raw2)));
         setter.accept(Float.valueOf(raw2));
+    }
+
+    private void addAccountCard() {
+        LinearLayout card = new LinearLayout(this.context);
+        card.setOrientation(0);
+        card.setGravity(16);
+        card.setPadding(dp(12.0f), dp(12.0f), dp(12.0f), dp(12.0f));
+        card.setBackground(NativeTheme.rounded(NativeTheme.surface(this.context), dp(16.0f)));
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
+        cardParams.topMargin = dp(2.0f);
+        cardParams.bottomMargin = dp(6.0f);
+        cardParams.leftMargin = dp(4.0f);
+        cardParams.rightMargin = dp(4.0f);
+        this.list.addView(card, cardParams);
+        this.accountAvatar = new ImageView(this.context);
+        this.accountAvatar.setBackground(NativeTheme.circle(NativeTheme.tertiary(this.context)));
+        this.accountAvatar.setClipToOutline(true);
+        card.addView(this.accountAvatar, new LinearLayout.LayoutParams(dp(56.0f), dp(56.0f)));
+        LinearLayout texts = new LinearLayout(this.context);
+        texts.setOrientation(1);
+        LinearLayout.LayoutParams textsParams = new LinearLayout.LayoutParams(0, -2, 1.0f);
+        textsParams.leftMargin = dp(12.0f);
+        card.addView(texts, textsParams);
+        this.accountName = new TextView(this.context);
+        this.accountName.setTextSize(2, 16.0f);
+        this.accountName.setTypeface(NativeTheme.boldTypeface());
+        this.accountName.setTextColor(NativeTheme.foreground(this.context));
+        this.accountName.setSingleLine(true);
+        this.accountName.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(this.accountName, new LinearLayout.LayoutParams(-1, -2));
+        this.accountMeta = new TextView(this.context);
+        this.accountMeta.setTextSize(2, 12.0f);
+        this.accountMeta.setTextColor(NativeTheme.secondary(this.context));
+        this.accountMeta.setSingleLine(true);
+        this.accountMeta.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(-1, -2);
+        metaParams.topMargin = dp(3.0f);
+        texts.addView(this.accountMeta, metaParams);
+        this.accountStats = new TextView(this.context);
+        this.accountStats.setTextSize(2, 12.0f);
+        this.accountStats.setTextColor(NativeTheme.secondary(this.context));
+        this.accountStats.setSingleLine(true);
+        this.accountStats.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams statsParams = new LinearLayout.LayoutParams(-1, -2);
+        statsParams.topMargin = dp(2.0f);
+        texts.addView(this.accountStats, statsParams);
+        this.accountSign = new TextView(this.context);
+        this.accountSign.setTextSize(2, 12.0f);
+        this.accountSign.setTextColor(NativeTheme.secondary(this.context));
+        this.accountSign.setMaxLines(2);
+        this.accountSign.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams signParams = new LinearLayout.LayoutParams(-1, -2);
+        signParams.topMargin = dp(2.0f);
+        texts.addView(this.accountSign, signParams);
+        renderAccount();
+    }
+
+    private void loadAccount(boolean reset) {
+        if (!this.host.settingsLoggedIn()) {
+            this.accountInfo = null;
+            this.accountLoadedAt = 0L;
+            this.accountLoadFailed = false;
+            this.accountGeneration++;
+            renderAccount();
+            return;
+        }
+        if (reset) {
+            this.accountInfo = null;
+            this.accountLoadedAt = 0L;
+        }
+        final boolean hadInfo = this.accountInfo != null;
+        this.accountLoadFailed = false;
+        if (!hadInfo) {
+            renderAccount();
+        }
+        final int generation = ++this.accountGeneration;
+        new Thread(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                final JSONObject result = SettingsHomeView.this.host.settingsAccount();
+                SettingsHomeView.this.accountMain.post(new Runnable() {
+                    @Override // java.lang.Runnable
+                    public void run() {
+                        if (generation != SettingsHomeView.this.accountGeneration) {
+                            return;
+                        }
+                        if (result != null && result.optBoolean("ok", false)) {
+                            SettingsHomeView.this.accountInfo = result;
+                            SettingsHomeView.this.accountLoadedAt = System.currentTimeMillis();
+                            SettingsHomeView.this.accountLoadFailed = false;
+                        } else if (SettingsHomeView.this.accountInfo == null) {
+                            SettingsHomeView.this.accountLoadFailed = true;
+                        }
+                        SettingsHomeView.this.renderAccount();
+                    }
+                });
+            }
+        }, "settings-account").start();
+    }
+
+    private void renderAccount() {
+        if (this.accountAvatar == null || this.accountName == null || this.accountMeta == null
+                || this.accountStats == null || this.accountSign == null) {
+            return;
+        }
+        if (!this.host.settingsLoggedIn()) {
+            this.accountAvatar.setImageResource(android.R.drawable.sym_def_app_icon);
+            this.accountName.setText("未登录");
+            this.accountMeta.setText("登录后查看账号信息");
+            this.accountStats.setVisibility(8);
+            this.accountSign.setVisibility(8);
+            return;
+        }
+        JSONObject info = this.accountInfo;
+        if (info == null) {
+            this.accountAvatar.setImageResource(android.R.drawable.sym_def_app_icon);
+            this.accountName.setText("B 站账号");
+            this.accountMeta.setText(this.accountLoadFailed ? "账号信息加载失败" : "正在加载账号信息…");
+            this.accountStats.setVisibility(8);
+            this.accountSign.setVisibility(8);
+            return;
+        }
+        if (!info.optBoolean("loggedIn", false)) {
+            this.accountAvatar.setImageResource(android.R.drawable.sym_def_app_icon);
+            String name = info.optString("name", "");
+            this.accountName.setText(name.isEmpty() ? "B 站账号" : name);
+            this.accountMeta.setText(info.optBoolean("ok", false) ? "登录状态已失效，请重新登录" : "账号信息加载失败");
+            this.accountStats.setVisibility(8);
+            this.accountSign.setVisibility(8);
+            return;
+        }
+        String name = info.optString("name", "");
+        this.accountName.setText(name.isEmpty() ? "B 站账号" : name);
+        String face = info.optString("face", "");
+        if (face.isEmpty()) {
+            this.accountAvatar.setImageResource(android.R.drawable.sym_def_app_icon);
+        } else {
+            Glide.with(this.context).load(face).transform(new CircleCrop()).into(this.accountAvatar);
+        }
+        long mid = info.optLong("mid", 0L);
+        int level = info.optInt("level", 0);
+        boolean vip = info.optBoolean("vip", false);
+        String vipLabel = info.optString("vipLabel", "");
+        StringBuilder meta = new StringBuilder();
+        if (mid > 0) {
+            meta.append("UID ").append(mid);
+        }
+        if (level > 0) {
+            if (meta.length() > 0) {
+                meta.append(" · ");
+            }
+            meta.append("Lv").append(level);
+        }
+        if (vip) {
+            if (meta.length() > 0) {
+                meta.append(" · ");
+            }
+            meta.append(vipLabel.isEmpty() ? "大会员" : vipLabel);
+        }
+        this.accountMeta.setText(meta.length() == 0 ? "已登录" : meta.toString());
+        this.accountStats.setVisibility(0);
+        this.accountStats.setText("硬币 " + NativeTheme.count(info.optLong("coins", 0L))
+                + "  ·  关注 " + NativeTheme.count(info.optLong("following", 0L))
+                + "  ·  粉丝 " + NativeTheme.count(info.optLong("follower", 0L)));
+        String sign = info.optString("sign", "");
+        if (sign.isEmpty()) {
+            this.accountSign.setVisibility(8);
+        } else {
+            this.accountSign.setVisibility(0);
+            this.accountSign.setText(sign);
+        }
     }
 
     private void addLogout() {

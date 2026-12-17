@@ -43,6 +43,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
+import org.json.JSONObject;
 
 /* JADX INFO: loaded from: classes3.dex */
 public final class MainActivity extends Activity implements FeedView.Host, MyView.Host, SettingsHomeView.Host, SideLyingMode.Listener {
@@ -2107,6 +2108,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     @Override // com.bibiagent.app.SettingsHomeView.Host
     public boolean settingsLoggedIn() {
         return this.cookies.loggedIn();
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public JSONObject settingsAccount() {
+        return this.extras == null ? null : this.extras.account();
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
