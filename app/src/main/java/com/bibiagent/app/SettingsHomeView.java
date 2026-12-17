@@ -19,6 +19,7 @@ import android.view.ViewPropertyAnimator;
 import android.view.Window;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -39,7 +40,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private final Context context;
     private final FrameLayout contentHost;
     private ImageView transitionLayer;
-    private TextView equalizerValue;
     private TextView cacheValue;
     private Dialog drawer;
     private final Host host;
@@ -257,12 +257,31 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         });
         addSection("音效");
         final AudioFxController audioFx = AudioFxController.get(this.context);
+        final EqCurveView eqCurve = new EqCurveView(this.context);
+        final LinearLayout eqChips = new LinearLayout(this.context);
+        eqCurve.setGains(audioFx.gains());
+        eqCurve.setOnGainChanged(new EqCurveView.OnGainChanged() {
+            @Override // com.bibiagent.app.EqCurveView.OnGainChanged
+            public void onGainChanged(int index, float value) {
+                audioFx.setGain(index, value);
+                updateEqualizerChips(eqChips, audioFx, eqCurve);
+            }
+        });
+        final LinearLayout eqCard = buildEqualizerCard(audioFx, eqCurve, eqChips);
+        eqCard.setAlpha(audioFx.isEnabled() ? 1.0f : 0.45f);
         addToggle("启用音效", audioFx.isEnabled(), new SettingsToggle.OnCheckedChangeListener() {
             @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
             public void onCheckedChanged(SettingsToggle button, boolean checked) {
                 audioFx.setEnabled(checked);
+                eqCard.setAlpha(checked ? 1.0f : 0.45f);
             }
         });
+        LinearLayout.LayoutParams eqParams = new LinearLayout.LayoutParams(-1, -2);
+        eqParams.leftMargin = dp(4.0f);
+        eqParams.rightMargin = dp(4.0f);
+        eqParams.topMargin = dp(8.0f);
+        eqParams.bottomMargin = dp(6.0f);
+        this.list.addView(eqCard, eqParams);
         final SettingsBarSlider unifyStrength = new SettingsBarSlider(this.context);
         unifyStrength.configure("音量统一强度", audioPercent(audioFx.unifyStrength()), audioFx.unifyStrength());
         unifyStrength.setPalette(0x3360A5FA, NativeTheme.navBlue(this.context), NativeTheme.secondary(this.context));
@@ -449,12 +468,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         this.appearanceRow = addCategory("外观", 0);
         addCategory("播放", 1);
         addCategory("音效", 2);
-        this.equalizerValue = addRootNavigation("均衡器", AudioFxController.get(this.context).equalizerSummary(), new Runnable() {
-            @Override // java.lang.Runnable
-            public void run() {
-                SettingsHomeView.this.showEqualizer();
-            }
-        });
         addCategory("存储", 3);
         addCategory("播放列表", 4);
         addCategory("弹幕", 5);
@@ -488,38 +501,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         params.bottomMargin = dp(4.0f);
         this.list.addView(row, params);
         return row;
-    }
-
-    private TextView addRootNavigation(String title, String value, final Runnable action) {
-        LinearLayout row = row();
-        TextView titleView = new TextView(this.context);
-        titleView.setText(title);
-        titleView.setTextSize(2, 16.0f);
-        titleView.setTypeface(NativeTheme.titleTypeface());
-        titleView.setTextColor(NativeTheme.foreground(this.context));
-        titleView.setMaxLines(1);
-        row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        TextView valueView = valueView(value);
-        LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(-2, -2);
-        valueParams.rightMargin = dp(4.0f);
-        row.addView(valueView, valueParams);
-        TextView chevron = new TextView(this.context);
-        chevron.setText("›");
-        chevron.setTextSize(2, 15.0f);
-        chevron.setTextColor(NativeTheme.tertiary(this.context));
-        chevron.setGravity(17);
-        row.addView(chevron, new LinearLayout.LayoutParams(dp(24.0f), -1));
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override // android.view.View.OnClickListener
-            public void onClick(View view) {
-                Haptics.tap(view);
-                action.run();
-            }
-        });
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(56.0f));
-        params.bottomMargin = dp(4.0f);
-        this.list.addView(row, params);
-        return valueView;
     }
 
     View tourAnchor() {
@@ -676,13 +657,96 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         this.scroll.scrollTo(0, keepY);
     }
 
-    private void showEqualizer() {
-        AudioFxPanel.showEqualizer(this.context, new Runnable() {
-            @Override // java.lang.Runnable
-            public final void run() {
-                SettingsHomeView.this.rebuild();
+    private LinearLayout buildEqualizerCard(final AudioFxController fx, final EqCurveView curve, final LinearLayout chips) {
+        LinearLayout card = new LinearLayout(this.context);
+        card.setOrientation(1);
+        card.setPadding(dp(12.0f), dp(12.0f), dp(12.0f), dp(12.0f));
+        GradientDrawable background = NativeTheme.rounded(NativeTheme.surface(this.context), dp(16.0f));
+        background.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(this.context));
+        card.setBackground(background);
+        TextView title = new TextView(this.context);
+        title.setText("均衡器");
+        title.setTextSize(2, 15.0f);
+        title.setTypeface(NativeTheme.titleTypeface());
+        title.setTextColor(NativeTheme.foreground(this.context));
+        card.addView(title, new LinearLayout.LayoutParams(-1, -2));
+        TextView subtitle = new TextView(this.context);
+        subtitle.setText("DynamicsProcessing 10 段管线");
+        subtitle.setTextSize(2, 11.0f);
+        subtitle.setTypeface(NativeTheme.bodyTypeface());
+        subtitle.setTextColor(NativeTheme.secondary(this.context));
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(-1, -2);
+        subtitleParams.topMargin = dp(2.0f);
+        card.addView(subtitle, subtitleParams);
+        LinearLayout.LayoutParams curveParams = new LinearLayout.LayoutParams(-1, dp(210.0f));
+        curveParams.topMargin = dp(8.0f);
+        card.addView(curve, curveParams);
+        TextView hint = new TextView(this.context);
+        hint.setText("拖动节点调节频段");
+        hint.setTextSize(2, 11.0f);
+        hint.setTypeface(NativeTheme.bodyTypeface());
+        hint.setTextColor(NativeTheme.secondary(this.context));
+        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
+        hintParams.topMargin = dp(4.0f);
+        card.addView(hint, hintParams);
+        HorizontalScrollView scroller = new HorizontalScrollView(this.context);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setOverScrollMode(2);
+        chips.setOrientation(0);
+        chips.setPadding(0, dp(6.0f), 0, 0);
+        scroller.addView(chips, new FrameLayout.LayoutParams(-2, -2));
+        card.addView(scroller, new LinearLayout.LayoutParams(-1, -2));
+        TextView reset = new TextView(this.context);
+        reset.setText("恢复均衡器默认");
+        reset.setTextSize(2, 13.0f);
+        reset.setTypeface(NativeTheme.titleTypeface());
+        reset.setTextColor(NativeTheme.navBlue(this.context));
+        reset.setGravity(17);
+        reset.setPadding(0, dp(10.0f), 0, dp(2.0f));
+        reset.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                fx.resetEqualizer();
+                curve.setGains(fx.gains());
+                updateEqualizerChips(chips, fx, curve);
             }
         });
+        card.addView(reset, new LinearLayout.LayoutParams(-1, -2));
+        updateEqualizerChips(chips, fx, curve);
+        return card;
+    }
+
+    private void updateEqualizerChips(final LinearLayout chips, final AudioFxController fx, final EqCurveView curve) {
+        chips.removeAllViews();
+        int selected = fx.preset();
+        for (int i = 0; i < AudioFxController.PRESET_NAMES.length; i++) {
+            final int index = i;
+            TextView chip = new TextView(this.context);
+            chip.setText(AudioFxController.PRESET_NAMES[i]);
+            chip.setTextSize(2, 11.0f);
+            chip.setTypeface(NativeTheme.bodyTypeface());
+            chip.setGravity(17);
+            chip.setPadding(dp(12.0f), dp(7.0f), dp(12.0f), dp(7.0f));
+            GradientDrawable background = NativeTheme.rounded(
+                    i == selected ? NativeTheme.navBlue(this.context) : NativeTheme.navSoft(this.context),
+                    dp(14.0f));
+            background.setStroke(Math.max(1, dp(0.5f)), i == selected ? 0x00000000 : NativeTheme.hairline(this.context));
+            chip.setBackground(background);
+            chip.setTextColor(i == selected ? 0xFFFFFFFF : NativeTheme.foreground(this.context));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override // android.view.View.OnClickListener
+                public void onClick(View view) {
+                    Haptics.tap(view);
+                    fx.setPreset(index);
+                    curve.setGains(fx.gains());
+                    updateEqualizerChips(chips, fx, curve);
+                }
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+            params.rightMargin = dp(7.0f);
+            chips.addView(chip, params);
+        }
     }
 
     private void addSettingsSlider(SettingsBarSlider bar) {

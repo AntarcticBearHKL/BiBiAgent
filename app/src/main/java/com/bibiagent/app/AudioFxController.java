@@ -249,13 +249,6 @@ final class AudioFxController {
         return this.unify ? name + " · 统一" : name;
     }
 
-    synchronized String equalizerSummary() {
-        if (!this.enabled) {
-            return "关闭";
-        }
-        return this.preset >= 0 && this.preset < PRESET_NAMES.length ? PRESET_NAMES[this.preset] : "自定义";
-    }
-
     /* Frequency response in dB for the UI curve; log-frequency interpolation. */
     synchronized float[] response(float[] frequencies) {
         float[] out = new float[frequencies.length];
