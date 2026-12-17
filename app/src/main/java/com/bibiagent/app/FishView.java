@@ -108,7 +108,6 @@ final class FishView extends FrameLayout {
     private final TextView sendButton;
     private final EditText composer;
     private final View headerBar;
-    private DotView statusDot;
     private TextView usageView;
 
     // Pages / overlays
@@ -125,12 +124,14 @@ final class FishView extends FrameLayout {
 
     // Rendering state
     private final Map<String, RowHolder> rows = new HashMap<>();
-    // Every reply / thinking / tool row starts folded; ids here are the rows the user opened.
+    // Fold keys: "r:<turn>" top-level reply, "t:<turn>" thinking/tool section,
+    // and plain error step ids. Replies are auto-folded per latest turn.
     private final Set<String> expanded = new HashSet<>();
     private final LruCache<String, Bitmap> bitmaps = new LruCache<>(24);
     private View welcomeView;
     private TextView waitingView;
     private String renderedChatId = "";
+    private String latestReplyAnchor = "";
     private boolean historyOpen;
     private boolean stick = true;
     private boolean renderScheduled;
@@ -157,6 +158,14 @@ final class FishView extends FrameLayout {
     private static final class RowHolder {
         View view;
         String signature;
+    }
+
+    private static final class RenderItem {
+        String key = "";
+        String kind = "";
+        String anchor = "";
+        AgentModels.Step step;
+        final List<AgentModels.Step> steps = new ArrayList<>();
     }
 
     /** Small filled circle used for header / fold status dots. */
@@ -279,7 +288,7 @@ final class FishView extends FrameLayout {
         composerRow.addView(plus, plusParams);
 
         this.composer = new EditText(context);
-        composer.setHint("给 Agent 发消息…");
+        composer.setHint("给 AI 发消息…");
         composer.setHintTextColor(NativeTheme.tertiary(context));
         composer.setTextColor(NativeTheme.foreground(context));
         composer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
@@ -351,41 +360,17 @@ final class FishView extends FrameLayout {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(6), 0, dp(6), 0);
+        row.setPadding(dp(14), 0, dp(6), 0);
         bar.addView(row, new LinearLayout.LayoutParams(-1, dp(52)));
-
-        ImageButton back = iconButton(R.drawable.ic_back, "返回", new OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                Haptics.tap(view);
-                if (!handleBack()) host.onClose();
-            }
-        });
-        row.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
-
-        this.statusDot = new DotView(context, 4f);
-        statusDot.setDotColor(NativeTheme.tertiary(context));
-        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(14), dp(20));
-        dotParams.leftMargin = dp(2);
-        row.addView(statusDot, dotParams);
-
-        TextView brand = new TextView(context);
-        brand.setText("Agent");
-        brand.setTextColor(NativeTheme.foreground(context));
-        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
-        brand.setTypeface(NativeTheme.titleTypeface());
-        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(-2, -2);
-        brandParams.leftMargin = dp(2);
-        row.addView(brand, brandParams);
 
         this.usageView = new TextView(context);
         usageView.setTextColor(NativeTheme.secondary(context));
-        usageView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        usageView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         usageView.setTypeface(NativeTheme.bodyTypeface());
-        usageView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        usageView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         usageView.setSingleLine(true);
         usageView.setEllipsize(TextUtils.TruncateAt.END);
-        usageView.setPadding(dp(8), 0, dp(4), 0);
+        usageView.setPadding(0, 0, dp(4), 0);
         usageView.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -417,7 +402,7 @@ final class FishView extends FrameLayout {
             public void onClick(View view) {
                 Haptics.tap(view);
                 if (engine.isBusy()) {
-                    Toast.makeText(context, "Agent 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 engine.newChat();
@@ -427,7 +412,7 @@ final class FishView extends FrameLayout {
         });
         row.addView(newChat, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
-        ImageButton settings = iconButton(R.drawable.ic_nav_settings, "Agent 设置", new OnClickListener() {
+        ImageButton settings = iconButton(R.drawable.ic_nav_settings, "AI 设置", new OnClickListener() {
             @Override
             public void onClick(View view) {
                 Haptics.tap(view);
@@ -674,7 +659,7 @@ final class FishView extends FrameLayout {
                 public void onClick(View view) {
                     if (quickMenu != null) quickMenu.dismiss();
                     if (engine.isBusy()) {
-                        Toast.makeText(context, "Agent 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     composer.setText(prompt);
@@ -756,7 +741,7 @@ final class FishView extends FrameLayout {
             @Override
             public void onClick(View view) {
                 if (engine.isBusy()) {
-                    Toast.makeText(context, "Agent 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 engine.newChat();
@@ -773,7 +758,7 @@ final class FishView extends FrameLayout {
             @Override
             public void onClick(View view) {
                 if (engine.isBusy()) {
-                    Toast.makeText(context, "Agent 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 long now = System.currentTimeMillis();
@@ -916,7 +901,7 @@ final class FishView extends FrameLayout {
                 @Override
                 public void onClick(View view) {
                     if (busy) {
-                        Toast.makeText(context, "Agent 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     if (deleteConfirmId.equals(chat.id)) return;
@@ -1024,6 +1009,7 @@ final class FishView extends FrameLayout {
             renderedChatId = snap.chatId;
             rows.clear();
             expanded.clear();
+            latestReplyAnchor = "";
             welcomeView = null;
             waitingView = null;
             threadStack.removeAllViews();
@@ -1037,18 +1023,13 @@ final class FishView extends FrameLayout {
     }
 
     private void updateHeader(AgentModels.Snapshot snap) {
-        int dot;
-        if (snap.busy) dot = NativeTheme.BLUE;
-        else if ("error".equals(snap.state)) dot = COLOR_ERR;
-        else dot = COLOR_OK;
-        statusDot.setDotColor(dot);
         long total = snap.tokensIn + snap.tokensOut;
         if (total > 0 || snap.modelMs > 0) {
-            usageView.setText(AgentModels.usageDuration(snap.modelMs) + " · "
-                + AgentModels.formatCount(total) + " tok · ¥"
-                + String.format(Locale.US, "%.4f", snap.costCny));
+            usageView.setText("成本 ¥" + String.format(Locale.US, "%.4f", snap.costCny)
+                + " · " + AgentModels.formatCount(total) + " tok · "
+                + AgentModels.usageDuration(snap.modelMs));
         } else {
-            usageView.setText("");
+            usageView.setText("成本 ¥0.0000");
         }
     }
 
@@ -1068,18 +1049,32 @@ final class FishView extends FrameLayout {
             if (welcomeView.getParent() == threadStack) threadStack.removeView(welcomeView);
             welcomeView = null;
         }
+        List<RenderItem> items = buildRenderItems(steps);
+        String latestAnchor = "";
+        for (RenderItem item : items) {
+            if ("reply".equals(item.kind)) latestAnchor = item.anchor;
+        }
+        if (!latestAnchor.isEmpty() && !latestAnchor.equals(latestReplyAnchor)) {
+            Iterator<String> expandedIterator = expanded.iterator();
+            while (expandedIterator.hasNext()) {
+                String key = expandedIterator.next();
+                if (key != null && key.startsWith("r:")) expandedIterator.remove();
+            }
+            expanded.add("r:" + latestAnchor);
+            latestReplyAnchor = latestAnchor;
+        }
         boolean orderOk = true;
         int expected = 0;
         Set<String> alive = new HashSet<>();
-        for (int i = 0; i < steps.size(); i += 1) {
-            AgentModels.Step step = steps.get(i);
-            if (step == null) continue;
-            alive.add(step.id);
-            boolean open = expanded.contains(step.id);
-            String signature = stepSignature(step, open);
-            RowHolder holder = rows.get(step.id);
+        for (int i = 0; i < items.size(); i += 1) {
+            RenderItem item = items.get(i);
+            alive.add(item.key);
+            boolean replyOpen = "reply".equals(item.kind) && expanded.contains("r:" + item.anchor);
+            boolean traceOpen = "reply".equals(item.kind) && expanded.contains("t:" + item.anchor);
+            String signature = itemSignature(item, replyOpen, traceOpen);
+            RowHolder holder = rows.get(item.key);
             if (holder == null || !signature.equals(holder.signature)) {
-                View built = buildStepRow(step, open);
+                View built = buildRenderItem(item, replyOpen, traceOpen);
                 if (holder != null && holder.view.getParent() == threadStack) {
                     int index = threadStack.indexOfChild(holder.view);
                     threadStack.removeViewAt(index);
@@ -1090,7 +1085,7 @@ final class FishView extends FrameLayout {
                 holder = new RowHolder();
                 holder.view = built;
                 holder.signature = signature;
-                rows.put(step.id, holder);
+                rows.put(item.key, holder);
             }
             if (expected < threadStack.getChildCount() && threadStack.getChildAt(expected) == holder.view) {
                 expected += 1;
@@ -1109,13 +1104,7 @@ final class FishView extends FrameLayout {
             }
         }
         if (!orderOk) {
-            reorderRows(steps);
-            expected = threadStack.getChildCount();
-            for (AgentModels.Step step : steps) {
-                if (step == null) continue;
-                RowHolder holder = rows.get(step.id);
-                if (holder != null && holder.view.getParent() == threadStack) expected = 0;
-            }
+            reorderRows(items);
         }
         // Waiting footer while busy and no live streaming block is running.
         boolean hasLive = false;
@@ -1147,6 +1136,51 @@ final class FishView extends FrameLayout {
         }
     }
 
+    private List<RenderItem> buildRenderItems(List<AgentModels.Step> steps) {
+        List<RenderItem> items = new ArrayList<>();
+        String anchor = "";
+        RenderItem reply = null;
+        for (AgentModels.Step step : steps) {
+            if (step == null) continue;
+            String kind = step.kind == null ? "" : step.kind;
+            if ("user".equals(kind)) {
+                reply = null;
+                anchor = step.id == null ? "" : step.id;
+                RenderItem item = new RenderItem();
+                item.key = "user:" + anchor;
+                item.kind = "user";
+                item.step = step;
+                items.add(item);
+            } else if ("error".equals(kind)) {
+                reply = null;
+                String errorId = step.id == null ? String.valueOf(items.size()) : step.id;
+                anchor = "err:" + errorId;
+                RenderItem item = new RenderItem();
+                item.key = "error:" + errorId;
+                item.kind = "error";
+                item.step = step;
+                items.add(item);
+            } else {
+                if (reply == null) {
+                    reply = new RenderItem();
+                    reply.kind = "reply";
+                    reply.anchor = anchor.isEmpty()
+                        ? "start:" + (step.id == null ? items.size() : step.id) : anchor;
+                    reply.key = "reply:" + reply.anchor;
+                    items.add(reply);
+                }
+                reply.steps.add(step);
+            }
+        }
+        return items;
+    }
+
+    private View buildRenderItem(RenderItem item, boolean replyOpen, boolean traceOpen) {
+        if ("user".equals(item.kind)) return buildUserRow(item.step);
+        if ("error".equals(item.kind)) return buildErrorRow(item.step);
+        return buildReplyGroup(item, replyOpen, traceOpen);
+    }
+
     private void removeAllRowViews() {
         if (waitingView != null && waitingView.getParent() == threadStack) threadStack.removeView(waitingView);
         for (RowHolder holder : rows.values()) {
@@ -1155,19 +1189,33 @@ final class FishView extends FrameLayout {
         rows.clear();
     }
 
-    private void reorderRows(List<AgentModels.Step> steps) {
+    private void reorderRows(List<RenderItem> items) {
         if (waitingView != null && waitingView.getParent() == threadStack) threadStack.removeView(waitingView);
         for (RowHolder holder : rows.values()) {
             if (holder.view != null && holder.view.getParent() == threadStack) threadStack.removeView(holder.view);
         }
-        for (AgentModels.Step step : steps) {
-            if (step == null) continue;
-            RowHolder holder = rows.get(step.id);
+        for (RenderItem item : items) {
+            RowHolder holder = rows.get(item.key);
             if (holder != null && holder.view.getParent() == null) {
                 threadStack.addView(holder.view);
             }
         }
         if (waitingView != null) threadStack.addView(waitingView, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private String itemSignature(RenderItem item, boolean replyOpen, boolean traceOpen) {
+        StringBuilder out = new StringBuilder();
+        out.append(item.key).append('|').append(item.kind);
+        if ("user".equals(item.kind) || "error".equals(item.kind)) {
+            if ("error".equals(item.kind)) out.append('|').append(expanded.contains(item.step.id));
+            out.append('|').append(stepSignature(item.step, false));
+        } else {
+            out.append('|').append(replyOpen).append('|').append(traceOpen);
+            for (AgentModels.Step step : item.steps) {
+                if (step != null) out.append('|').append(stepSignature(step, false));
+            }
+        }
+        return out.toString();
     }
 
     private String stepSignature(AgentModels.Step step, boolean open) {
@@ -1197,7 +1245,7 @@ final class FishView extends FrameLayout {
         box.setPadding(dp(8), dp(42), dp(8), dp(16));
 
         TextView title = new TextView(context);
-        title.setText("和 Agent 说点什么");
+        title.setText("和 AI 说点什么");
         title.setTextColor(NativeTheme.foreground(context));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
         title.setTypeface(NativeTheme.titleTypeface());
@@ -1285,14 +1333,6 @@ final class FishView extends FrameLayout {
     }
 
     // ---------------------------------------------------------- row builders
-
-    private View buildStepRow(AgentModels.Step step, boolean open) {
-        String kind = step.kind == null ? "" : step.kind;
-        if ("user".equals(kind)) return buildUserRow(step);
-        if ("assistant".equals(kind)) return buildReplyRow(step, open);
-        if ("error".equals(kind)) return buildErrorRow(step);
-        return buildTraceRow(step, open, kind);
-    }
 
     private View buildUserRow(AgentModels.Step step) {
         LinearLayout wrapper = new LinearLayout(context);
@@ -1398,13 +1438,43 @@ final class FishView extends FrameLayout {
         return header;
     }
 
-    private LinearLayout buildReplyRow(AgentModels.Step step, boolean open) {
+    private void toggleFold(String key) {
+        stick = false;
+        if (expanded.contains(key)) expanded.remove(key);
+        else expanded.add(key);
+        scheduleRender();
+    }
+
+    private LinearLayout buildReplyGroup(final RenderItem item, boolean replyOpen, boolean traceOpen) {
         LinearLayout wrapper = new LinearLayout(context);
         wrapper.setOrientation(LinearLayout.VERTICAL);
         wrapper.setPadding(0, dp(2), 0, dp(2));
-        boolean running = "running".equals(step.state);
-        String text = step.thinking != null && !step.thinking.isEmpty() ? step.thinking : (step.detail == null ? "" : step.detail);
+        AgentModels.Step finalReply = null;
+        int finalIndex = -1;
+        for (int i = item.steps.size() - 1; i >= 0; i -= 1) {
+            AgentModels.Step step = item.steps.get(i);
+            if (step != null && "assistant".equals(step.kind)) {
+                finalReply = step;
+                finalIndex = i;
+                break;
+            }
+        }
+        List<AgentModels.Step> traceSteps = new ArrayList<>();
+        boolean running = false;
+        long totalMs = 0;
+        for (int i = 0; i < item.steps.size(); i += 1) {
+            AgentModels.Step step = item.steps.get(i);
+            if (step == null) continue;
+            if ("running".equals(step.state)) running = true;
+            if (step.ms > 0) totalMs += step.ms;
+            if (i != finalIndex) traceSteps.add(step);
+        }
+        String text = finalReply == null ? ""
+            : (finalReply.thinking != null && !finalReply.thinking.isEmpty()
+                ? finalReply.thinking : (finalReply.detail == null ? "" : finalReply.detail));
         String trimmed = text.trim();
+        boolean finalRunning = finalReply != null && "running".equals(finalReply.state);
+
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -1415,44 +1485,100 @@ final class FishView extends FrameLayout {
             @Override
             public void onClick(View view) {
                 Haptics.tap(view);
-                stick = false;
-                if (expanded.contains(step.id)) expanded.remove(step.id);
-                else expanded.add(step.id);
-                scheduleRender();
+                toggleFold("r:" + item.anchor);
             }
         });
-        DotView dot = new DotView(context, 3.5f);
-        dot.setDotColor(running ? NativeTheme.BLUE : NativeTheme.tertiary(context));
-        header.addView(dot, new LinearLayout.LayoutParams(dp(14), dp(20)));
-        header.addView(headerText("Agent", 12f, NativeTheme.foreground(context), true));
+        header.addView(headerText("回复", 12f, NativeTheme.foreground(context), true));
         if (running) {
             TextView state = headerText("正在生成", 11f, NativeTheme.BLUE, false);
             LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(-2, -2);
             stateParams.leftMargin = dp(6);
             header.addView(state, stateParams);
         }
-        TextView chars = headerText(trimmed.length() + " 字符", 11f, NativeTheme.tertiary(context), false);
-        LinearLayout.LayoutParams charsParams = new LinearLayout.LayoutParams(-2, -2);
-        charsParams.leftMargin = dp(6);
-        header.addView(chars, charsParams);
+        if (!trimmed.isEmpty()) {
+            TextView chars = headerText(trimmed.length() + " 字符", 11f, NativeTheme.tertiary(context), false);
+            LinearLayout.LayoutParams charsParams = new LinearLayout.LayoutParams(-2, -2);
+            charsParams.leftMargin = dp(6);
+            header.addView(chars, charsParams);
+        }
         header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
-        if (step.ms > 0) {
-            TextView timing = headerText(AgentModels.formatMs(step.ms), 11f, NativeTheme.tertiary(context), false);
+        if (totalMs > 0) {
+            TextView timing = headerText(AgentModels.formatMs(totalMs), 11f, NativeTheme.tertiary(context), false);
             LinearLayout.LayoutParams timingParams = new LinearLayout.LayoutParams(-2, -2);
             timingParams.leftMargin = dp(6);
             header.addView(timing, timingParams);
         }
-        header.addView(chevron(open), chevronParams());
+        header.addView(chevron(replyOpen), chevronParams());
         wrapper.addView(header, new LinearLayout.LayoutParams(-1, -2));
-        if (open) {
+
+        if (replyOpen) {
             LinearLayout body = new LinearLayout(context);
             body.setOrientation(LinearLayout.VERTICAL);
-            body.setPadding(dp(16), 0, dp(2), dp(8));
-            if (running && trimmed.isEmpty()) {
+            body.setPadding(dp(14), 0, dp(2), dp(8));
+            if (!traceSteps.isEmpty()) {
+                long traceMs = 0;
+                boolean traceRunning = false;
+                for (AgentModels.Step trace : traceSteps) {
+                    if (trace.ms > 0) traceMs += trace.ms;
+                    if ("running".equals(trace.state)) traceRunning = true;
+                }
+                LinearLayout traceHeader = new LinearLayout(context);
+                traceHeader.setOrientation(LinearLayout.HORIZONTAL);
+                traceHeader.setGravity(Gravity.CENTER_VERTICAL);
+                traceHeader.setMinimumHeight(dp(32));
+                traceHeader.setPadding(dp(2), dp(4), dp(2), dp(4));
+                traceHeader.setClickable(true);
+                traceHeader.setOnClickListener(new OnClickListener() {
+                    @Override
+                    public void onClick(View view) {
+                        Haptics.tap(view);
+                        toggleFold("t:" + item.anchor);
+                    }
+                });
+                traceHeader.addView(headerText("思考和工具调用", 12f,
+                    NativeTheme.secondary(context), true));
+                TextView count = headerText(traceSteps.size() + " 项", 11f,
+                    NativeTheme.tertiary(context), false);
+                LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(-2, -2);
+                countParams.leftMargin = dp(6);
+                traceHeader.addView(count, countParams);
+                if (traceRunning) {
+                    TextView live = headerText("进行中", 11f, NativeTheme.BLUE, false);
+                    LinearLayout.LayoutParams liveParams = new LinearLayout.LayoutParams(-2, -2);
+                    liveParams.leftMargin = dp(6);
+                    traceHeader.addView(live, liveParams);
+                }
+                traceHeader.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
+                if (traceMs > 0) {
+                    TextView timing = headerText(AgentModels.formatMs(traceMs), 11f,
+                        NativeTheme.tertiary(context), false);
+                    LinearLayout.LayoutParams timingParams = new LinearLayout.LayoutParams(-2, -2);
+                    timingParams.leftMargin = dp(6);
+                    traceHeader.addView(timing, timingParams);
+                }
+                traceHeader.addView(chevron(traceOpen), chevronParams());
+                body.addView(traceHeader, new LinearLayout.LayoutParams(-1, -2));
+                if (traceOpen) {
+                    LinearLayout traceBody = new LinearLayout(context);
+                    traceBody.setOrientation(LinearLayout.VERTICAL);
+                    traceBody.setPadding(dp(8), 0, 0, dp(4));
+                    for (AgentModels.Step trace : traceSteps) {
+                        addTraceContent(traceBody, trace);
+                    }
+                    body.addView(traceBody, new LinearLayout.LayoutParams(-1, -2));
+                }
+            }
+            if (finalReply != null) {
+                if (finalRunning && trimmed.isEmpty()) {
+                    body.addView(buildStreamWait("正在生成回复…"));
+                } else {
+                    body.addView(buildRichText(trimmed.isEmpty() ? "（空回复）" : trimmed));
+                    if (finalRunning) body.addView(buildCursor());
+                }
+            } else if (running) {
                 body.addView(buildStreamWait("正在生成回复…"));
-            } else {
-                body.addView(buildRichText(trimmed.isEmpty() ? "（空回复）" : trimmed));
-                if (running) body.addView(buildCursor());
+            } else if (traceSteps.isEmpty()) {
+                body.addView(buildMuted("（没有内容）"));
             }
             wrapper.addView(body, new LinearLayout.LayoutParams(-1, -2));
         }
@@ -1462,6 +1588,99 @@ final class FishView extends FrameLayout {
         dividerParams.topMargin = dp(4);
         wrapper.addView(divider, dividerParams);
         return wrapper;
+    }
+
+    private void addTraceContent(LinearLayout parent, AgentModels.Step step) {
+        if (step == null) return;
+        String kind = step.kind == null ? "" : step.kind;
+        boolean running = "running".equals(step.state);
+        if ("thinking".equals(kind)) {
+            String label = step.title == null || step.title.isEmpty() ? "思考" : step.title;
+            parent.addView(traceLabelRow(label, step.ms > 0 ? AgentModels.formatMs(step.ms) : ""));
+            String thought = step.thinking == null ? "" : step.thinking.trim();
+            if (running && thought.isEmpty()) {
+                parent.addView(buildStreamWait(step.detail == null || step.detail.isEmpty() ? "正在思考…" : step.detail));
+            } else {
+                parent.addView(buildRichText(thought.isEmpty() ? "（这一轮没有思考文本）" : thought));
+                if (running) parent.addView(buildCursor());
+            }
+        } else if ("tool_call".equals(kind)) {
+            String label = step.title == null || step.title.isEmpty() ? AgentAssets.label(step.tool) : step.title;
+            parent.addView(traceLabelRow("工具调用：" + label, step.ms > 0 ? AgentModels.formatMs(step.ms) : ""));
+            String args = step.arguments == null ? "" : step.arguments.trim();
+            if (args.isEmpty()) parent.addView(buildMuted("没有调用参数"));
+            else parent.addView(buildCodeBlock(args));
+        } else if ("tool_result".equals(kind)) {
+            String label = step.title == null || step.title.isEmpty() ? AgentAssets.label(step.tool) : step.title;
+            parent.addView(traceLabelRow("工具结果：" + label, step.ms > 0 ? AgentModels.formatMs(step.ms) : ""));
+            addToolResultContent(parent, step, running);
+        } else if ("error".equals(kind)) {
+            String message = step.thinking != null && !step.thinking.isEmpty() ? step.thinking : step.detail;
+            parent.addView(traceLabelRow(step.title == null || step.title.isEmpty() ? "运行出错" : step.title, ""));
+            if (message != null && !message.isEmpty()) parent.addView(buildErrorText(message));
+        } else {
+            String content = step.thinking != null && !step.thinking.isEmpty()
+                ? step.thinking : (step.detail == null ? "" : step.detail);
+            String trimmed = content == null ? "" : content.trim();
+            parent.addView(traceLabelRow("回复", step.ms > 0 ? AgentModels.formatMs(step.ms) : ""));
+            if (running && trimmed.isEmpty()) {
+                parent.addView(buildStreamWait("正在生成回复…"));
+            } else {
+                parent.addView(buildRichText(trimmed.isEmpty() ? "（空回复）" : trimmed));
+                if (running) parent.addView(buildCursor());
+            }
+        }
+    }
+
+    private void addToolResultContent(LinearLayout body, AgentModels.Step step, boolean running) {
+        String output = step.output == null ? "" : step.output.trim();
+        if (running && output.isEmpty()) {
+            body.addView(buildStreamWait(step.detail == null || step.detail.isEmpty() ? "等待工具返回…" : step.detail));
+            return;
+        }
+        if (output.isEmpty()) {
+            body.addView(buildMuted(step.detail == null || step.detail.isEmpty() ? "工具没有返回内容" : step.detail));
+            return;
+        }
+        String errorText = "";
+        boolean isJson = false;
+        try {
+            JSONObject parsed = new JSONObject(output);
+            isJson = true;
+            if (parsed.has("error") && !parsed.isNull("error")) {
+                errorText = parsed.optString("error", "");
+            }
+            if (!errorText.isEmpty()) {
+                body.addView(buildErrorText(errorText));
+            } else {
+                body.addView(buildCodeBlock(AgentModels.pretty(parsed)));
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!isJson) {
+            body.addView(buildCodeBlock(output));
+        }
+        if (step.images != null && !step.images.isEmpty() && errorText.isEmpty()) {
+            for (AgentModels.ImageRef image : step.images) {
+                if (image != null) body.addView(buildImageBlock(image));
+            }
+        }
+    }
+
+    private LinearLayout traceLabelRow(String text, String timing) {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(2));
+        TextView label = headerText(text, 11.5f, NativeTheme.secondary(context), true);
+        row.addView(label, new LinearLayout.LayoutParams(-2, -2));
+        if (timing != null && !timing.isEmpty()) {
+            TextView time = headerText(timing, 10.5f, NativeTheme.tertiary(context), false);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+            tp.leftMargin = dp(6);
+            row.addView(time, tp);
+        }
+        return row;
     }
 
     private TextView headerText(String text, float sp, int color, boolean title) {

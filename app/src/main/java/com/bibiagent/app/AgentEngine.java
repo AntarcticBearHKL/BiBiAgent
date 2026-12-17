@@ -197,7 +197,7 @@ final class AgentEngine {
         final AtomicBoolean cancel;
         synchronized (lock) {
             if (busy) {
-                toast("Agent 正在回复，等它说完", true);
+                toast("AI 正在回复，等它说完", true);
                 return;
             }
             if (apiKey().isEmpty()) {
@@ -265,7 +265,7 @@ final class AgentEngine {
     void newChat() {
         synchronized (lock) {
             if (busy) {
-                toast("Agent 正在回复，等它说完", true);
+                toast("AI 正在回复，等它说完", true);
                 return;
             }
             current = newChatObject();
@@ -279,7 +279,7 @@ final class AgentEngine {
         if (id == null || id.isEmpty()) return;
         synchronized (lock) {
             if (busy) {
-                toast("Agent 正在回复，等它说完", true);
+                toast("AI 正在回复，等它说完", true);
                 return;
             }
             AgentModels.Chat chosen = store.get(id);
@@ -300,7 +300,7 @@ final class AgentEngine {
         String message = "";
         synchronized (lock) {
             if (busy) {
-                toast("Agent 正在回复，等它说完", true);
+                toast("AI 正在回复，等它说完", true);
                 return;
             }
             boolean wasCurrent = current != null && id.equals(current.id);
@@ -333,7 +333,7 @@ final class AgentEngine {
     void clearChats() {
         synchronized (lock) {
             if (busy) {
-                toast("Agent 正在回复，等它说完", true);
+                toast("AI 正在回复，等它说完", true);
                 return;
             }
             store.clear();

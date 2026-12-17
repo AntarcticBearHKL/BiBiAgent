@@ -69,9 +69,9 @@ final class GlassTabBarView extends FrameLayout {
 
     GlassTabBarView(Context context) {
         super(context);
-        this.entryTitles = new String[]{"视频流", "动态", "Agent", "收藏夹", "稍后再看", "播放历史", "搜索", "消息", "设置"};
+        this.entryTitles = new String[]{"视频流", "动态", "AI", "收藏夹", "稍后再看", "播放历史", "搜索", "消息", "设置"};
         this.entryIds = new String[]{"recommend", "dynamic", "fish", "favorites", "watch_later", "history", "search", "messages", "settings"};
-        this.entryIcons = new int[]{R.drawable.ic_nav_home, R.drawable.ic_nav_dynamic, R.drawable.ic_nav_agent, R.drawable.ic_nav_favorite, R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history, R.drawable.ic_nav_search, R.drawable.ic_nav_messages, R.drawable.ic_nav_settings};
+        this.entryIcons = new int[]{R.drawable.ic_nav_home, R.drawable.ic_nav_dynamic, R.drawable.ic_nav_ai, R.drawable.ic_nav_favorite, R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history, R.drawable.ic_nav_search, R.drawable.ic_nav_messages, R.drawable.ic_nav_settings};
         this.macaronSoft = new int[]{-603691, -3281955, -2369548, -267834, -2234156, -2234156, -1645318, -863259, -4004122};
         this.macaronDeep = new int[]{-4825736, -11629714, -9476955, -6194126, -10649774, -10649774, -10593624, -6137216, -12219252};
         this.separators = new View[this.entryTitles.length - 1];

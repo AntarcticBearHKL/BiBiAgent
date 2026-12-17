@@ -498,16 +498,18 @@ final class NativeTheme {
             return;
         }
         Context context = view.getContext();
-        int edge = Math.min(width / 2, Math.round(dp(context, 200.0f)));
         List<Rect> rects = new ArrayList<>(2);
         if (Boolean.TRUE.equals(edgeExclusionFull.get(view))) {
+            int edge = Math.min(width / 2, Math.round(dp(context, 200.0f)));
             rects.add(new Rect(0, 0, edge, height));
             rects.add(new Rect(width - edge, 0, width, height));
         } else {
+            // Keep the left screen edge free for the system back gesture; only
+            // reserve a narrow band on the right for the in-app edge search.
+            int edge = Math.min(width / 2, Math.round(dp(context, 56.0f)));
             int band = Math.min(height, Math.round(dp(context, 200.0f)));
             int top = Math.max(0, (height - band) / 2);
             int bottom = Math.min(height, top + band);
-            rects.add(new Rect(0, top, edge, bottom));
             rects.add(new Rect(width - edge, top, width, bottom));
         }
         try {

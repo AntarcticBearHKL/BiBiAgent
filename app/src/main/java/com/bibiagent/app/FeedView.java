@@ -1173,18 +1173,14 @@ final class FeedView extends FrameLayout {
                 float dx = event.getX() - this.gestureDownX;
                 float dy = event.getY() - this.gestureDownY;
                 float width = Math.max(1, getWidth());
-                boolean leftZone = this.gestureDownX < width / 6.0f;
                 boolean rightZone = this.gestureDownX > (5.0f * width) / 6.0f;
                 if (this.searchDragging || this.feedMovingAtTouch || Math.abs(dx) <= NativeTheme.dp(this.context, 28.0f) || Math.abs(dx) <= Math.abs(dy) * 1.3f) {
                     return false;
                 }
+                // The left edge is reserved for the system back gesture; only the
+                // right edge drags the search panel open in-app.
                 if (rightZone && dx < 0.0f) {
                     beginSearchDrag(false);
-                    this.searchDragging = true;
-                    return true;
-                }
-                if (leftZone && dx > 0.0f) {
-                    beginSearchDrag(true);
                     this.searchDragging = true;
                     return true;
                 }
