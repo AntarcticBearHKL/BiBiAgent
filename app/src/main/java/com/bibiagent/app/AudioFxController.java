@@ -202,6 +202,17 @@ final class AudioFxController {
         apply();
     }
 
+    synchronized void resetEqualizer() {
+        this.preset = 0;
+        System.arraycopy(PRESETS[0], 0, this.gains, 0, this.gains.length);
+        SharedPreferences.Editor editor = this.prefs.edit().putInt("fx_preset", 0);
+        for (int i = 0; i < this.gains.length; i++) {
+            editor.putFloat("fx_gain_" + i, this.gains[i]);
+        }
+        editor.apply();
+        apply();
+    }
+
     synchronized float[] gains() {
         return (float[]) this.gains.clone();
     }
@@ -236,6 +247,13 @@ final class AudioFxController {
         }
         String name = this.preset >= 0 && this.preset < PRESET_NAMES.length ? PRESET_NAMES[this.preset] : "自定义";
         return this.unify ? name + " · 统一" : name;
+    }
+
+    synchronized String equalizerSummary() {
+        if (!this.enabled) {
+            return "关闭";
+        }
+        return this.preset >= 0 && this.preset < PRESET_NAMES.length ? PRESET_NAMES[this.preset] : "自定义";
     }
 
     /* Frequency response in dB for the UI curve; log-frequency interpolation. */

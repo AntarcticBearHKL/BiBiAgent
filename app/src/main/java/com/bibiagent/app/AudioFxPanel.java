@@ -25,7 +25,7 @@ final class AudioFxPanel {
     private AudioFxPanel() {
     }
 
-    static void show(final Context context, final Runnable onDismiss) {
+    static void showEqualizer(final Context context, final Runnable onDismiss) {
         final SideLyingDialog dialog = new SideLyingDialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         FrameLayout root = new FrameLayout(context);
         root.setBackgroundColor(BG);
@@ -33,11 +33,7 @@ final class AudioFxPanel {
         final EqCurveView curve = new EqCurveView(context);
         final LinearLayout chips = new LinearLayout(context);
         final SettingsToggle master = new SettingsToggle(context);
-        final SettingsToggle unify = new SettingsToggle(context);
-        final SettingsBarSlider strength = new SettingsBarSlider(context);
-        final SettingsBarSlider gain = new SettingsBarSlider(context);
         final LinearLayout eqCard = card(context);
-        final LinearLayout unifyCard = card(context);
 
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -49,7 +45,7 @@ final class AudioFxPanel {
         LinearLayout titles = new LinearLayout(context);
         titles.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(context);
-        title.setText("前置均衡器");
+        title.setText("均衡器");
         title.setTextSize(2, 25.0f);
         title.setTypeface(NativeTheme.bodyTypeface());
         title.setTextColor(TEXT);
@@ -114,7 +110,6 @@ final class AudioFxPanel {
             public final void onCheckedChanged(SettingsToggle settingsToggle, boolean value) {
                 fx.setEnabled(value);
                 eqCard.setAlpha(value ? 1.0f : 0.45f);
-                unifyCard.setAlpha(value ? 1.0f : 0.45f);
                 statusSub.setText(value ? "音效已开启（音频管线运行）" : "音效已关闭（音频管线休眠）");
                 dot.setBackground(NativeTheme.rounded(value ? ACCENT : ORANGE, dp(context, 4.0f)));
             }
@@ -140,63 +135,6 @@ final class AudioFxPanel {
         eqCard.addView(scroller, new LinearLayout.LayoutParams(-1, -2));
         content.addView(eqCard, cardParams(context));
 
-        LinearLayout unifyRow = row(context);
-        LinearLayout unifyText = new LinearLayout(context);
-        unifyText.setOrientation(LinearLayout.VERTICAL);
-        TextView unifyTitle = label(context, "音量统一", 15.0f, TEXT);
-        TextView unifyHint = label(context, "压缩动态，让不同视频的响度更接近", 10.0f, MUTED);
-        unifyText.addView(unifyTitle);
-        unifyText.addView(unifyHint);
-        unifyRow.addView(unifyText, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        unify.setChecked(fx.isUnify());
-        unify.setAccentColor(ACCENT);
-        unifyRow.addView(unify, new LinearLayout.LayoutParams(dp(context, 48.0f), dp(context, 40.0f)));
-        unifyRow.setOnClickListener(new View.OnClickListener() {
-            @Override // android.view.View.OnClickListener
-            public final void onClick(View view) {
-                unify.toggle();
-            }
-        });
-        unifyCard.addView(unifyRow, new LinearLayout.LayoutParams(-1, -2));
-        strength.configure("强度", percent(fx.unifyStrength()), fx.unifyStrength());
-        strength.setPalette(0x3360A5FA, ACCENT, MUTED);
-        strength.setEnabled(fx.isUnify());
-        strength.setAlpha(fx.isUnify() ? 1.0f : 0.4f);
-        strength.setOnValueChangedListener(new SettingsBarSlider.OnValueChanged() {
-            @Override // com.bibiagent.app.SettingsBarSlider.OnValueChanged
-            public final void onChanged(float value) {
-                fx.setUnifyStrength(value);
-                strength.setValueText(percent(value));
-            }
-        });
-        LinearLayout.LayoutParams strengthParams = new LinearLayout.LayoutParams(-1, dp(context, 44.0f));
-        strengthParams.topMargin = dp(context, 8.0f);
-        unifyCard.addView(strength, strengthParams);
-        content.addView(unifyCard, cardParams(context));
-
-        unify.setOnCheckedChangeListener(new SettingsToggle.OnCheckedChangeListener() {
-            @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
-            public final void onCheckedChanged(SettingsToggle settingsToggle, boolean value) {
-                fx.setUnify(value);
-                strength.setEnabled(value);
-                strength.setAlpha(value ? 1.0f : 0.4f);
-            }
-        });
-
-        LinearLayout gainCard = card(context);
-        gain.configure("输出增益", db(fx.preamp()), (fx.preamp() + 6.0f) / 12.0f);
-        gain.setPalette(0x3360A5FA, ACCENT, MUTED);
-        gain.setOnValueChangedListener(new SettingsBarSlider.OnValueChanged() {
-            @Override // com.bibiagent.app.SettingsBarSlider.OnValueChanged
-            public final void onChanged(float value) {
-                float db = (value * 12.0f) - 6.0f;
-                fx.setPreamp(db);
-                gain.setValueText(db(db));
-            }
-        });
-        gainCard.addView(gain, new LinearLayout.LayoutParams(-1, dp(context, 44.0f)));
-        content.addView(gainCard, cardParams(context));
-
         TextView reset = new TextView(context);
         reset.setText("恢复默认");
         reset.setTextSize(2, 13.0f);
@@ -208,12 +146,9 @@ final class AudioFxPanel {
             @Override // android.view.View.OnClickListener
             public final void onClick(View view) {
                 Haptics.tap(view);
-                fx.reset();
+                fx.resetEqualizer();
                 curve.setGains(fx.gains());
                 master.setChecked(fx.isEnabled());
-                unify.setChecked(fx.isUnify());
-                strength.configure("强度", percent(fx.unifyStrength()), fx.unifyStrength());
-                gain.configure("输出增益", db(fx.preamp()), (fx.preamp() + 6.0f) / 12.0f);
                 updateChips(context, chips, fx, curve);
             }
         });
@@ -304,14 +239,6 @@ final class AudioFxPanel {
         view.setTypeface(NativeTheme.bodyTypeface());
         view.setTextColor(color);
         return view;
-    }
-
-    private static String percent(float value) {
-        return Math.round(value * 100.0f) + "%";
-    }
-
-    private static String db(float value) {
-        return (value > 0.0f ? "+" : "") + String.format(java.util.Locale.CHINA, "%.1f", value) + " dB";
     }
 
     private static int dp(Context context, float value) {

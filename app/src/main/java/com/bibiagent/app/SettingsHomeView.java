@@ -34,7 +34,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private final Context context;
     private final FrameLayout contentHost;
     private ImageView transitionLayer;
-    private TextView audioFxValue;
+    private TextView equalizerValue;
     private TextView cacheValue;
     private Dialog drawer;
     private final Host host;
@@ -225,11 +225,51 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             }
         });
         addSection("音效");
-        this.audioFxValue = addNavigation("均衡器 · 音量统一", AudioFxController.get(this.context).summary(), new Runnable() {
-        final SettingsHomeView f$0 = SettingsHomeView.this;
+        final AudioFxController audioFx = AudioFxController.get(this.context);
+        addToggle("启用音效", audioFx.isEnabled(), new SettingsToggle.OnCheckedChangeListener() {
+            @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                audioFx.setEnabled(checked);
+            }
+        });
+        final SettingsBarSlider unifyStrength = new SettingsBarSlider(this.context);
+        unifyStrength.configure("音量统一强度", audioPercent(audioFx.unifyStrength()), audioFx.unifyStrength());
+        unifyStrength.setPalette(0x3360A5FA, NativeTheme.navBlue(this.context), NativeTheme.secondary(this.context));
+        unifyStrength.setEnabled(audioFx.isUnify());
+        unifyStrength.setAlpha(audioFx.isUnify() ? 1.0f : 0.4f);
+        unifyStrength.setOnValueChangedListener(new SettingsBarSlider.OnValueChanged() {
+            @Override // com.bibiagent.app.SettingsBarSlider.OnValueChanged
+            public void onChanged(float value) {
+                audioFx.setUnifyStrength(value);
+                unifyStrength.setValueText(audioPercent(value));
+            }
+        });
+        addToggle("音量统一", audioFx.isUnify(), new SettingsToggle.OnCheckedChangeListener() {
+            @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                audioFx.setUnify(checked);
+                unifyStrength.setEnabled(checked);
+                unifyStrength.setAlpha(checked ? 1.0f : 0.4f);
+            }
+        });
+        addSettingsSlider(unifyStrength);
+        final SettingsBarSlider outputGain = new SettingsBarSlider(this.context);
+        outputGain.configure("输出增益", audioDb(audioFx.preamp()), (audioFx.preamp() + 6.0f) / 12.0f);
+        outputGain.setPalette(0x3360A5FA, NativeTheme.navBlue(this.context), NativeTheme.secondary(this.context));
+        outputGain.setOnValueChangedListener(new SettingsBarSlider.OnValueChanged() {
+            @Override // com.bibiagent.app.SettingsBarSlider.OnValueChanged
+            public void onChanged(float value) {
+                float db = (value * 12.0f) - 6.0f;
+                audioFx.setPreamp(db);
+                outputGain.setValueText(audioDb(db));
+            }
+        });
+        addSettingsSlider(outputGain);
+        addNavigation("恢复默认音效", "重置", new Runnable() {
             @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.showAudioFx();
+            public void run() {
+                AudioFxController.get(SettingsHomeView.this.context).reset();
+                SettingsHomeView.this.rebuild();
             }
         });
         addSection("存储");
@@ -377,6 +417,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         this.appearanceRow = addCategory("外观", 0);
         addCategory("播放", 1);
         addCategory("音效", 2);
+        this.equalizerValue = addRootNavigation("均衡器", AudioFxController.get(this.context).equalizerSummary(), new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                SettingsHomeView.this.showEqualizer();
+            }
+        });
         addCategory("存储", 3);
         addCategory("播放列表", 4);
         addCategory("弹幕", 5);
@@ -410,6 +456,38 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         params.bottomMargin = dp(4.0f);
         this.list.addView(row, params);
         return row;
+    }
+
+    private TextView addRootNavigation(String title, String value, final Runnable action) {
+        LinearLayout row = row();
+        TextView titleView = new TextView(this.context);
+        titleView.setText(title);
+        titleView.setTextSize(2, 16.0f);
+        titleView.setTypeface(NativeTheme.titleTypeface());
+        titleView.setTextColor(NativeTheme.foreground(this.context));
+        titleView.setMaxLines(1);
+        row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView valueView = valueView(value);
+        LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(-2, -2);
+        valueParams.rightMargin = dp(4.0f);
+        row.addView(valueView, valueParams);
+        TextView chevron = new TextView(this.context);
+        chevron.setText("›");
+        chevron.setTextSize(2, 15.0f);
+        chevron.setTextColor(NativeTheme.tertiary(this.context));
+        chevron.setGravity(17);
+        row.addView(chevron, new LinearLayout.LayoutParams(dp(24.0f), -1));
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                Haptics.tap(view);
+                action.run();
+            }
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(56.0f));
+        params.bottomMargin = dp(4.0f);
+        this.list.addView(row, params);
+        return valueView;
     }
 
     View tourAnchor() {
@@ -563,13 +641,29 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         this.scroll.scrollTo(0, keepY);
     }
 
-    private void showAudioFx() {
-        AudioFxPanel.show(this.context, new Runnable() {
+    private void showEqualizer() {
+        AudioFxPanel.showEqualizer(this.context, new Runnable() {
             @Override // java.lang.Runnable
             public final void run() {
                 SettingsHomeView.this.rebuild();
             }
         });
+    }
+
+    private void addSettingsSlider(SettingsBarSlider bar) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(52.0f));
+        params.leftMargin = dp(7.0f);
+        params.rightMargin = dp(11.0f);
+        params.bottomMargin = dp(4.0f);
+        this.list.addView(bar, params);
+    }
+
+    private static String audioPercent(float value) {
+        return Math.round(value * 100.0f) + "%";
+    }
+
+    private static String audioDb(float value) {
+        return (value > 0.0f ? "+" : "") + String.format(Locale.CHINA, "%.1f", value) + " dB";
     }
 
     private void showCachePanel() {
