@@ -2384,6 +2384,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsStoryModeChanged() {
+        if (this.feed != null) {
+            this.feed.applyStoryMode();
+        }
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
     public void settingsOpenTutorial() {
         showTutorialPicker();
     }

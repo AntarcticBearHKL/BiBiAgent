@@ -21,6 +21,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -33,6 +34,8 @@ import org.json.JSONObject;
 /* JADX INFO: loaded from: classes3.dex */
 final class FeedView extends FrameLayout {
     private static final int MAX_FEED_ITEMS = 100;
+    private static final int STORY_BATCH_INITIAL = 4;
+    private static final int STORY_BATCH_MORE = 2;
     private static final String TAG = "BiBiAgentFeed";
     private final CardAdapter adapter;
     private final BiliApi api;
@@ -70,6 +73,12 @@ final class FeedView extends FrameLayout {
     private final Host host;
     private ImmersiveFeedView immersive;
     private boolean immersiveMode;
+    private final Set<String> storySeenBvids = new HashSet<>();
+    private int storyCursor = 1;
+    private int storyPending = 0;
+    private int storyLoadStart = 0;
+    private boolean storyAddedAny = false;
+    private boolean storyFallbackActive = false;
     private FeedSkeletonView feedSkeleton;
     private boolean initialReadyReported;
     private final List<VideoItem> items;
@@ -673,6 +682,10 @@ final class FeedView extends FrameLayout {
             }
             return;
         }
+        if (useStorySource()) {
+            loadStory(reset, allowCruise);
+            return;
+        }
         if (this.loading && !reset) {
             return;
         }
@@ -753,6 +766,128 @@ final class FeedView extends FrameLayout {
                 this.f$0.lambda$load$3(version, selected, reset, allowCruise, page);
             }
         });
+    }
+
+    private boolean useStorySource() {
+        return this.immersiveMode && !this.storyFallbackActive && HomeFeedLayout.isVerticalStory(this.context);
+    }
+
+    private void loadStory(final boolean reset, boolean allowCruise) {
+        if (this.loading && !reset) {
+            return;
+        }
+        if (!this.hasMore && !reset) {
+            return;
+        }
+        if (!reset && isFrictionless() && !allowCruise) {
+            return;
+        }
+        if (reset) {
+            this.loadVersion++;
+            this.nextPage = 1;
+            this.hasMore = true;
+            this.filterFillPasses = 0;
+            this.filterFilling = false;
+            this.filterFillBase = 0;
+            this.storySeenBvids.clear();
+            this.storyCursor = 1;
+            this.items.clear();
+            this.adapter.setItems(new ArrayList());
+            if (this.immersive != null) {
+                this.immersive.setItems(new ArrayList());
+            }
+        }
+        final int version = this.loadVersion;
+        final boolean resetLoad = reset;
+        this.storyLoadStart = reset ? 0 : this.adapter.getItemCount();
+        this.storyAddedAny = false;
+        int batchCount = reset ? STORY_BATCH_INITIAL : STORY_BATCH_MORE;
+        this.loading = true;
+        this.storyPending = batchCount;
+        for (int i = 0; i < batchCount; i++) {
+            final int idx = this.storyCursor++;
+            final boolean first = reset && i == 0;
+            this.feedLoadPool.execute(new Runnable() {
+                @Override // java.lang.Runnable
+                public void run() {
+                    JSONObject result;
+                    try {
+                        result = FeedView.this.api.storyFeed(idx, first);
+                    } catch (Throwable error) {
+                        result = null;
+                    }
+                    final JSONObject loaded = result;
+                    FeedView.this.main.post(new Runnable() {
+                        @Override // java.lang.Runnable
+                        public void run() {
+                            FeedView.this.onStoryResult(version, resetLoad, loaded);
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    private void onStoryResult(final int version, final boolean reset, JSONObject value) {
+        if (version != this.loadVersion || !useStorySource()) {
+            return;
+        }
+        try {
+            List<VideoItem> rawRows = value != null && value.optBoolean("ok", false) ? parseItems(value) : new ArrayList<>();
+            List<VideoItem> unique = new ArrayList<>();
+            for (VideoItem item : rawRows) {
+                if (item == null || item.bvid == null || item.bvid.isEmpty()) {
+                    continue;
+                }
+                if (this.storySeenBvids.add(item.bvid)) {
+                    unique.add(item);
+                }
+            }
+            List<VideoItem> rows = FeedFilterSettings.filter(this.context, unique);
+            if (!rows.isEmpty()) {
+                this.items.addAll(rows);
+                this.adapter.append(rows);
+                this.storyAddedAny = true;
+                syncImmersive();
+                saveFeedState();
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "story result failed", error);
+        }
+        if (this.storyPending > 0) {
+            this.storyPending--;
+        }
+        if (this.storyPending > 0) {
+            return;
+        }
+        this.loading = false;
+        if (this.storyAddedAny) {
+            this.resetRetries = 0;
+            fillFilteredFeed(this.storyLoadStart);
+            return;
+        }
+        if (!this.items.isEmpty()) {
+            syncImmersive();
+            fillFilteredFeed(this.storyLoadStart);
+            return;
+        }
+        if (reset && this.resetRetries < 2) {
+            this.resetRetries++;
+            this.main.postDelayed(new Runnable() {
+                @Override // java.lang.Runnable
+                public void run() {
+                    if (version == FeedView.this.loadVersion && FeedView.this.items.isEmpty() && FeedView.this.useStorySource()) {
+                        FeedView.this.load(true);
+                    }
+                }
+            }, 700L);
+            return;
+        }
+        this.storyFallbackActive = true;
+        this.hasMore = true;
+        this.resetRetries = 0;
+        this.nextPage = 1;
+        load(true);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1851,6 +1986,7 @@ final class FeedView extends FrameLayout {
     }
 
     void destroy() {
+        this.loadVersion++;
         stopFrictionless(false);
         this.prefetcher.shutdown();
         if (this.host != null) {
@@ -1907,6 +2043,11 @@ final class FeedView extends FrameLayout {
         this.resetRetries = 0;
         this.nextPage = 1;
         this.hasMore = true;
+        this.storyFallbackActive = false;
+        this.storyPending = 0;
+        this.storySeenBvids.clear();
+        this.storyCursor = 1;
+        this.loadVersion++;
         this.immersiveMode = nextImmersive;
         if (nextImmersive) {
             this.prefetcher.pause();
@@ -1938,6 +2079,9 @@ final class FeedView extends FrameLayout {
                 this.immersive.setVisibility(0);
                 this.immersive.setItems(new ArrayList(this.items));
                 this.immersive.start();
+                if (this.feedPaused) {
+                    this.immersive.pause();
+                }
             }
         } else {
             if (this.immersive != null) {
@@ -1958,6 +2102,43 @@ final class FeedView extends FrameLayout {
         }
         this.loading = false;
         this.resetRetries = 0;
+        load(true);
+    }
+
+    void applyStoryMode() {
+        if (!this.immersiveMode) {
+            return;
+        }
+        this.gridQueueToken++;
+        this.gridFetchingPage = false;
+        this.gridPendingReplace = false;
+        this.gridBuffer.clear();
+        this.gridQueueCheckPosted = false;
+        this.storyFallbackActive = false;
+        this.storyPending = 0;
+        this.storySeenBvids.clear();
+        this.storyCursor = 1;
+        this.loadVersion++;
+        this.loading = false;
+        this.hasMore = true;
+        this.nextPage = 1;
+        this.resetRetries = 0;
+        this.filterFillPasses = 0;
+        this.filterFilling = false;
+        this.filterFillBase = 0;
+        this.deferredRows.clear();
+        this.initialReadyReported = false;
+        showFeedSkeleton(HomeFeedLayout.IMMERSIVE);
+        this.items.clear();
+        this.adapter.setItems(new ArrayList());
+        if (this.immersive != null) {
+            this.immersive.stop();
+            this.immersive.setItems(new ArrayList());
+            this.immersive.start();
+            if (this.feedPaused) {
+                this.immersive.pause();
+            }
+        }
         load(true);
     }
 

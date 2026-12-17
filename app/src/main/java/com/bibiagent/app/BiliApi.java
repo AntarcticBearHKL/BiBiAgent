@@ -188,6 +188,116 @@ final class BiliApi {
         }
     }
 
+    JSONObject storyFeed(int idx, boolean first) {
+        JSONObject out = new JSONObject();
+        try {
+            int cursor = Math.max(1, idx);
+            String url = "https://app.bilibili.com/x/v2/feed/index/story?build=9210300&mobi_app=android&platform=android&device=phone&display_id=1&pull="
+                    + (first ? 1 : 0) + "&column=4&idx=" + cursor + "&fnval=272&fnver=0&fourk=1&login_event=0";
+            JSONObject root = new JSONObject(this.cookies.request(url, null, null));
+            JSONObject data = root.optJSONObject("data");
+            JSONArray list = data != null ? data.optJSONArray("items") : null;
+            JSONArray items = new JSONArray();
+            int rawCount = list == null ? 0 : list.length();
+            if (list != null) {
+                for (int i = 0; i < rawCount; i++) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    if (!"vertical_av".equals(item.optString("goto", ""))) {
+                        continue;
+                    }
+                    if (item.optString("bvid", "").isEmpty()) {
+                        continue;
+                    }
+                    JSONObject args = item.optJSONObject("player_args");
+                    long cid = args != null ? args.optLong("cid", 0L) : 0L;
+                    if (cid <= 0L) {
+                        cid = storyUriCid(item.optString("uri", ""));
+                    }
+                    if (cid <= 0L) {
+                        continue;
+                    }
+                    if (!isPortraitDimension(item.optJSONObject("dimension"))) {
+                        continue;
+                    }
+                    long aid = args != null ? args.optLong("aid", 0L) : 0L;
+                    if (aid <= 0L) {
+                        aid = item.optLong("param", 0L);
+                    }
+                    try {
+                        item.put("aid", aid);
+                        item.put("cid", cid);
+                    } catch (Throwable ignored) {
+                    }
+                    JSONObject outItem = video(item, false);
+                    try {
+                        JSONObject stat = item.optJSONObject("stat");
+                        if (stat != null) {
+                            outItem.put("reply", stat.optLong("reply", 0L));
+                        }
+                        outItem.put("durationSec", Math.max(0, item.optInt("duration", 0)));
+                    } catch (Throwable ignored) {
+                    }
+                    items.put(outItem);
+                }
+            }
+            out.put("ok", true);
+            out.put("items", items);
+            out.put("page", cursor);
+            out.put("raw", rawCount);
+            out.put("kept", items.length());
+            Log.d(TAG, "story idx=" + cursor + " raw=" + rawCount + " kept=" + items.length());
+            return out;
+        } catch (Throwable error) {
+            Log.w(TAG, "story feed failed", error);
+            return error(error);
+        }
+    }
+
+    private static boolean isPortraitDimension(JSONObject dimension) {
+        if (dimension == null) {
+            return false;
+        }
+        int width = dimension.optInt("width", 0);
+        int height = dimension.optInt("height", 0);
+        int rotate = dimension.optInt("rotate", 0);
+        if (((rotate % 180) + 180) % 180 == 90) {
+            int swapped = width;
+            width = height;
+            height = swapped;
+        }
+        return width > 0 && height > width;
+    }
+
+    private static long storyUriCid(String uri) {
+        if (uri == null || uri.isEmpty()) {
+            return 0L;
+        }
+        int start = uri.indexOf("cid=");
+        if (start < 0) {
+            return 0L;
+        }
+        start += 4;
+        int end = start;
+        while (end < uri.length()) {
+            char c = uri.charAt(end);
+            if (c < '0' || c > '9') {
+                break;
+            }
+            end++;
+        }
+        if (end <= start) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(uri.substring(start, end));
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
     JSONObject recommend(int page, int ps, int fresh, int fetchRow) {
         Object lock;
         Object lock2;

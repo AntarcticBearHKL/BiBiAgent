@@ -40,6 +40,8 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private final Host host;
     private final String[] layoutLabels;
     private TextView layoutValue;
+    private final String[] storyLabels;
+    private TextView storyValue;
     private final LinearLayout list;
     private final String[] qualityLabels;
     private TextView qualityValue;
@@ -63,6 +65,8 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
 
         void settingsLayoutChanged(int i);
 
+        void settingsStoryModeChanged();
+
         boolean settingsLoggedIn();
 
         void settingsLogin();
@@ -85,6 +89,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         this.qualityLabels = new String[]{"1080P60", "1080P+", "1080P", "720P60", "720P", "480P", "360P"};
         this.qualityValues = new int[]{AppInfoTableDecoder.APPLICATION_INFORMATION_TABLE_ID, 112, 80, 74, 64, 32, 16};
         this.layoutLabels = HomeFeedLayout.labels;
+        this.storyLabels = HomeFeedLayout.storyLabels;
         this.context = context;
         this.host = host;
         SideLyingMode.addListener(this);
@@ -241,6 +246,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             @Override // java.lang.Runnable
             public final void run() {
                 this.f$0.showLayoutDrawer();
+            }
+        });
+        this.storyValue = addNavigation("抖音模式", HomeFeedLayout.storyTitle(this.context), new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                SettingsHomeView.this.showStoryDrawer();
             }
         });
         addToggle("过滤看过的", FeedFilterSettings.filterWatched(this.context), new SettingsToggle.OnCheckedChangeListener() {
@@ -876,6 +887,24 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             this.layoutValue.setText(this.layoutLabels[index]);
         }
         this.host.settingsLayoutChanged(mode);
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void showStoryDrawer() {
+        showDrawer(this.storyLabels, HomeFeedLayout.storyIndex(this.context), new Picker() {
+            @Override // com.bibiagent.app.SettingsHomeView.Picker
+            public void onPick(int index) {
+                SettingsHomeView.this.applyStoryMode(index);
+            }
+        });
+    }
+
+    private void applyStoryMode(int index) {
+        HomeFeedLayout.setStoryIndex(this.context, index);
+        if (this.storyValue != null) {
+            this.storyValue.setText(this.storyLabels[index]);
+        }
+        this.host.settingsStoryModeChanged();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
