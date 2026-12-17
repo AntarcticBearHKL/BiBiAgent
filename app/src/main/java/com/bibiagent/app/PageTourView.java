@@ -223,13 +223,13 @@ final class PageTourView extends FrameLayout {
 
         if (gestureMode) {
             swipeHint = new SwipeHintView(context);
-            LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(34));
+            LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(38));
             bubble.addView(swipeHint, hp);
 
-            bubbleTitle = label("", 22f, NativeTheme.foreground(context), true);
+            bubbleTitle = label("", 19f, NativeTheme.foreground(context), true);
             bubbleTitle.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
-            titleParams.topMargin = dp(8);
+            titleParams.topMargin = dp(6);
             bubble.addView(bubbleTitle, titleParams);
         } else {
             LinearLayout top = new LinearLayout(context);
@@ -844,7 +844,7 @@ final class PageTourView extends FrameLayout {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(dp(2.8f));
+            paint.setStrokeWidth(dp(2.4f));
             paint.setColor(NativeTheme.navBlue(c));
         }
 
@@ -854,24 +854,22 @@ final class PageTourView extends FrameLayout {
             float w = getWidth();
             float h = getHeight();
             if (w <= 0 || h <= 0) return;
-            float phase = hintPhase % 1f;
-            float wave = (float) Math.sin(phase * Math.PI * 2f);
-            float bob = -dp(2.2f) * wave;
-            float arrowHeight = dp(22);
-            float top = (h - arrowHeight) / 2f + bob;
-            float bottom = top + arrowHeight;
             float cx = w / 2f;
-            float half = dp(8.5f);
-            float head = dp(8.5f);
-            arrow.reset();
-            arrow.moveTo(cx, bottom);
-            arrow.lineTo(cx, top);
-            arrow.moveTo(cx - half, top + head);
-            arrow.lineTo(cx, top);
-            arrow.lineTo(cx + half, top + head);
-            float pulse = 0.5f - 0.5f * (float) Math.cos(phase * Math.PI * 2f);
-            paint.setAlpha(Math.round(255f * (0.72f + 0.28f * pulse)));
-            canvas.drawPath(arrow, paint);
+            float half = dp(12);
+            float rise = h - dp(6);
+            for (int i = 0; i < 3; i += 1) {
+                float phase = ((i / 3f) + hintPhase) % 1f;
+                float alpha = (float) Math.sin(phase * Math.PI);
+                alpha = Math.max(0f, Math.min(1f, alpha));
+                if (alpha <= 0.02f) continue;
+                float y = h - dp(2) - phase * rise;
+                arrow.reset();
+                arrow.moveTo(cx - half, y + dp(5));
+                arrow.lineTo(cx, y);
+                arrow.lineTo(cx + half, y + dp(5));
+                paint.setAlpha(Math.round(255f * alpha));
+                canvas.drawPath(arrow, paint);
+            }
         }
     }
 }
