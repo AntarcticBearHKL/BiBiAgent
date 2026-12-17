@@ -106,6 +106,8 @@ final class CommentsPanelView extends FrameLayout {
     private final Map<Long, ReplyState> replyStates;
     private final ArrayDeque<CommentItem> replyPrefetchQueue;
     private boolean replyPrefetchActive;
+    private View.OnLayoutChangeListener pendingAnchorListener;
+    private Runnable pendingAnchorCancel;
     private ContentScrollListener scrollListener;
     private final Runnable replyPrefetchPump = new Runnable() {
         @Override // java.lang.Runnable
@@ -256,7 +258,7 @@ final class CommentsPanelView extends FrameLayout {
         this.list.setLayoutManager(new LinearLayoutManager(context));
         this.list.setBackgroundColor(0);
         this.list.setItemAnimator(null);
-        this.list.setHasFixedSize(true);
+        this.list.setHasFixedSize(false);
         this.list.setItemViewCacheSize(24);
         RecyclerView.RecycledViewPool recyclePool = new RecyclerView.RecycledViewPool();
         recyclePool.setMaxRecycledViews(0, 16);
@@ -269,6 +271,13 @@ final class CommentsPanelView extends FrameLayout {
         this.list.setAdapter(this.adapter);
         this.list.addOnScrollListener(new RecyclerView.OnScrollListener() {
         final CommentsPanelView f$0 = CommentsPanelView.this; // from class: com.bibiagent.app.CommentsPanelView.1
+            @Override // androidx.recyclerview.widget.RecyclerView.OnScrollListener
+            public void onScrollStateChanged(RecyclerView view, int newState) {
+                if (newState != RecyclerView.SCROLL_STATE_IDLE) {
+                    CommentsPanelView.this.cancelPendingAnchorRestore();
+                }
+            }
+
             @Override // androidx.recyclerview.widget.RecyclerView.OnScrollListener
             public void onScrolled(RecyclerView view, int dx, int dy) {
                 if (dy != 0 && CommentsPanelView.this.headerBlur != null) {
@@ -414,6 +423,7 @@ final class CommentsPanelView extends FrameLayout {
             return;
         }
         if (reset) {
+            cancelPendingAnchorRestore();
             this.page = 1;
             this.hasMore = true;
             this.adapter.clear();
@@ -779,7 +789,55 @@ final class CommentsPanelView extends FrameLayout {
         }
     }
 
+    private void cancelPendingAnchorRestore() {
+        if (this.pendingAnchorCancel != null) {
+            this.main.removeCallbacks(this.pendingAnchorCancel);
+            this.pendingAnchorCancel = null;
+        }
+        if (this.pendingAnchorListener != null) {
+            this.list.removeOnLayoutChangeListener(this.pendingAnchorListener);
+            this.pendingAnchorListener = null;
+        }
+    }
+
+    private void scheduleAnchorRestore(final long anchorId, final int anchorTop) {
+        cancelPendingAnchorRestore();
+        final View.OnLayoutChangeListener listener = new View.OnLayoutChangeListener() {
+            @Override // android.view.View.OnLayoutChangeListener
+            public void onLayoutChange(View v, int left, int top, int right, int bottom, int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if (CommentsPanelView.this.pendingAnchorListener != this) {
+                    return;
+                }
+                CommentsPanelView.this.cancelPendingAnchorRestore();
+                if (CommentsPanelView.this.destroyed
+                        || CommentsPanelView.this.list.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) {
+                    return;
+                }
+                RecyclerView.ViewHolder again = CommentsPanelView.this.list.findViewHolderForItemId(anchorId);
+                if (again != null) {
+                    int delta = again.itemView.getTop() - anchorTop;
+                    if (delta != 0) {
+                        CommentsPanelView.this.list.scrollBy(0, delta);
+                    }
+                }
+            }
+        };
+        this.pendingAnchorListener = listener;
+        this.list.addOnLayoutChangeListener(listener);
+        Runnable cancel = new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (CommentsPanelView.this.pendingAnchorListener == listener) {
+                    CommentsPanelView.this.cancelPendingAnchorRestore();
+                }
+            }
+        };
+        this.pendingAnchorCancel = cancel;
+        this.main.postDelayed(cancel, 300L);
+    }
+
     private void commitRowChange(long rpid) {
+        cancelPendingAnchorRestore();
         RecyclerView.ViewHolder commentHolder = this.list.findViewHolderForItemId(rpid);
         if (commentHolder instanceof CommentHolder) {
             ((CommentHolder) commentHolder).row.setReplyLoading(false);
@@ -799,23 +857,13 @@ final class CommentsPanelView extends FrameLayout {
         if (anchorHolder == null || anchorId == -1) {
             return;
         }
-        this.list.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-        final CommentsPanelView f$0 = CommentsPanelView.this; // from class: com.bibiagent.app.CommentsPanelView.2
-            @Override // android.view.View.OnLayoutChangeListener
-            public void onLayoutChange(View v, int left, int top, int right, int bottom, int oldLeft, int oldTop, int oldRight, int oldBottom) {
-                int delta;
-                CommentsPanelView.this.list.removeOnLayoutChangeListener(this);
-                RecyclerView.ViewHolder again = CommentsPanelView.this.list.findViewHolderForItemId(anchorId);
-                if (again != null && (delta = again.itemView.getTop() - anchorTop) != 0) {
-                    CommentsPanelView.this.list.scrollBy(0, delta);
-                }
-            }
-        });
+        scheduleAnchorRestore(anchorId, anchorTop);
     }
 
     /* JADX INFO: Access modifiers changed from: package-private */
     public void destroy() {
         this.destroyed = true;
+        cancelPendingAnchorRestore();
         this.commentsGeneration++;
         this.replyPrefetchQueue.clear();
         this.replyPrefetchActive = false;
