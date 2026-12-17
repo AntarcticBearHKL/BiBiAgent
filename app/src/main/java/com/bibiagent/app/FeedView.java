@@ -2025,7 +2025,6 @@ final class FeedView extends FrameLayout {
 
     void applyFeedLayoutMode(int mode) {
         boolean nextImmersive = mode == HomeFeedLayout.IMMERSIVE;
-        HomeFeedLayout.setMode(this.context, mode);
         if (this.immersiveMode == nextImmersive) {
             return;
         }

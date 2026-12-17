@@ -112,6 +112,7 @@ final class PageTourView extends FrameLayout {
     private boolean destroyed;
     private ValueAnimator holeAnimator;
     private ValueAnimator hintAnimator;
+    private ValueAnimator expandAnimator;
     private float hintPhase;
 
     private View watchedAnchor;
@@ -590,6 +591,7 @@ final class PageTourView extends FrameLayout {
     }
 
     private boolean handleGestureTouch(MotionEvent event) {
+        if (expandAnimator != null) return true;
         int action = event.getActionMasked();
         switch (action) {
             case MotionEvent.ACTION_DOWN:
@@ -632,8 +634,11 @@ final class PageTourView extends FrameLayout {
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
+                float vy = 0f;
                 if (velocityTracker != null) {
                     velocityTracker.addMovement(event);
+                    velocityTracker.computeCurrentVelocity(1000);
+                    vy = velocityTracker.getYVelocity();
                     velocityTracker.recycle();
                     velocityTracker = null;
                 }
@@ -647,8 +652,8 @@ final class PageTourView extends FrameLayout {
                 }
                 if (draggingGesture) {
                     draggingGesture = false;
-                    if (lastProgress >= 0.99f) {
-                        completeSwipeUp();
+                    if (lastProgress >= 0.34f || vy < -420f) {
+                        autoExpandFromCurrent();
                     } else {
                         if (lastProgress > 0f) {
                             lastProgress = 0f;
@@ -656,6 +661,9 @@ final class PageTourView extends FrameLayout {
                         }
                         pulseHint();
                     }
+                } else if (vy < -650f) {
+                    lastProgress = Math.max(lastProgress, 0.5f);
+                    autoExpandFromCurrent();
                 } else {
                     pulseHint();
                 }
@@ -664,6 +672,40 @@ final class PageTourView extends FrameLayout {
             default:
                 return true;
         }
+    }
+
+    private void autoExpandFromCurrent() {
+        if (dismissed || destroyed) return;
+        final float from = lastProgress;
+        if (from >= 0.995f) {
+            completeSwipeUp();
+            return;
+        }
+        if (expandAnimator != null) {
+            expandAnimator.cancel();
+            expandAnimator = null;
+        }
+        expandAnimator = ValueAnimator.ofFloat(from, 1f);
+        expandAnimator.setDuration(170L);
+        expandAnimator.setInterpolator(new DecelerateInterpolator());
+        expandAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                if (destroyed || dismissed) return;
+                lastProgress = (Float) animation.getAnimatedValue();
+                if (listener != null) listener.onSwipeProgress(key, lastProgress);
+            }
+        });
+        expandAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (expandAnimator == animation) {
+                    expandAnimator = null;
+                    if (!destroyed && !dismissed) completeSwipeUp();
+                }
+            }
+        });
+        expandAnimator.start();
     }
 
     private void completeSwipeUp() {
@@ -763,6 +805,10 @@ final class PageTourView extends FrameLayout {
         if (hintAnimator != null) {
             hintAnimator.cancel();
             hintAnimator = null;
+        }
+        if (expandAnimator != null) {
+            expandAnimator.cancel();
+            expandAnimator = null;
         }
         if (watchedAnchor != null) {
             watchedAnchor.removeOnLayoutChangeListener(anchorLayoutListener);

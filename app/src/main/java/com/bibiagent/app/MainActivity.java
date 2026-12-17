@@ -64,6 +64,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private ModuleView moduleView;
     private MessagesView messagesView;
     private PageTourView tutorialView;
+    private HomeModeGuideView homeModeGuide;
     private String pendingTourKey = "";
     private boolean feedTourExpanded = false;
     private boolean profilePausedFeed = false;
@@ -424,7 +425,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                                 && MainActivity.this.currentTabIndex == 0 && MainActivity.this.currentView == MainActivity.this.feed
                                 && MainActivity.this.overlay == null && MainActivity.this.myView == null
                                 && !MainActivity.this.hasModuleOverlay() && !MainActivity.this.isAgentVisible()) {
-                            MainActivity.this.maybeShowPageTour(PageTourView.TOUR_FEED, "");
+                            MainActivity.this.maybeShowHomeTutorial();
                         }
                     }
                 }, 450L);
@@ -602,8 +603,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         refreshHomeStatusBar();
         refreshPageOrientation();
-        if (index == 0 && this.feedReady) {
-            maybeShowPageTour(PageTourView.TOUR_FEED, "");
+        if (index == 0 && this.feed != null) {
+            if (this.feedReady) {
+                maybeShowHomeTutorial();
+            } else {
+                maybeShowHomeModeGuide();
+            }
         }
     }
 
@@ -1732,8 +1737,105 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
     }
 
+    private void maybeShowHomeTutorial() {
+        if (isFinishing() || isDestroyed() || this.loginGateView != null || this.root == null) {
+            return;
+        }
+        if (this.currentView != this.feed || this.overlay != null || this.myView != null
+            || hasModuleOverlay() || isAgentVisible() || this.playerOpening) {
+            return;
+        }
+        if (this.homeModeGuide != null) {
+            return;
+        }
+        if (!TutorialSettings.seen(this, HomeModeGuideView.KEY)) {
+            maybeShowHomeModeGuide();
+            if (this.homeModeGuide != null) {
+                return;
+            }
+        }
+        if (this.tutorialView == null) {
+            maybeShowPageTour(PageTourView.TOUR_FEED, "");
+        }
+    }
+
+    private void maybeShowHomeModeGuide() {
+        if (this.homeModeGuide != null || this.root == null || this.feed == null) {
+            return;
+        }
+        if (isFinishing() || isDestroyed() || this.loginGateView != null) {
+            return;
+        }
+        if (this.currentView != this.feed || this.overlay != null || this.myView != null
+            || hasModuleOverlay() || isAgentVisible() || this.playerOpening || this.tutorialView != null) {
+            return;
+        }
+        if (TutorialSettings.seen(this, HomeModeGuideView.KEY)) {
+            return;
+        }
+        if (!this.pendingTourKey.isEmpty() && !PageTourView.TOUR_FEED.equals(this.pendingTourKey)) {
+            return;
+        }
+        if (PageTourView.TOUR_FEED.equals(this.pendingTourKey)) {
+            this.pendingTourKey = "";
+        }
+        showHomeModeGuide();
+    }
+
+    private void showHomeModeGuide() {
+        if (this.homeModeGuide != null || this.root == null) {
+            return;
+        }
+        HomeModeGuideView view = new HomeModeGuideView(this, new HomeModeGuideView.Listener() {
+            @Override
+            public void onDone(boolean douyin, boolean fullscreen) {
+                MainActivity.this.finishHomeModeGuide();
+            }
+        });
+        this.homeModeGuide = view;
+        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        view.setElevation(NativeTheme.dp(this, 60.0f));
+        this.root.bringChildToFront(view);
+        if (this.feed != null && this.currentView == this.feed && this.overlay == null) {
+            this.feed.onPauseFeed();
+        }
+    }
+
+    private void finishHomeModeGuide() {
+        HomeModeGuideView view = this.homeModeGuide;
+        this.homeModeGuide = null;
+        if (view != null) {
+            if (this.root != null) {
+                this.root.removeView(view);
+            }
+            view.destroy();
+        }
+        TutorialSettings.markSeen(this, HomeModeGuideView.KEY);
+        int mode = HomeFeedLayout.mode(this);
+        if (this.feed != null) {
+            this.feed.applyFeedLayoutMode(mode);
+        }
+        updateTabBarStyle();
+        if (this.feed != null && this.currentView == this.feed && this.overlay == null
+            && this.myView == null && !hasModuleOverlay() && !this.playerOpening) {
+            this.feed.onResumeFeed();
+        }
+        refreshHomeStatusBar();
+        if (this.feedReady && this.root != null) {
+            this.root.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isFinishing() && !isDestroyed() && MainActivity.this.root != null
+                        && MainActivity.this.homeModeGuide == null && MainActivity.this.tutorialView == null) {
+                        MainActivity.this.maybeShowPageTour(PageTourView.TOUR_FEED, "");
+                    }
+                }
+            }, 160L);
+        }
+    }
+
     private void maybeShowPageTour(String key, String title) {
-        if (key == null || key.isEmpty() || this.loginGateView != null
+        if (key == null || key.isEmpty() || this.loginGateView != null || this.homeModeGuide != null
             || this.root == null || isFinishing() || isDestroyed()) {
             return;
         }
@@ -1955,6 +2057,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void discardTutorial() {
+        if (this.homeModeGuide != null) {
+            HomeModeGuideView modeView = this.homeModeGuide;
+            this.homeModeGuide = null;
+            if (this.root != null) {
+                this.root.removeView(modeView);
+            }
+            modeView.destroy();
+        }
         if (this.tutorialView == null) return;
         PageTourView view = this.tutorialView;
         this.tutorialView = null;
@@ -1992,6 +2102,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             Toast.makeText(this, "播放任意视频时会自动显示播放器引导", Toast.LENGTH_LONG).show();
             return;
         }
+        if (PageTourView.TOUR_FEED.equals(key)) {
+            TutorialSettings.markUnseen(this, key);
+            TutorialSettings.markUnseen(this, HomeModeGuideView.KEY);
+        }
         this.pendingTourKey = key;
         this.root.postDelayed(new Runnable() {
             @Override
@@ -2017,7 +2131,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private void navigateForTourReplay(final String key) {
         if (PageTourView.TOUR_FEED.equals(key)) {
             showTab(0);
-            maybeShowPageTour(key, "");
+            if (this.homeModeGuide == null) {
+                maybeShowPageTour(key, "");
+            }
         } else if (PageTourView.TOUR_SEARCH.equals(key)) {
             openHomeSearchFromToolbar();
             this.root.postDelayed(new Runnable() {
@@ -2680,7 +2796,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         super.onResume();
         requestHighRefreshRate();
         updateTabBarStyle();
-        if (this.feed != null && this.overlay == null && !this.playerOpening && !isInPictureInPictureMode() && this.currentView == this.feed) {
+        if (this.feed != null && this.overlay == null && !this.playerOpening && !isInPictureInPictureMode()
+            && this.currentView == this.feed && this.homeModeGuide == null) {
             this.feed.onResumeFeed();
         }
         refreshHomeStatusBar();
@@ -2773,6 +2890,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.profileDialog.dismiss();
             return;
         }
+        if (this.homeModeGuide != null) {
+            this.homeModeGuide.handleBack();
+            return;
+        }
         if (this.tutorialView != null) {
             this.tutorialView.handleBack();
             return;
@@ -2834,6 +2955,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.profileDialog.dismiss();
             return;
         }
+        if (this.homeModeGuide != null) {
+            this.homeModeGuide.handleBack();
+            return;
+        }
         if (this.tutorialView != null) {
             this.tutorialView.handleBack();
             return;
@@ -2884,7 +3009,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private boolean isToolbarRootPage() {
-        if (this.tutorialView != null) {
+        if (this.homeModeGuide != null || this.tutorialView != null) {
             return false;
         }
         if (this.overlay != null || this.myView != null || hasModuleOverlay()) {

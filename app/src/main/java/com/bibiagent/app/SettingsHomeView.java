@@ -337,6 +337,15 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 SettingsHomeView.this.showStoryDrawer();
             }
         });
+        if (HomeFeedLayout.isDouyin(this.context)) {
+            addToggle("全屏模式", HomeFeedLayout.douyinFullscreen(this.context), new SettingsToggle.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                    HomeFeedLayout.setDouyinFullscreen(SettingsHomeView.this.context, checked);
+                    SettingsHomeView.this.host.settingsLayoutChanged(HomeFeedLayout.mode(SettingsHomeView.this.context));
+                }
+            });
+        }
         addToggle("过滤看过的", FeedFilterSettings.filterWatched(this.context), new SettingsToggle.OnCheckedChangeListener() {
         final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda7
             @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
@@ -1282,6 +1291,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             this.layoutValue.setText(this.layoutLabels[index]);
         }
         this.host.settingsLayoutChanged(mode);
+        this.rebuild();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
