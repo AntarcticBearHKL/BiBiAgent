@@ -65,8 +65,8 @@ import org.json.JSONObject;
 /* JADX INFO: loaded from: classes3.dex */
 final class PlayerOverlay extends FrameLayout {
     private static final float EDGE_LANE_DP = 64.0f;
-    private static final String PREF_GUIDE_EDGE = "player_guide_edge_v1";
-    private static final String PREF_GUIDE_FULLSCREEN = "player_guide_full_v1";
+    static final String PREF_GUIDE_EDGE = "player_guide_edge_v1";
+    static final String PREF_GUIDE_FULLSCREEN = "player_guide_full_v1";
     private static final boolean SHOW_DANMAKU_LOG = false;
     private static final int TAB_AI = 1;
     private static final int TAB_COMMENTS = 2;

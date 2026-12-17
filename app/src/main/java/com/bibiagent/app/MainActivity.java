@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
 import android.net.ConnectivityManager;
@@ -1954,6 +1955,55 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.feed != null) {
             this.feed.applyStoryMode();
         }
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsOpenTutorial() {
+        showTutorialPicker();
+    }
+
+    @Override // com.bibiagent.app.SettingsHomeView.Host
+    public void settingsResetTutorials() {
+        SharedPreferences prefs = NativeTheme.prefs(this);
+        prefs.edit()
+            .remove(PlayerOverlay.PREF_GUIDE_EDGE)
+            .remove(PlayerOverlay.PREF_GUIDE_FULLSCREEN)
+            .apply();
+        Toast.makeText(this, "已重置教程：进入播放器时会重新显示引导", Toast.LENGTH_LONG).show();
+    }
+
+    private void showTutorialPicker() {
+        final String[] labels = {
+            "半屏 / 全屏切换（左右边缘上下滑）",
+            "全屏手势与按钮（长按加速 / 侧躺 / 亮度音量）",
+            "重置全部教程"
+        };
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("使用教程")
+            .setItems(labels, new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface d, int which) {
+                    SharedPreferences prefs = NativeTheme.prefs(MainActivity.this);
+                    if (which == 0) {
+                        prefs.edit().remove(PlayerOverlay.PREF_GUIDE_EDGE).apply();
+                        Toast.makeText(MainActivity.this,
+                            "进入半屏播放器时会重新显示半屏/全屏切换引导", Toast.LENGTH_LONG).show();
+                    } else if (which == 1) {
+                        prefs.edit().remove(PlayerOverlay.PREF_GUIDE_FULLSCREEN).apply();
+                        Toast.makeText(MainActivity.this,
+                            "进入全屏播放器时会重新显示全屏手势引导", Toast.LENGTH_LONG).show();
+                    } else {
+                        prefs.edit()
+                            .remove(PlayerOverlay.PREF_GUIDE_EDGE)
+                            .remove(PlayerOverlay.PREF_GUIDE_FULLSCREEN)
+                            .apply();
+                        Toast.makeText(MainActivity.this,
+                            "已重置全部教程：进入播放器时会重新显示引导", Toast.LENGTH_LONG).show();
+                    }
+                }
+            })
+            .create();
+        dialog.show();
     }
 
     @Override // com.bibiagent.app.SettingsHomeView.Host
