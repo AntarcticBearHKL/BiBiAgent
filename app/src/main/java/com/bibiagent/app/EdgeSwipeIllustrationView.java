@@ -5,21 +5,44 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.view.View;
 
-/** Animated graphic: left/right edge vertical swipe switches half-screen and full-screen. */
+/** Animated graphic: edge swipe or bottom-right button to switch half-screen and full-screen. */
 final class EdgeSwipeIllustrationView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path phoneClip = new Path();
     private final Path path = new Path();
     private final RectF rect = new RectF();
+    private final Drawable expandIcon;
+    private final Drawable collapseIcon;
     private android.animation.ValueAnimator animator;
     private float phase;
+    private boolean buttonMode;
 
     EdgeSwipeIllustrationView(Context context) {
         super(context);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
+        Drawable expand = context.getDrawable(R.drawable.ic_player_fullscreen);
+        if (expand != null) {
+            expand = expand.mutate();
+            expand.setTint(0xFFFFFFFF);
+        }
+        Drawable collapse = context.getDrawable(R.drawable.ic_player_collapse);
+        if (collapse != null) {
+            collapse = collapse.mutate();
+            collapse.setTint(0xFFFFFFFF);
+        }
+        this.expandIcon = expand;
+        this.collapseIcon = collapse;
+    }
+
+    void setButtonMode(boolean value) {
+        if (this.buttonMode != value) {
+            this.buttonMode = value;
+            invalidate();
+        }
     }
 
     @Override
@@ -67,7 +90,21 @@ final class EdgeSwipeIllustrationView extends View {
         float stage;
         int side;
         float fingerT;
-        if (progress < 0.42f) {
+        if (buttonMode) {
+            if (progress < 0.18f) {
+                stage = 0f;
+            } else if (progress < 0.36f) {
+                stage = smooth((progress - 0.18f) / 0.18f);
+            } else if (progress < 0.58f) {
+                stage = 1f;
+            } else if (progress < 0.76f) {
+                stage = 1f - smooth((progress - 0.58f) / 0.18f);
+            } else {
+                stage = 0f;
+            }
+            side = -1;
+            fingerT = 0f;
+        } else if (progress < 0.42f) {
             float t = progress / 0.42f;
             stage = smooth(t);
             side = 0;
@@ -146,28 +183,72 @@ final class EdgeSwipeIllustrationView extends View {
         canvas.drawRoundRect(rect, dp(3.5f), dp(3.5f), paint);
         canvas.restoreToCount(save);
 
-        // Edge lanes + chevrons.
-        float laneTop = top + phoneHeight * 0.20f;
-        float laneBottom = top + phoneHeight * 0.80f;
-        drawLane(canvas, left + dp(7f), laneTop, laneBottom, side == 0, accent);
-        drawLane(canvas, right - dp(7f), laneTop, laneBottom, side == 1, accent);
-
-        // Finger dot moving along the active edge.
-        if (side >= 0) {
-            float laneX = side == 0 ? left + dp(7f) : right - dp(7f);
-            float fingerY = laneTop + dp(8f) + (laneBottom - laneTop - dp(16f)) * fingerT;
+        if (buttonMode) {
+            float buttonX = right - dp(17f);
+            float buttonY = top + videoHeight - dp(17f);
+            float buttonRadius = dp(11f);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x44000000);
-            canvas.drawCircle(laneX + dp(1f), fingerY + dp(1.5f), dp(8f), paint);
-            paint.setColor(0xF2FFFFFF);
-            canvas.drawCircle(laneX, fingerY, dp(7.5f), paint);
+            paint.setColor(0x77000000);
+            canvas.drawCircle(buttonX, buttonY, buttonRadius, paint);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2f));
-            paint.setColor(accent);
-            canvas.drawCircle(laneX, fingerY, dp(7.5f), paint);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(withAlpha(accent, 0xAA));
-            canvas.drawCircle(laneX, fingerY, dp(2.6f), paint);
+            paint.setStrokeWidth(dp(1.2f));
+            paint.setColor(0x99FFFFFF);
+            canvas.drawCircle(buttonX, buttonY, buttonRadius, paint);
+            Drawable icon = stage >= 0.5f ? collapseIcon : expandIcon;
+            if (icon != null) {
+                int pad = Math.round(dp(5f));
+                icon.setBounds(Math.round(buttonX - buttonRadius) + pad, Math.round(buttonY - buttonRadius) + pad,
+                    Math.round(buttonX + buttonRadius) - pad, Math.round(buttonY + buttonRadius) - pad);
+                icon.draw(canvas);
+            }
+            float tapPhase;
+            if (progress < 0.18f) {
+                tapPhase = progress / 0.18f;
+            } else if (progress >= 0.58f && progress < 0.76f) {
+                tapPhase = (progress - 0.58f) / 0.18f;
+            } else {
+                tapPhase = -1f;
+            }
+            if (tapPhase >= 0f) {
+                float pulse = Math.min(1f, tapPhase / 0.7f);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(1.8f));
+                paint.setColor(withAlpha(accent, Math.round(0xCC * (1f - pulse))));
+                canvas.drawCircle(buttonX, buttonY, buttonRadius + dp(8f) * pulse, paint);
+                float approach = tapPhase < 0.55f ? (1f - smooth(tapPhase / 0.55f)) : 0f;
+                float fx = buttonX - dp(15f) * approach;
+                float fy = buttonY + dp(17f) * approach;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xF2FFFFFF);
+                canvas.drawCircle(fx, fy, dp(7f), paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(1.8f));
+                paint.setColor(accent);
+                canvas.drawCircle(fx, fy, dp(7f), paint);
+            }
+        } else {
+            float laneTop = top + phoneHeight * 0.20f;
+            float laneBottom = top + phoneHeight * 0.80f;
+            drawLane(canvas, left + dp(7f), laneTop, laneBottom, side == 0, accent);
+            drawLane(canvas, right - dp(7f), laneTop, laneBottom, side == 1, accent);
+
+            // Finger dot moving along the active edge.
+            if (side >= 0) {
+                float laneX = side == 0 ? left + dp(7f) : right - dp(7f);
+                float fingerY = laneTop + dp(8f) + (laneBottom - laneTop - dp(16f)) * fingerT;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x44000000);
+                canvas.drawCircle(laneX + dp(1f), fingerY + dp(1.5f), dp(8f), paint);
+                paint.setColor(0xF2FFFFFF);
+                canvas.drawCircle(laneX, fingerY, dp(7.5f), paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2f));
+                paint.setColor(accent);
+                canvas.drawCircle(laneX, fingerY, dp(7.5f), paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(withAlpha(accent, 0xAA));
+                canvas.drawCircle(laneX, fingerY, dp(2.6f), paint);
+            }
         }
 
         // Phone outline.

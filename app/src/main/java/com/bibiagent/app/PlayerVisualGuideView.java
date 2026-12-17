@@ -12,7 +12,7 @@ import android.widget.TextView;
 
 /**
  * Visual player onboarding. Two guides:
- *  - edge swipe: animated half-screen/full-screen switching on the left/right edges;
+ *  - edge swipe / bottom-right button toggle: half-screen/full-screen switching;
  *  - fullscreen: long-press 2x, the two bottom corner buttons and landscape
  *    edge vertical swipes for brightness / volume.
  */
@@ -68,16 +68,13 @@ final class PlayerVisualGuideView extends FrameLayout {
         super.onSizeChanged(w, h, oldw, oldh);
         if (w <= 0 || h <= 0) return;
         if (w == builtWidth && h == builtHeight) return;
-        boolean nextLandscape = w > h;
-        if (w != builtWidth || h != builtHeight || nextLandscape != landscape) {
-            landscape = nextLandscape;
-            post(new Runnable() {
-                @Override
-                public void run() {
-                    if (!dismissed) rebuild();
-                }
-            });
-        }
+        landscape = w > h;
+        post(new Runnable() {
+            @Override
+            public void run() {
+                if (!dismissed) rebuild();
+            }
+        });
     }
 
     private void rebuild() {
@@ -114,26 +111,69 @@ final class PlayerVisualGuideView extends FrameLayout {
     }
 
     private void buildEdgeGuide(final Context ctx) {
+        final boolean initialEnabled = PlaybackSettings.modeSwipe(ctx);
         card.addView(label("播放器手势", landscape ? 10.5f : 11.5f, NativeTheme.secondary(ctx), false),
             new LinearLayout.LayoutParams(-1, -2));
-        TextView title = label("左右边缘上下滑动", landscape ? 19f : 21f, NativeTheme.foreground(ctx), true);
+        final TextView title = label("", landscape ? 19f : 21f, NativeTheme.foreground(ctx), true);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
         tp.topMargin = dp(4);
         card.addView(title, tp);
-        TextView subtitle = label("在屏幕两侧边缘上下滑动，随时切换半屏 / 全屏", landscape ? 11.5f : 12.5f,
-            NativeTheme.secondary(ctx), false);
+        final TextView subtitle = label("", landscape ? 11.5f : 12.5f, NativeTheme.secondary(ctx), false);
         subtitle.setLineSpacing(dp(2), 1.15f);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
         sp.topMargin = dp(5);
         card.addView(subtitle, sp);
 
-        EdgeSwipeIllustrationView illustration = new EdgeSwipeIllustrationView(ctx);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, dp(landscape ? 108 : 214));
-        ip.topMargin = dp(landscape ? 4 : 8);
-        ip.bottomMargin = dp(landscape ? 4 : 8);
+        LinearLayout toggleRow = new LinearLayout(ctx);
+        toggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
+        toggleRow.setPadding(dp(12), dp(6), dp(6), dp(6));
+        toggleRow.setBackground(NativeTheme.rounded(NativeTheme.isDark(ctx) ? 0x14FFFFFF : 0x0A000000, dp(14)));
+        toggleRow.setClickable(true);
+        TextView toggleLabel = label("左右边缘滑动切换", landscape ? 13f : 14f, NativeTheme.foreground(ctx), true);
+        toggleRow.addView(toggleLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+        final SettingsToggle toggle = new SettingsToggle(ctx);
+        toggle.setChecked(initialEnabled);
+        toggle.setContentDescription("左右边缘滑动切换全屏/半屏");
+        toggleRow.addView(toggle, new LinearLayout.LayoutParams(dp(60), dp(44)));
+        LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(-1, -2);
+        trp.topMargin = dp(landscape ? 6 : 10);
+        card.addView(toggleRow, trp);
+
+        final EdgeSwipeIllustrationView illustration = new EdgeSwipeIllustrationView(ctx);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, dp(landscape ? 108 : 190));
+        ip.topMargin = dp(landscape ? 4 : 6);
+        ip.bottomMargin = dp(landscape ? 4 : 6);
         card.addView(illustration, ip);
 
+        applyEdgeGuideMode(title, subtitle, illustration, initialEnabled);
+        toggle.setOnCheckedChangeListener(new SettingsToggle.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                PlaybackSettings.setModeSwipe(ctx, checked);
+                applyEdgeGuideMode(title, subtitle, illustration, checked);
+            }
+        });
+        toggleRow.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggle.toggle();
+            }
+        });
+
         addDismissButton(ctx);
+    }
+
+    private void applyEdgeGuideMode(TextView title, TextView subtitle,
+                                    EdgeSwipeIllustrationView illustration, boolean enabled) {
+        if (enabled) {
+            title.setText("左右边缘上下滑动");
+            subtitle.setText("在屏幕两侧边缘上下滑动，随时切换半屏 / 全屏");
+        } else {
+            title.setText("点击右下角按钮切换");
+            subtitle.setText("点击视频右下角的放大按钮进入全屏，再次点击回到半屏");
+        }
+        illustration.setButtonMode(!enabled);
     }
 
     private void buildFullscreenGuide(final Context ctx) {

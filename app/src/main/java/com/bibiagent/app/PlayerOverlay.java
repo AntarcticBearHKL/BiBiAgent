@@ -96,8 +96,6 @@ final class PlayerOverlay extends FrameLayout {
     private final TextView quickSideLyingLabel;
     private final ImageButton fullscreenButton;
     private final ImageButton sideLyingToggle;
-    private PlayerEdgeHandleView modeHandleLeft;
-    private PlayerEdgeHandleView modeHandleRight;
     private PlayerVisualGuideView activeGuide;
     private final Runnable guideCheckRunnable = new Runnable() {
         @Override
@@ -797,20 +795,6 @@ final class PlayerOverlay extends FrameLayout {
         sideLyingParams.leftMargin = NativeTheme.dp(context, 10.0f);
         sideLyingParams.bottomMargin = NativeTheme.dp(context, 10.0f);
         this.videoStage.addView(this.sideLyingToggle, sideLyingParams);
-        this.modeHandleLeft = new PlayerEdgeHandleView(context);
-        FrameLayout.LayoutParams leftHandleParams = new FrameLayout.LayoutParams(
-            NativeTheme.dp(context, 20.0f), NativeTheme.dp(context, 68.0f));
-        leftHandleParams.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
-        leftHandleParams.leftMargin = NativeTheme.dp(context, 2.0f);
-        this.videoStage.addView(this.modeHandleLeft, leftHandleParams);
-        this.modeHandleLeft.setOnTouchListener(new ModeHandleTouch());
-        this.modeHandleRight = new PlayerEdgeHandleView(context);
-        FrameLayout.LayoutParams rightHandleParams = new FrameLayout.LayoutParams(
-            NativeTheme.dp(context, 20.0f), NativeTheme.dp(context, 68.0f));
-        rightHandleParams.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-        rightHandleParams.rightMargin = NativeTheme.dp(context, 2.0f);
-        this.videoStage.addView(this.modeHandleRight, rightHandleParams);
-        this.modeHandleRight.setOnTouchListener(new ModeHandleTouch());
         updateFullscreenButton();
         this.grid = new GridProgressView(context);
         LinearLayout.LayoutParams gridParams = new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 18.0f));
@@ -1466,7 +1450,6 @@ final class PlayerOverlay extends FrameLayout {
             this.sidePullProgress = 0.0f;
             this.contentSwipePending = false;
             this.landscapeStage = landscape;
-            updateModeHandles();
             updateBackdropCapture();
             updateCoverBackdrop(landscape);
             layoutVideoBackdrop(landscape);
@@ -1663,7 +1646,6 @@ final class PlayerOverlay extends FrameLayout {
         layoutStage();
         startOpeningTransition();
         updateGestureExclusion();
-        updateModeHandles();
         scheduleGuideCheck(420L);
         scheduleLayoutSettle();
     }
@@ -1813,7 +1795,6 @@ final class PlayerOverlay extends FrameLayout {
             if (prefs.getBoolean(PREF_GUIDE_FULLSCREEN, false)) return;
             showGuide(PlayerVisualGuideView.TYPE_FULLSCREEN, landscape);
         } else {
-            if (!PlaybackSettings.modeSwipe(getContext())) return;
             if (prefs.getBoolean(PREF_GUIDE_EDGE, false)) return;
             showGuide(PlayerVisualGuideView.TYPE_EDGE_SWIPE, false);
         }
@@ -2408,7 +2389,6 @@ final class PlayerOverlay extends FrameLayout {
         this.bottomPanel.setAlpha(this.controlsVisible ? 1.0f : 0.0f);
         updateSideLyingToggle();
         applyPlayButtonState(this.engine.isPlaying());
-        updateModeHandles();
         scheduleGuideCheck(full ? 360L : 240L);
     }
 
@@ -3086,89 +3066,6 @@ final class PlayerOverlay extends FrameLayout {
         this.fullscreenButton.setContentDescription(description);
         this.fullscreenButton.setVisibility(show ? 0 : 8);
         updateSideLyingToggle();
-        updateModeHandles();
-    }
-
-    private void updateModeHandles() {
-        if (this.modeHandleLeft == null || this.modeHandleRight == null) {
-            return;
-        }
-        boolean show = !this.closing && !this.destroyed && !this.pipMode
-            && !this.landscapeStage && PlaybackSettings.modeSwipe(getContext());
-        int visibility = show ? VISIBLE : GONE;
-        this.modeHandleLeft.setVisibility(visibility);
-        this.modeHandleRight.setVisibility(visibility);
-        if (show) {
-            boolean full = this.portraitFullscreen || this.portraitStageFraction > 0.5f;
-            this.modeHandleLeft.setInFullscreen(full);
-            this.modeHandleRight.setInFullscreen(full);
-        }
-    }
-
-    private static boolean pointInView(View view, MotionEvent event, int extraX, int extraY) {
-        if (view == null || view.getVisibility() != VISIBLE) return false;
-        int[] location = new int[2];
-        view.getLocationInWindow(location);
-        float x = event.getRawX() - location[0];
-        float y = event.getRawY() - location[1];
-        return x >= -extraX && x <= view.getWidth() + extraX
-            && y >= -extraY && y <= view.getHeight() + extraY;
-    }
-
-    private final class ModeHandleTouch implements View.OnTouchListener {
-        private float startY;
-        private float startFraction;
-        private boolean moved;
-
-        @Override
-        public boolean onTouch(View v, MotionEvent event) {
-            if (closing || destroyed || pipMode || landscapeStage) {
-                return false;
-            }
-            int action = event.getActionMasked();
-            switch (action) {
-                case MotionEvent.ACTION_DOWN:
-                    cancelPortraitStageAnimation();
-                    startY = event.getRawY();
-                    startFraction = portraitStageFraction;
-                    moved = false;
-                    v.getParent().requestDisallowInterceptTouchEvent(true);
-                    return true;
-                case MotionEvent.ACTION_MOVE: {
-                    float dy = event.getRawY() - startY;
-                    float slop = NativeTheme.dp(getContext(), 6.0f);
-                    if (Math.abs(dy) > slop) moved = true;
-                    if (moved) {
-                        float travel = Math.max(1.0f, Math.min(portraitStageTravel(),
-                            NativeTheme.dp(getContext(), 130.0f)));
-                        float distance = Math.max(0f, Math.min(1f, Math.abs(dy) / travel));
-                        float progress = startFraction > 0.5f ? (1.0f - distance) : distance;
-                        applyPortraitStageFraction(progress);
-                        updateFullscreenButton();
-                    }
-                    return true;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    v.getParent().requestDisallowInterceptTouchEvent(false);
-                    if (action == MotionEvent.ACTION_CANCEL && !moved) {
-                        animatePortraitStageTo(startFraction >= 0.5f ? 1.0f : 0.0f);
-                        return true;
-                    }
-                    float fraction = portraitStageFraction;
-                    boolean target;
-                    if (!moved) {
-                        target = startFraction < 0.5f;
-                    } else {
-                        target = fraction >= 0.5f;
-                    }
-                    animatePortraitStageTo(target ? 1.0f : 0.0f);
-                    performHapticFeedback(4);
-                    return true;
-                default:
-                    return true;
-            }
-        }
     }
 
     private void showQuickBar() {
@@ -4339,9 +4236,6 @@ final class PlayerOverlay extends FrameLayout {
                 this.videoBottomPx = getHeight();
             }
             Log.d(TAG, "intercept down x=" + x + " y=" + y + " fs=" + this.portraitFullscreen + " land=" + this.landscapeStage + " bottom=" + this.videoBottomPx + " panel=" + this.panelTopPx);
-            if (inModeHandle(this.modeHandleLeft, event) || inModeHandle(this.modeHandleRight, event)) {
-                return false;
-            }
             if (this.quickBarVisible && y >= getHeight() - NativeTheme.dp(getContext(), 130.0f)) {
                 return false;
             }
@@ -4412,11 +4306,6 @@ final class PlayerOverlay extends FrameLayout {
         return false;
     }
 
-    private boolean inModeHandle(PlayerEdgeHandleView handle, MotionEvent event) {
-        if (handle == null || handle.getVisibility() != VISIBLE) return false;
-        return pointInView(handle, event, NativeTheme.dp(getContext(), 5.0f), NativeTheme.dp(getContext(), 8.0f));
-    }
-
     @Override // android.view.View
     public boolean onTouchEvent(MotionEvent event) {
         if (!this.videoGestureTracked) {
@@ -4452,7 +4341,6 @@ final class PlayerOverlay extends FrameLayout {
             this.coverBackdrop.setVisibility(8);
             this.fullscreenButton.setVisibility(8);
             this.sideLyingToggle.setVisibility(8);
-            updateModeHandles();
             setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
             return;
         }
@@ -4467,7 +4355,6 @@ final class PlayerOverlay extends FrameLayout {
         updateCoverBackdrop(this.landscapeStage);
         this.danmaku.setVisibility(this.danmakuOn ? 0 : 8);
         updateFullscreenButton();
-        updateModeHandles();
         setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
     }
 
