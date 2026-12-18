@@ -65,13 +65,6 @@ final class HomeSearchGuideView extends FrameLayout {
         title.setGravity(Gravity.CENTER);
         header.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView subtitle = label("好处：单手操作\n坏处：容易误触", 13.5f, NativeTheme.secondary(ctx), false);
-        subtitle.setGravity(Gravity.CENTER);
-        subtitle.setLineSpacing(dp(2), 1.15f);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
-        sp.topMargin = dp(8);
-        header.addView(subtitle, sp);
-
         PreviewArea previewArea = new PreviewArea(ctx);
         content.addView(previewArea, new LinearLayout.LayoutParams(-1, 0, 1f));
 
@@ -183,11 +176,8 @@ final class HomeSearchGuideView extends FrameLayout {
     private void updateSwipeState(boolean enabled) {
         if (edgePreview != null) edgePreview.setAlpha(enabled ? 1f : 0.32f);
         if (toggleHint != null) {
-            toggleHint.setText(enabled
-                ? "已开启：左右边缘向内滑动打开搜索"
-                : "已关闭：左右滑动不会打开搜索");
-            toggleHint.setTextColor(enabled ? NativeTheme.secondary(getContext())
-                : NativeTheme.tertiary(getContext()));
+            toggleHint.setText("开启后可能误触");
+            toggleHint.setTextColor(NativeTheme.secondary(getContext()));
         }
     }
 
