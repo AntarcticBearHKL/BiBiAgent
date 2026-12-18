@@ -59,13 +59,25 @@ final class FeedSeenStore {
             String raw = prefs.getString(key, "");
             if (raw == null || raw.isEmpty()) return;
             JSONObject root = new JSONObject(raw);
+            List<Map.Entry<String, Entry>> loaded = new ArrayList<>();
             Iterator<String> keys = root.keys();
             while (keys.hasNext()) {
                 String name = keys.next();
                 JSONObject value = root.optJSONObject(name);
                 if (value == null) continue;
-                target.put(name, new Entry(value.optLong("at", 0L),
-                    value.optLong("aid", 0L), value.optBoolean("followed", false)));
+                loaded.add(new java.util.AbstractMap.SimpleImmutableEntry<>(name,
+                    new Entry(value.optLong("at", 0L), value.optLong("aid", 0L),
+                        value.optBoolean("followed", false))));
+            }
+            // JSONObject does not preserve insertion order; restore recency order by timestamp.
+            java.util.Collections.sort(loaded, new java.util.Comparator<Map.Entry<String, Entry>>() {
+                @Override
+                public int compare(Map.Entry<String, Entry> a, Map.Entry<String, Entry> b) {
+                    return Long.compare(a.getValue().at, b.getValue().at);
+                }
+            });
+            for (Map.Entry<String, Entry> item : loaded) {
+                target.put(item.getKey(), item.getValue());
             }
         } catch (Throwable ignored) {
         }
