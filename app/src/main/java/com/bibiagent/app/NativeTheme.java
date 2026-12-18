@@ -44,6 +44,7 @@ final class NativeTheme {
     private static final WeakHashMap<View, Boolean> edgeExclusionEnabled = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> edgeExclusionInstalled = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> edgeExclusionFull = new WeakHashMap<>();
+    private static final WeakHashMap<View, Boolean> edgeExclusionBoth = new WeakHashMap<>();
 
     private NativeTheme() {
     }
@@ -461,11 +462,18 @@ final class NativeTheme {
         });
     }
 
+    static void setBothSidesEdgeExclusion(View view, boolean bothSides) {
+        if (view == null) return;
+        edgeExclusionBoth.put(view, Boolean.valueOf(bothSides));
+        applyEdgeExclusion(view);
+    }
+
     static void allowSystemEdgeGestures(View view) {
         if (view == null || Build.VERSION.SDK_INT < 29) {
             return;
         }
         edgeExclusionEnabled.put(view, Boolean.FALSE);
+        edgeExclusionBoth.put(view, Boolean.FALSE);
         try {
             view.setSystemGestureExclusionRects(Collections.emptyList());
         } catch (Throwable th) {
@@ -504,13 +512,16 @@ final class NativeTheme {
             rects.add(new Rect(0, 0, edge, height));
             rects.add(new Rect(width - edge, 0, width, height));
         } else {
-            // Keep the left screen edge free for the system back gesture; only
-            // reserve a narrow band on the right for the in-app edge search.
+            // Reserve the right band for the in-app edge search; when the home feed's
+            // left/right swipe-to-search is enabled, reserve the matching left band too.
             int edge = Math.min(width / 2, Math.round(dp(context, 56.0f)));
             int band = Math.min(height, Math.round(dp(context, 200.0f)));
             int top = Math.max(0, (height - band) / 2);
             int bottom = Math.min(height, top + band);
             rects.add(new Rect(width - edge, top, width, bottom));
+            if (Boolean.TRUE.equals(edgeExclusionBoth.get(view))) {
+                rects.add(new Rect(0, top, edge, bottom));
+            }
         }
         try {
             view.setSystemGestureExclusionRects(rects);

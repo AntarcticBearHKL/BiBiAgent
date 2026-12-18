@@ -635,10 +635,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             return;
         }
         boolean reserve = this.overlay == null && this.myView == null && !hasModuleOverlay() && this.currentTabIndex != 3 && (this.feed == null || !this.feed.isSearchOpen());
-        if (!reserve) {
+        boolean onFeed = this.currentView == this.feed && this.feed != null;
+        if (!reserve || (onFeed && !PlaybackSettings.searchSwipe(this))) {
             NativeTheme.allowSystemEdgeGestures(this.root);
         } else {
             NativeTheme.excludeSystemEdgeGestures(this.root);
+            boolean bothEdges = onFeed && !this.feed.isSearchOpen() && PlaybackSettings.searchSwipe(this);
+            NativeTheme.setBothSidesEdgeExclusion(this.root, bothEdges);
         }
     }
 
@@ -1797,6 +1800,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             && !this.searchVisible && this.messagesView == null && this.moduleView == null) {
             this.feed.onResumeFeed();
         }
+        refreshSystemEdgeGestures();
         if (this.root != null && !TutorialSettings.seen(this, PageTourView.TOUR_FEED)) {
             this.root.postDelayed(new Runnable() {
                 @Override

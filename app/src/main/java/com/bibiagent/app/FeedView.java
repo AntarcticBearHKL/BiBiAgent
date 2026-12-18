@@ -1417,14 +1417,15 @@ final class FeedView extends FrameLayout {
                 float dx = event.getX() - this.gestureDownX;
                 float dy = event.getY() - this.gestureDownY;
                 float width = Math.max(1, getWidth());
+                boolean leftZone = this.gestureDownX < width / 6.0f;
                 boolean rightZone = this.gestureDownX > (5.0f * width) / 6.0f;
                 if (this.searchDragging || this.feedMovingAtTouch || Math.abs(dx) <= NativeTheme.dp(this.context, 28.0f) || Math.abs(dx) <= Math.abs(dy) * 1.3f) {
                     return false;
                 }
-                // The left edge is reserved for the system back gesture; only the
-                // right edge drags the search panel open in-app.
-                if (rightZone && dx < 0.0f && PlaybackSettings.searchSwipe(this.context)) {
-                    beginSearchDrag(false);
+                // Either screen edge can drag the search panel inward when enabled.
+                if (PlaybackSettings.searchSwipe(this.context)
+                    && ((rightZone && dx < 0.0f) || (leftZone && dx > 0.0f))) {
+                    beginSearchDrag(leftZone);
                     this.searchDragging = true;
                     return true;
                 }
@@ -1531,6 +1532,7 @@ final class FeedView extends FrameLayout {
 
     void openSearchFromHost() {
         ensureSearch();
+        this.searchFromLeft = false;
         openSearch();
     }
 
@@ -1564,7 +1566,8 @@ final class FeedView extends FrameLayout {
         this.searchOpen = false;
         this.host.onSearchVisibility(false);
         float width = getWidth();
-        float target = swipeEdge == android.window.BackEvent.EDGE_LEFT ? width : -width;
+        // Close back toward the edge the panel entered from.
+        float target = this.searchFromLeft ? -width : width;
         Log.i("BiBiAgentBack", "closeSearch edge=" + swipeEdge + " target=" + target);
         if (animate) {
             this.searchView.animate().translationX(target).setDuration(220L).withEndAction(new Runnable() {

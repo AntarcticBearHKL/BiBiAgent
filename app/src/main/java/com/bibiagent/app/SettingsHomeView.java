@@ -240,7 +240,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 PlaybackSettings.setModeSwipe(SettingsHomeView.this.context, checked);
             }
         });
-        addToggle("滑动打开搜索", PlaybackSettings.searchSwipe(this.context), new SettingsToggle.OnCheckedChangeListener() {
+        addToggle("左右边缘滑动打开搜索", PlaybackSettings.searchSwipe(this.context), new SettingsToggle.OnCheckedChangeListener() {
             @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
             public void onCheckedChanged(SettingsToggle button, boolean checked) {
                 PlaybackSettings.setSearchSwipe(SettingsHomeView.this.context, checked);
