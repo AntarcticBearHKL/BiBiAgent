@@ -1739,14 +1739,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.tutorialView != null) {
             return;
         }
-        if (!TutorialSettings.seen(this, PageTourView.TOUR_FEED)
-            || PageTourView.TOUR_FEED.equals(this.pendingTourKey)) {
-            maybeShowPageTour(PageTourView.TOUR_FEED, "");
-            return;
-        }
+        // Home onboarding order: choose feed mode -> how to open search -> swipe up toolbar.
         if (!TutorialSettings.seen(this, HomeSearchGuideView.KEY)
             && this.pendingTourKey.isEmpty()) {
             maybeShowHomeSearchGuide();
+            return;
+        }
+        if (!TutorialSettings.seen(this, PageTourView.TOUR_FEED)
+            || PageTourView.TOUR_FEED.equals(this.pendingTourKey)) {
+            maybeShowPageTour(PageTourView.TOUR_FEED, "");
         }
     }
 
@@ -1795,6 +1796,23 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             && this.myView == null && !hasModuleOverlay() && !isAgentVisible()
             && !this.searchVisible && this.messagesView == null && this.moduleView == null) {
             this.feed.onResumeFeed();
+        }
+        if (this.root != null && !TutorialSettings.seen(this, PageTourView.TOUR_FEED)) {
+            this.root.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isFinishing() && !isDestroyed() && MainActivity.this.root != null
+                        && MainActivity.this.currentView == MainActivity.this.feed
+                        && MainActivity.this.homeModeGuide == null
+                        && MainActivity.this.homeSearchGuide == null
+                        && MainActivity.this.tutorialView == null
+                        && MainActivity.this.overlay == null && MainActivity.this.myView == null
+                        && !MainActivity.this.hasModuleOverlay()
+                        && !MainActivity.this.isAgentVisible()) {
+                        MainActivity.this.maybeShowPageTour(PageTourView.TOUR_FEED, "");
+                    }
+                }
+            }, 180L);
         }
     }
 
@@ -1866,7 +1884,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 public void run() {
                     if (!isFinishing() && !isDestroyed() && MainActivity.this.root != null
                         && MainActivity.this.homeModeGuide == null && MainActivity.this.tutorialView == null) {
-                        MainActivity.this.maybeShowPageTour(PageTourView.TOUR_FEED, "");
+                        if (!TutorialSettings.seen(MainActivity.this, HomeSearchGuideView.KEY)) {
+                            MainActivity.this.maybeShowHomeSearchGuide();
+                        } else {
+                            MainActivity.this.maybeShowPageTour(PageTourView.TOUR_FEED, "");
+                        }
                     }
                 }
             }, 160L);
@@ -2051,20 +2073,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             && this.myView == null && !hasModuleOverlay() && !isAgentVisible() && !this.searchVisible
             && this.messagesView == null && this.moduleView == null) {
             this.feed.onResumeFeed();
-        }
-        if (markSeen && PageTourView.TOUR_FEED.equals(key) && this.root != null
-            && !TutorialSettings.seen(this, HomeSearchGuideView.KEY)) {
-            this.root.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    if (!isFinishing() && !isDestroyed() && MainActivity.this.root != null
-                        && MainActivity.this.currentView == MainActivity.this.feed
-                        && MainActivity.this.homeModeGuide == null
-                        && MainActivity.this.tutorialView == null) {
-                        MainActivity.this.maybeShowHomeSearchGuide();
-                    }
-                }
-            }, 240L);
         }
     }
 
