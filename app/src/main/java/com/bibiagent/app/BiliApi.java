@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -86,6 +87,8 @@ final class BiliApi {
     private final TtlCache<String, JSONObject> recommendCache = new TtlCache<>(180000, 16);
     private final Set<String> recommendPrefetching = new HashSet();
     private final ExecutorService recommendPrefetchPool = Executors.newSingleThreadExecutor();
+    private volatile String cachedWbiKey = "";
+    private volatile long cachedWbiAt = 0L;
     private final TtlCache<String, String> shareCache = new TtlCache<>(600000, 32);
     private final Set<String> sharePrefetching = new HashSet();
 
@@ -308,196 +311,302 @@ final class BiliApi {
         }
     }
 
-    JSONObject recommend(int page, int ps, int fresh, int fetchRow) {
-        Object lock;
-        Object lock2;
-        JSONObject cached = null;
-        int pn = Math.max(1, page);
-        int size = ps <= 0 ? 20 : ps;
-        int freshIndex = fresh <= 0 ? pn : fresh;
-        int rowCursor = Math.max(1, fetchRow);
-        String cacheKey = pn + ":" + size + ":" + freshIndex + ":" + rowCursor;
-        JSONObject cached2 = this.recommendCache.get(cacheKey);
-        if (cached2 != null) {
-            return cached2;
+    /** Request context for official Web WBI and App home recommendation endpoints. */
+    static final class FeedQuery {
+        boolean app;
+        int page = 1;
+        int ps = 20;
+        int freshIdx = 1;
+        int fresh1h = 1;
+        int brush = 1;
+        int fetchRow = 1;
+        int screenWidth = 1080;
+        int screenHeight = 2400;
+        String appCursor = "0";
+        int appFlush = 0;
+        boolean appPull = true;
+        String lastShowList = "";
+        String uniqId = "";
+
+        FeedQuery copy() {
+            FeedQuery out = new FeedQuery();
+            out.app = app;
+            out.page = page;
+            out.ps = ps;
+            out.freshIdx = freshIdx;
+            out.fresh1h = fresh1h;
+            out.brush = brush;
+            out.fetchRow = fetchRow;
+            out.screenWidth = screenWidth;
+            out.screenHeight = screenHeight;
+            out.appCursor = appCursor;
+            out.appFlush = appFlush;
+            out.appPull = appPull;
+            out.lastShowList = lastShowList;
+            out.uniqId = uniqId;
+            return out;
         }
+    }
+
+    JSONObject recommend(int page, int ps, int fresh, int fetchRow) {
+        FeedQuery q = new FeedQuery();
+        q.app = FeedSourceSettings.useApp(this.context);
+        q.page = Math.max(1, page);
+        q.ps = ps <= 0 ? 20 : ps;
+        q.freshIdx = fresh <= 0 ? q.page : fresh;
+        q.fresh1h = q.freshIdx;
+        q.brush = q.freshIdx;
+        q.fetchRow = Math.max(1, fetchRow);
+        int[] screen = screenSize();
+        q.screenWidth = screen[0];
+        q.screenHeight = screen[1];
+        return recommendFeed(q);
+    }
+
+    JSONObject recommendFeed(FeedQuery input) {
+        if (input == null) return error(new IllegalArgumentException("missing feed query"));
+        FeedQuery q = input.copy();
+        prepareQuery(q);
+        String cacheKey = recommendCacheKey(q);
+        JSONObject cached = this.recommendCache.get(cacheKey);
+        if (cached != null) return cached;
+        Object lock;
         synchronized (this.recommendFlights) {
-            Object lock3 = this.recommendFlights.get(cacheKey);
-            if (lock3 == null) {
-                Object lock4 = new Object();
-                this.recommendFlights.put(cacheKey, lock4);
-                lock = lock4;
-            } else {
-                lock = lock3;
+            Object existing = this.recommendFlights.get(cacheKey);
+            if (existing == null) {
+                existing = new Object();
+                this.recommendFlights.put(cacheKey, existing);
             }
+            lock = existing;
         }
         synchronized (lock) {
             try {
                 cached = this.recommendCache.get(cacheKey);
-                if (cached != null) {
-                    try {
-                        synchronized (this.recommendFlights) {
-                            if (this.recommendFlights.get(cacheKey) == lock) {
-                                this.recommendFlights.remove(cacheKey);
-                            }
-                        }
-                    } catch (Throwable th) {
-                        th = th;
-                        lock2 = lock;
-                    }
-                } else {
-                    lock2 = lock;
-                    try {
-                        JSONObject out = recommendRequest(pn, size, freshIndex, rowCursor, page, ps);
-                        if (out != null && out.optBoolean("ok", false)) {
-                            this.recommendCache.put(cacheKey, out);
-                        }
-                        try {
-                            synchronized (this.recommendFlights) {
-                                if (this.recommendFlights.get(cacheKey) == lock2) {
-                                    this.recommendFlights.remove(cacheKey);
-                                }
-                            }
-                            return out;
-                        } catch (Throwable th2) {
-                            th = th2;
-                        }
-                    } catch (Throwable th3) {
-                        th = th3;
-                        cached2 = cached;
-                        try {
-                            synchronized (this.recommendFlights) {
-                                if (this.recommendFlights.get(cacheKey) == lock2) {
-                                    this.recommendFlights.remove(cacheKey);
-                                }
-                            }
-                            throw th;
-                        } catch (Throwable th4) {
-                            th = th4;
-                        }
+                if (cached != null) return cached;
+                JSONObject out = recommendRequest(q);
+                if (out != null && out.optBoolean("ok", false)) {
+                    this.recommendCache.put(cacheKey, out);
+                }
+                return out;
+            } finally {
+                synchronized (this.recommendFlights) {
+                    if (this.recommendFlights.get(cacheKey) == lock) {
+                        this.recommendFlights.remove(cacheKey);
                     }
                 }
-            } catch (Throwable th5) {
-                th = th5;
-                lock2 = lock;
-            }
-            if (th != null) {
-                throw new RuntimeException(th);
             }
         }
-        return cached;
     }
 
-    private JSONObject recommendRequest(int pn, int size, int freshIndex, int rowCursor, int page, int ps) {
-        Throwable error = null;
-        String str;
-        String str2 = CmcdData.Factory.OBJECT_TYPE_MUXED_AUDIO_AND_VIDEO;
-        JSONObject out = new JSONObject();
-        try {
-            try {
-                try {
-                    String raw = this.cookies.request("https://api.bilibili.com/x/web-interface/index/top/feed/rcmd?ps=" + size + "&fresh_type=4&fresh_idx=" + freshIndex + "&fresh_idx_1h=" + freshIndex + "&fetch_row=" + rowCursor + "&y_num=4&last_y_num=5&feed_version=V8&homepage_ver=1&brush=" + freshIndex + "&web_location=1430650&screen=1920-1080&platform=web", null, null);
-                    JSONObject data = new JSONObject(raw).optJSONObject("data");
-                    JSONArray list = data != null ? data.optJSONArray("item") : null;
-                    JSONArray items = new JSONArray();
-                    if (list != null) {
-                        int i = 0;
-                        while (i < list.length()) {
-                            JSONObject item = list.optJSONObject(i);
-                            if (item == null) {
-                                str = str2;
-                            } else {
-                                String gotoType = item.optString("goto", str2);
-                                if (gotoType.isEmpty() || str2.equals(gotoType)) {
-                                    str = str2;
-                                    if (!item.optString("bvid", "").isEmpty()) {
-                                        items.put(video(item, false));
-                                    }
-                                } else {
-                                    str = str2;
-                                }
-                            }
-                            i++;
-                            str2 = str;
-                        }
-                    }
-                    if (items.length() == 0) {
-                        return popular(page, ps);
-                    }
-                    out.put("ok", true);
-                    out.put("items", items);
-                    try {
-                        out.put("page", pn);
-                        out.put("fresh", freshIndex);
-                        return out;
-                    } catch (Throwable th) {
-                        error = th;
-                        Log.w(TAG, "recommend failed", error);
-                        return popular(page, ps);
-                    }
-                } catch (Throwable th2) {
-                    error = th2;
-                }
-            } catch (Throwable th3) {
-                error = th3;
-                Log.w(TAG, "recommend failed", error);
-                return popular(page, ps);
-            }
-        } catch (Throwable th4) {
-            error = th4;
+    private void prepareQuery(FeedQuery q) {
+        q.page = Math.max(1, q.page);
+        q.ps = q.ps <= 0 ? 20 : Math.min(30, q.ps);
+        q.freshIdx = Math.max(1, q.freshIdx);
+        q.fresh1h = Math.max(1, q.fresh1h);
+        q.brush = Math.max(1, q.brush);
+        q.fetchRow = Math.max(1, q.fetchRow);
+        if (q.screenWidth <= 0 || q.screenHeight <= 0) {
+            int[] screen = screenSize();
+            q.screenWidth = screen[0];
+            q.screenHeight = screen[1];
         }
-        return error(error);
+        if (q.appCursor == null || q.appCursor.isEmpty()) q.appCursor = "0";
+        if (!q.app) {
+            if (q.lastShowList == null) q.lastShowList = "";
+            if (q.lastShowList.isEmpty()) {
+                q.lastShowList = FeedSeenStore.buildWebLastShowList(this.context, 100);
+            }
+        }
+        if (q.uniqId == null || q.uniqId.isEmpty()) {
+            q.uniqId = String.valueOf(System.currentTimeMillis())
+                + String.format(Locale.ROOT, "%04d", (int) (Math.random() * 10000d));
+        }
+    }
+
+    private String recommendCacheKey(FeedQuery q) {
+        String account = this.cookies.loggedIn() ? String.valueOf(this.cookies.get("DedeUserID")) : "guest";
+        String shown = q.app ? "" : (q.lastShowList == null ? "" : q.lastShowList);
+        return (q.app ? "A" : "W") + ":" + account + ":" + q.page + ":" + q.ps + ":"
+            + q.freshIdx + ":" + q.fresh1h + ":" + q.brush + ":" + q.fetchRow + ":"
+            + q.screenWidth + "x" + q.screenHeight + ":" + q.appCursor + ":" + q.appFlush
+            + ":" + q.appPull + ":" + shown.hashCode();
+    }
+
+    private int[] screenSize() {
+        int width = 1080;
+        int height = 2400;
+        try {
+            if (this.context != null && this.context.getResources() != null) {
+                android.util.DisplayMetrics metrics = this.context.getResources().getDisplayMetrics();
+                if (metrics.widthPixels > 0) width = metrics.widthPixels;
+                if (metrics.heightPixels > 0) height = metrics.heightPixels;
+            }
+        } catch (Throwable ignored) {
+        }
+        return new int[]{width, height};
+    }
+
+    private JSONObject recommendRequest(FeedQuery q) {
+        if (q.app) {
+            try {
+                JSONObject appResult = AppFeedClient.fetch(this.cookies, q.appCursor, q.appFlush, q.appPull, q.ps);
+                if (appResult != null && appResult.optBoolean("ok", false)
+                    && appResult.optJSONArray("items") != null
+                    && appResult.optJSONArray("items").length() > 0) {
+                    appResult.put("page", q.page);
+                    appResult.put("fresh", q.freshIdx);
+                    return appResult;
+                }
+            } catch (Throwable error) {
+                Log.w(TAG, "app recommend failed, falling back to web wbi", error);
+            }
+        }
+        try {
+            JSONObject web = webRecommendRequest(q, true);
+            if (web != null && web.optBoolean("ok", false)) return web;
+        } catch (Throwable error) {
+            Log.w(TAG, "web wbi recommend failed", error);
+        }
+        try {
+            JSONObject legacy = webRecommendRequest(q, false);
+            if (legacy != null && legacy.optBoolean("ok", false)) return legacy;
+        } catch (Throwable error) {
+            Log.w(TAG, "legacy web recommend failed", error);
+        }
+        return popular(q.page, q.ps);
+    }
+
+    private JSONObject webRecommendRequest(FeedQuery q, boolean wbi) throws Exception {
+        TreeMap<String, String> params = new TreeMap<>();
+        params.put("ps", String.valueOf(q.ps));
+        params.put("fresh_type", "4");
+        params.put("fresh_idx", String.valueOf(q.freshIdx));
+        params.put("fresh_idx_1h", String.valueOf(q.fresh1h));
+        params.put("fetch_row", String.valueOf(q.fetchRow));
+        params.put("y_num", "4");
+        params.put("last_y_num", "5");
+        params.put("feed_version", "V8");
+        params.put("homepage_ver", "1");
+        params.put("brush", String.valueOf(q.brush));
+        params.put("web_location", "1430650");
+        params.put("screen", q.screenWidth + "-" + q.screenHeight);
+        params.put("platform", "web");
+        if (q.lastShowList != null && !q.lastShowList.isEmpty()) {
+            params.put("last_showlist", q.lastShowList);
+        }
+        if (q.uniqId != null && !q.uniqId.isEmpty()) {
+            params.put("uniq_id", q.uniqId);
+        }
+        String url;
+        if (wbi) {
+            String key = wbiKey();
+            if (key.isEmpty()) throw new IOException("wbi key unavailable");
+            url = "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?"
+                + WbiSigner.sign(params, key);
+        } else {
+            url = "https://api.bilibili.com/x/web-interface/index/top/feed/rcmd?"
+                + WbiSigner.query(params);
+        }
+        String raw = this.cookies.request(url, null, null);
+        JSONObject root = new JSONObject(raw);
+        int code = root.optInt("code", -1);
+        if (code != 0) {
+            throw new IOException("web feed code=" + code + " msg=" + root.optString("message", ""));
+        }
+        JSONObject data = root.optJSONObject("data");
+        JSONArray list = data == null ? null : data.optJSONArray("item");
+        JSONArray items = new JSONArray();
+        if (list != null) {
+            for (int i = 0; i < list.length(); i += 1) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null) continue;
+                String gotoType = item.optString("goto", "av");
+                if ((gotoType.isEmpty() || "av".equals(gotoType))
+                    && !item.optString("bvid", "").isEmpty()) {
+                    items.put(video(item, false));
+                }
+            }
+        }
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("items", items);
+        out.put("page", q.page);
+        out.put("fresh", q.freshIdx);
+        out.put("source", "web");
+        out.put("wbi", wbi);
+        Log.i(TAG, "web feed wbi=" + wbi + " page=" + q.page + " fetchRow=" + q.fetchRow
+            + " fresh=" + q.freshIdx + " lastShow=" + (q.lastShowList == null ? 0 : q.lastShowList.length())
+            + " raw=" + (list == null ? 0 : list.length()) + " kept=" + items.length());
+        return out;
+    }
+
+    private String wbiKey() {
+        long now = System.currentTimeMillis();
+        if (this.cachedWbiKey != null && !this.cachedWbiKey.isEmpty()
+            && now - this.cachedWbiAt < 6L * 60L * 60L * 1000L) {
+            return this.cachedWbiKey;
+        }
+        try {
+            String raw = this.cookies.request("https://api.bilibili.com/x/web-interface/nav", null, null);
+            JSONObject data = new JSONObject(raw).optJSONObject("data");
+            JSONObject wbi = data == null ? null : data.optJSONObject("wbi_img");
+            if (wbi != null) {
+                String key = WbiSigner.mixinKey(wbi.optString("img_url", ""), wbi.optString("sub_url", ""));
+                if (!key.isEmpty()) {
+                    this.cachedWbiKey = key;
+                    this.cachedWbiAt = now;
+                    return key;
+                }
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "wbi key failed", error);
+        }
+        return this.cachedWbiKey == null ? "" : this.cachedWbiKey;
+    }
+
+    void clearRecommendCache() {
+        this.recommendCache.clear();
     }
 
     void prefetchRecommend(int page, int ps, int fresh, int fetchRow) {
-        final int pn = Math.max(1, page);
-        final int size = ps <= 0 ? 20 : ps;
-        final int freshIndex = fresh <= 0 ? pn : fresh;
-        final int rowCursor = Math.max(1, fetchRow);
-        final String key = pn + ":" + size + ":" + freshIndex + ":" + rowCursor;
-        if (this.recommendCache.get(key) != null) {
-            return;
-        }
-        synchronized (this.recommendPrefetching) {
-            if (this.recommendPrefetching.add(key)) {
-                this.recommendPrefetchPool.execute(new Runnable() {
-        final BiliApi f$0 = BiliApi.this; // from class: com.bibiagent.app.BiliApi$$ExternalSyntheticLambda5
-                    @Override // java.lang.Runnable
-                    public final void run() {
-                        this.f$0.lambda$prefetchRecommend$2(pn, size, freshIndex, rowCursor, key);
-                    }
-                });
-            }
-        }
+        FeedQuery q = new FeedQuery();
+        q.app = FeedSourceSettings.useApp(this.context);
+        q.page = Math.max(1, page);
+        q.ps = ps <= 0 ? 20 : ps;
+        q.freshIdx = fresh <= 0 ? q.page : fresh;
+        q.fresh1h = q.freshIdx;
+        q.brush = q.freshIdx;
+        q.fetchRow = Math.max(1, fetchRow);
+        int[] screen = screenSize();
+        q.screenWidth = screen[0];
+        q.screenHeight = screen[1];
+        prefetchRecommend(q);
     }
 
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$prefetchRecommend$2(int pn, int size, int freshIndex, int rowCursor, String key) {
-        try {
-            try {
-                Thread.sleep(300L);
-                if (this.backgroundPrefetchPaused) {
-                    synchronized (this.recommendPrefetching) {
-                        this.recommendPrefetching.remove(key);
-                    }
-                } else {
-                    recommend(pn, size, freshIndex, rowCursor);
-                    synchronized (this.recommendPrefetching) {
-                        this.recommendPrefetching.remove(key);
-                    }
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                synchronized (this.recommendPrefetching) {
-                    this.recommendPrefetching.remove(key);
-                }
-            }
-        } catch (Throwable th) {
-            synchronized (this.recommendPrefetching) {
-                this.recommendPrefetching.remove(key);
-                throw new RuntimeException(th);
-            }
+    void prefetchRecommend(FeedQuery input) {
+        if (input == null) return;
+        final FeedQuery q = input.copy();
+        prepareQuery(q);
+        final String key = recommendCacheKey(q);
+        if (this.recommendCache.get(key) != null) return;
+        synchronized (this.recommendPrefetching) {
+            if (!this.recommendPrefetching.add(key)) return;
         }
+        this.recommendPrefetchPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(300L);
+                    if (!backgroundPrefetchPaused) recommendFeed(q);
+                } catch (Throwable error) {
+                    Log.w(TAG, "recommend prefetch failed", error);
+                } finally {
+                    synchronized (recommendPrefetching) {
+                        recommendPrefetching.remove(key);
+                    }
+                }
+            }
+        });
     }
 
     JSONObject search(String keyword, int page) {
@@ -2142,6 +2251,19 @@ final class BiliApi {
             out.put("bvid", item.optString("bvid", ""));
             out.put("aid", item.optLong("aid", item.optLong("id", 0L)));
             out.put(CmcdConfiguration.KEY_CONTENT_ID, item.optLong(CmcdConfiguration.KEY_CONTENT_ID, 0L));
+            out.put("durationSec", Math.max(0, item.optInt("duration", 0)));
+            out.put("track_id", item.optString("track_id", item.optString("trackId", "")));
+            out.put("from_spmid", item.optString("from_spmid", ""));
+            out.put("tid", item.optLong("tid", 0L));
+            out.put("tname", item.optString("tname", ""));
+            out.put("is_followed", item.optInt("is_followed", 0));
+            JSONObject rcmdReasonObj = item.optJSONObject("rcmd_reason");
+            if (rcmdReasonObj != null) {
+                out.put("rcmd_reason", strip(rcmdReasonObj.optString("content", "")));
+                out.put("rcmd_reason_type", rcmdReasonObj.optInt("reason_type", 0));
+            } else {
+                out.put("rcmd_reason", item.optString("rcmd_reason", ""));
+            }
             out.put("title", title2);
             try {
                 out.put("pic", pic);

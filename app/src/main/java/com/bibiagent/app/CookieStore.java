@@ -306,16 +306,26 @@ final class CookieStore {
 
     /* JADX WARN: Code duplicated, block: B:110:? A[SYNTHETIC] */
     /* JADX WARN: Code duplicated, block: B:98:0x01a2 A[EXC_TOP_SPLITTER, SYNTHETIC] */
+    String requestNoCookies(String url, Map<String, String> extraHeaders, String method) throws Exception {
+        return requestInternal(url, extraHeaders, method, null, 0, false);
+    }
+
     String request(String url, Map<String, String> extraHeaders, String method, String formBody, int timeoutMs) throws Exception {
+        return requestInternal(url, extraHeaders, method, formBody, timeoutMs, true);
+    }
+
+    private String requestInternal(String url, Map<String, String> extraHeaders, String method, String formBody, int timeoutMs, boolean includeCookies) throws Exception {
         Throwable th;
         String host;
-        ensureBuvid();
+        if (includeCookies) ensureBuvid();
         long startedAt = System.currentTimeMillis();
         String verb = method == null ? "GET" : method;
         Request.Builder builder = new Request.Builder().url(url).header(HttpHeaders.USER_AGENT, UA).header(HttpHeaders.REFERER, "https://www.bilibili.com/").header(HttpHeaders.ACCEPT, "application/json, text/plain, */*").header(HttpHeaders.ACCEPT_ENCODING, "gzip, deflate");
-        String cookie = header();
-        if (!cookie.isEmpty()) {
-            builder.header(HttpHeaders.COOKIE, cookie);
+        if (includeCookies) {
+            String cookie = header();
+            if (!cookie.isEmpty()) {
+                builder.header(HttpHeaders.COOKIE, cookie);
+            }
         }
         if (extraHeaders != null) {
             for (Map.Entry<String, String> e : extraHeaders.entrySet()) {

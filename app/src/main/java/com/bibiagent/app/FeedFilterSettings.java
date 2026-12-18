@@ -54,16 +54,16 @@ final class FeedFilterSettings {
         long start = startMillis(context);
         boolean watched = filterWatched(context);
         for (VideoItem item : items) {
-            if (item != null && (!watched || !WatchStore.hasWatched(item.bvid))) {
-                if (start > 0) {
-                    if (item.pubdate > 0) {
-                        long seconds = item.pubdate > 100000000000L ? item.pubdate / 1000 : item.pubdate;
-                        if (1000 * seconds < start) {
-                        }
-                    }
-                }
-                result.add(item);
+            if (item == null) continue;
+            if (watched && (WatchStore.hasWatched(item.bvid)
+                    || (item.cid > 0 && WatchStore.hasWatchedCid(item.cid)))) {
+                continue;
             }
+            if (start > 0 && item.pubdate > 0) {
+                long seconds = item.pubdate > 100000000000L ? item.pubdate / 1000 : item.pubdate;
+                if (1000L * seconds < start) continue;
+            }
+            result.add(item);
         }
         return result;
     }

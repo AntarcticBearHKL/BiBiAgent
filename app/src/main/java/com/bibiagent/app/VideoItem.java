@@ -28,6 +28,14 @@ final class VideoItem {
     long epId = 0;
     int progressSec = 0;
     float aspect = 0.0f;
+    String trackId = "";
+    String fromSpmid = "";
+    String rcmdReason = "";
+    int rcmdReasonType = 0;
+    int isFollowed = 0;
+    long tid = 0;
+    String tname = "";
+    String recommendSource = "";
 
     VideoItem() {
     }
@@ -59,6 +67,20 @@ final class VideoItem {
         item.desc = json.optString("desc", "");
         item.progressSec = json.optInt(NotificationCompat.CATEGORY_PROGRESS, 0);
         item.aspect = (float) json.optDouble("aspect", 0.0d);
+        item.trackId = json.optString("track_id", json.optString("trackId", ""));
+        item.fromSpmid = json.optString("from_spmid", "");
+        item.recommendSource = json.optString("source", "");
+        if (item.fromSpmid.isEmpty() && !item.trackId.isEmpty()) {
+            item.fromSpmid = "tm.recommend.0.0";
+        }
+        item.rcmdReason = json.optString("rcmd_reason", "");
+        item.rcmdReasonType = json.optInt("rcmd_reason_type", 0);
+        item.isFollowed = json.optInt("is_followed", 0);
+        item.tid = json.optLong("tid", 0L);
+        item.tname = json.optString("tname", "");
+        if (item.durationSec <= 0 && item.duration != null && !item.duration.isEmpty()) {
+            item.durationSec = parseDuration(item.duration);
+        }
         if (item.title.isEmpty()) {
             item.title = "视频";
         }
@@ -76,5 +98,18 @@ final class VideoItem {
             return "";
         }
         return url.startsWith("//") ? "https:" + url : url;
+    }
+
+    private static int parseDuration(String value) {
+        try {
+            String[] parts = value.trim().split(":");
+            int sec = 0;
+            for (String part : parts) {
+                sec = sec * 60 + Integer.parseInt(part);
+            }
+            return Math.max(0, sec);
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 }

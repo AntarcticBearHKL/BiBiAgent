@@ -4793,7 +4793,11 @@ final class PlayerOverlay extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$reportWatchHistory$42(long aid, long cid, int seconds) {
-        this.extras.reportHistory(aid, cid, seconds);
+        String bvid = this.item.bvid;
+        long durationSec = Math.max(0L, Math.round(this.durationMs / 1000.0d));
+        if (durationSec <= 0 && this.item.durationSec > 0) durationSec = this.item.durationSec;
+        this.extras.reportHistory(aid, cid, seconds, durationSec, bvid,
+            this.item.trackId, this.item.fromSpmid);
     }
 
     void destroy() {

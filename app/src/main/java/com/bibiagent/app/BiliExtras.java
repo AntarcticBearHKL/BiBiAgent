@@ -401,6 +401,11 @@ final class BiliExtras {
     }
 
     JSONObject reportHistory(long aid, long cid, int progressSec) {
+        return reportHistory(aid, cid, progressSec, 0L, null, null, null);
+    }
+
+    JSONObject reportHistory(long aid, long cid, int progressSec, long durationSec,
+                             String bvid, String trackId, String fromSpmid) {
         if (!canWrite()) {
             return needLogin("请先登录");
         }
@@ -408,11 +413,57 @@ final class BiliExtras {
             return apiFailure(-1, "缺少视频信息");
         }
         try {
+            if (trackId != null && !trackId.isEmpty() && bvid != null && !bvid.isEmpty()) {
+                String spmidFrom = fromSpmid == null || fromSpmid.isEmpty()
+                    ? "tm.recommend.0.0" : fromSpmid;
+                JSONObject json = post("https://api.bilibili.com/x/click-interface/web/heartbeat",
+                    form("aid", String.valueOf(aid),
+                        "bvid", bvid,
+                        "cid", String.valueOf(cid),
+                        "played_time", String.valueOf(Math.max(0, progressSec)),
+                        "video_duration", String.valueOf(Math.max(0, durationSec)),
+                        "type", "3",
+                        "play_type", "0",
+                        "track_id", trackId,
+                        "from_spmid", spmidFrom,
+                        "spmid", "333.788.0.0",
+                        "csrf", csrf()));
+                return writeResult(json, "reported", true);
+            }
             JSONObject json = post("https://api.bilibili.com/x/v2/history/report",
                 form("aid", String.valueOf(aid),
                     "cid", String.valueOf(cid),
                     "progress", String.valueOf(Math.max(0, progressSec)),
                     "platform", "android",
+                    "csrf", csrf()));
+            return writeResult(json, "reported", true);
+        } catch (Throwable error) {
+            return error(error);
+        }
+    }
+
+    /** Reports "not interested" to the official Web recommendation feedback endpoint. */
+    JSONObject dislikeRecommendation(VideoItem item, int reasonId) {
+        if (item == null || item.aid <= 0) {
+            return apiFailure(-1, "缺少视频信息");
+        }
+        if (!canWrite()) {
+            return needLogin("请先登录");
+        }
+        try {
+            String track = item.trackId == null ? "" : item.trackId;
+            if (track.length() > 2048) track = track.substring(0, 2048);
+            JSONObject json = post("https://api.bilibili.com/x/web-interface/feedback/dislike",
+                form("app_id", "100",
+                    "platform", "5",
+                    "from_spmid", "",
+                    "spmid", "333.1007.0.0",
+                    "goto", "av",
+                    "id", String.valueOf(item.aid),
+                    "mid", String.valueOf(Math.max(0L, item.mid)),
+                    "track_id", track,
+                    "feedback_page", "1",
+                    "reason_id", String.valueOf(reasonId),
                     "csrf", csrf()));
             return writeResult(json, "reported", true);
         } catch (Throwable error) {

@@ -15,16 +15,19 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import androidx.media3.extractor.metadata.dvbsi.AppInfoTableDecoder;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -115,6 +118,13 @@ final class FeedView extends FrameLayout {
     private int gridConsecutiveFetches = 0;
     private boolean gridQueueCheckPosted = false;
     private int gridLastFocusRow = 0;
+    private BiliApi.FeedQuery gridQuery = new BiliApi.FeedQuery();
+    private boolean gridAppStarted = false;
+    private BiliApi.FeedQuery loadQuery = new BiliApi.FeedQuery();
+    private boolean loadAppStarted = false;
+    private int loadEmptyFillPasses = 0;
+    private final ArrayDeque<Long> diversityOwners = new ArrayDeque<>();
+    private final ArrayDeque<String> diversityTitles = new ArrayDeque<>();
     private final Runnable gridQueueCheckRunnable = new Runnable() {
         @Override // java.lang.Runnable
         public void run() {
@@ -198,6 +208,7 @@ final class FeedView extends FrameLayout {
         this.extras = extras;
         this.cookies = cookies;
         this.host = host;
+        FeedSeenStore.init(context);
         this.prefetcher = new FeedPrefetchManager(context, api, cookies);
         this.fresh = storedFresh();
         this.frictionlessSlop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -696,8 +707,33 @@ final class FeedView extends FrameLayout {
         if (reset || !isFrictionless() || allowCruise) {
             if (reset) {
                 this.loadVersion++;
+                this.loadEmptyFillPasses = 0;
+                this.diversityOwners.clear();
+                this.diversityTitles.clear();
+                this.api.clearRecommendCache();
+                boolean app = FeedSourceSettings.useApp(this.context);
+                BiliApi.FeedQuery q = new BiliApi.FeedQuery();
+                q.app = app;
+                q.page = 1;
+                q.ps = 20;
+                int[] screen = feedScreenSize();
+                q.screenWidth = screen[0];
+                q.screenHeight = screen[1];
+                q.freshIdx = storedFresh();
+                q.fresh1h = q.freshIdx;
+                q.brush = q.freshIdx;
+                q.fetchRow = 1;
+                if (app) {
+                    q.appCursor = "0";
+                    q.appFlush = this.loadAppStarted ? 6 : 0;
+                    q.appPull = true;
+                    this.loadAppStarted = true;
+                } else {
+                    q.lastShowList = FeedSeenStore.buildWebLastShowList(this.context, 100);
+                }
+                this.loadQuery = q;
                 this.nextPage = 1;
-                this.fresh = storedFresh();
+                this.fresh = q.freshIdx;
                 this.hasMore = true;
                 this.filterFillPasses = 0;
                 this.filterFilling = false;
@@ -706,13 +742,14 @@ final class FeedView extends FrameLayout {
             this.loading = true;
             final int version = this.loadVersion;
             final int page = this.nextPage;
-            final int freshIndex = this.fresh;
-            final int fetchRow = ((Math.max(1, page) - 1) * 5) + 1;
+            final BiliApi.FeedQuery query = this.loadQuery.copy();
+            query.page = page;
+            query.ps = 20;
             this.feedLoadPool.execute(new Runnable() {
         final FeedView f$0 = FeedView.this; // from class: com.bibiagent.app.FeedView$$ExternalSyntheticLambda12
                 @Override // java.lang.Runnable
                 public final void run() {
-                    this.f$0.lambda$load$4(page, freshIndex, fetchRow, version, reset, allowCruise);
+                    this.f$0.lambda$load$4(page, query, version, reset, allowCruise);
                 }
             });
             if (reset) {
@@ -740,7 +777,8 @@ final class FeedView extends FrameLayout {
                                 }
                                 int fallbackVersion = FeedView.this.loadVersion + 1;
                                 FeedView.this.loadVersion = fallbackVersion;
-                                FeedView.this.lambda$load$3(fallbackVersion, fallback, true, false, 1);
+                                FeedView.this.lambda$load$3(fallbackVersion, fallback, true, false, 1,
+                                    FeedView.this.loadQuery.copy());
                             }
                         });
                     }
@@ -750,8 +788,9 @@ final class FeedView extends FrameLayout {
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$load$4(final int page, int freshIndex, int fetchRow, final int version, final boolean reset, final boolean allowCruise) {
-        JSONObject result = this.api.recommend(page, 20, freshIndex, fetchRow);
+    public /* synthetic */ void lambda$load$4(final int page, final BiliApi.FeedQuery query,
+                                             final int version, final boolean reset, final boolean allowCruise) {
+        JSONObject result = this.api.recommendFeed(query);
         JSONObject value = (result == null || !result.optBoolean("ok", false)) ? this.api.popular(page, 20) : result;
         if (reset && (value == null || !value.optBoolean("ok", false) || value.optJSONArray("items") == null || value.optJSONArray("items").length() == 0)) {
             JSONObject fallback = this.api.popular(page, 20);
@@ -764,7 +803,7 @@ final class FeedView extends FrameLayout {
         final FeedView f$0 = FeedView.this; // from class: com.bibiagent.app.FeedView$$ExternalSyntheticLambda9
             @Override // java.lang.Runnable
             public final void run() {
-                this.f$0.lambda$load$3(version, selected, reset, allowCruise, page);
+                this.f$0.lambda$load$3(version, selected, reset, allowCruise, page, query);
             }
         });
     }
@@ -844,7 +883,8 @@ final class FeedView extends FrameLayout {
                     unique.add(item);
                 }
             }
-            List<VideoItem> rows = FeedFilterSettings.filter(this.context, unique);
+            List<VideoItem> rows = acceptIncomingRows(
+                FeedFilterSettings.filter(this.context, unique), false, "story");
             if (!rows.isEmpty()) {
                 this.items.addAll(rows);
                 this.adapter.append(rows);
@@ -892,7 +932,7 @@ final class FeedView extends FrameLayout {
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$load$3(int version, JSONObject value, boolean reset, boolean allowCruise, int page) {
+    public /* synthetic */ void lambda$load$3(int version, JSONObject value, boolean reset, boolean allowCruise, int page, BiliApi.FeedQuery query) {
         if (version != this.loadVersion) {
             return;
         }
@@ -917,14 +957,37 @@ final class FeedView extends FrameLayout {
             return;
         }
         List<VideoItem> rawRows = parseItems(value);
-        List<VideoItem> rows = FeedFilterSettings.filter(this.context, rawRows);
-        this.hasMore = !rawRows.isEmpty();
-        this.nextPage++;
-        this.fresh++;
+        if (reset) {
+            this.items.clear();
+            this.adapter.setItems(new ArrayList<>());
+            if (this.immersive != null) this.immersive.setItems(new ArrayList<>());
+        }
+        List<VideoItem> rows = acceptIncomingRows(
+            FeedFilterSettings.filter(this.context, rawRows), true, "immersive page=" + page);
+        this.hasMore = !rawRows.isEmpty() || value.optBoolean("has_more", false);
+        String source = value.optString("source", query.app ? "app" : "web");
+        int rowsFetched = Math.max(1, (rawRows.size() + 3) / 4);
+        int nextPage = page + 1;
+        query.page = nextPage;
+        if ("app".equals(source)) {
+            String nextCursor = value.optString("next_cursor", "");
+            if (nextCursor != null && !nextCursor.isEmpty()) query.appCursor = nextCursor;
+            query.appFlush = 8;
+            query.appPull = false;
+        }
+        query.freshIdx = Math.max(1, query.freshIdx + 1);
+        query.fresh1h = Math.max(1, query.fresh1h + 1);
+        query.brush = Math.max(1, query.brush + 1);
+        query.fetchRow = Math.max(1, query.fetchRow + rowsFetched);
+        query.lastShowList = query.app ? "" : FeedSeenStore.buildWebLastShowList(this.context, 100);
+        this.loadQuery = query.copy();
+        this.nextPage = nextPage;
+        this.fresh = query.freshIdx;
         storeFresh(this.fresh);
-        int warmPage = this.nextPage;
-        int warmFresh = this.fresh;
-        this.api.prefetchRecommend(warmPage, 20, warmFresh, ((Math.max(1, warmPage) - 1) * 5) + 1);
+        this.api.prefetchRecommend(query.copy());
+        if (!rows.isEmpty()) {
+            this.loadEmptyFillPasses = 0;
+        }
         if (reset) {
             this.resetRetries = 0;
             this.deferredRows.clear();
@@ -1002,6 +1065,19 @@ final class FeedView extends FrameLayout {
         updatePreparedTarget();
         if (!this.immersiveMode) {
             this.main.post(new FeedView$$ExternalSyntheticLambda17(this));
+        }
+        if (rows.isEmpty() && this.hasMore && this.loadEmptyFillPasses < 5) {
+            final int fillVersion = version;
+            this.loadEmptyFillPasses++;
+            this.main.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (fillVersion == FeedView.this.loadVersion && !FeedView.this.loading
+                        && FeedView.this.hasMore) {
+                        FeedView.this.load(false);
+                    }
+                }
+            }, 140L);
         }
     }
 
@@ -1091,6 +1167,174 @@ final class FeedView extends FrameLayout {
             }
         }
         return rows;
+    }
+
+    private int[] feedScreenSize() {
+        int width = 1080;
+        int height = 2400;
+        try {
+            android.util.DisplayMetrics metrics = this.context.getResources().getDisplayMetrics();
+            if (metrics.widthPixels > 0) width = metrics.widthPixels;
+            if (metrics.heightPixels > 0) height = metrics.heightPixels;
+        } catch (Throwable ignored) {
+        }
+        return new int[]{width, height};
+    }
+
+    private static String feedKey(VideoItem item) {
+        if (item == null) return "";
+        if (item.bvid != null && !item.bvid.isEmpty()) return item.bvid;
+        if (item.aid > 0) return "a" + item.aid;
+        return "";
+    }
+
+    private boolean listContainsKey(List<VideoItem> list, String key) {
+        if (list == null || key == null || key.isEmpty()) return false;
+        for (VideoItem item : list) {
+            if (key.equals(feedKey(item))) return true;
+        }
+        return false;
+    }
+
+    private static String normalizeTitleKey(String title) {
+        if (title == null) return "";
+        String value = title.toLowerCase(Locale.ROOT)
+            .replaceAll("\\s+", "")
+            .replaceAll("[\\p{Punct}，。！？、：；（）【】《》“”‘’·]", "");
+        return value.length() > 48 ? value.substring(0, 48) : value;
+    }
+
+    private boolean diversityAllows(VideoItem item) {
+        long ownerKey = item.mid > 0 ? item.mid
+            : (item.owner == null || item.owner.isEmpty() ? 0L : (long) item.owner.hashCode());
+        if (ownerKey != 0L && this.diversityOwners.contains(ownerKey)) return false;
+        String titleKey = normalizeTitleKey(item.title);
+        return titleKey.length() < 4 || !this.diversityTitles.contains(titleKey);
+    }
+
+    private void recordDiversity(VideoItem item) {
+        long ownerKey = item.mid > 0 ? item.mid
+            : (item.owner == null || item.owner.isEmpty() ? 0L : (long) item.owner.hashCode());
+        if (ownerKey != 0L) {
+            this.diversityOwners.addLast(ownerKey);
+            while (this.diversityOwners.size() > 6) this.diversityOwners.removeFirst();
+        }
+        String titleKey = normalizeTitleKey(item.title);
+        if (titleKey.length() >= 4) {
+            this.diversityTitles.addLast(titleKey);
+            while (this.diversityTitles.size() > 8) this.diversityTitles.removeFirst();
+        }
+    }
+
+    /**
+     * Shared client-side feed hygiene: duplicate identity, local feedback/history memory,
+     * and a light local diversity window (same UP / title within recent cards).
+     */
+    private List<VideoItem> acceptIncomingRows(List<VideoItem> input, boolean diversity, String tag) {
+        return acceptIncomingRows(input, diversity, tag, false);
+    }
+
+    private List<VideoItem> acceptIncomingRows(List<VideoItem> input, boolean diversity, String tag, boolean evenOnly) {
+        List<VideoItem> out = new ArrayList<>();
+        if (input == null || input.isEmpty()) return out;
+        Set<String> batch = new HashSet<>();
+        int dup = 0;
+        int seen = 0;
+        int hidden = 0;
+        int diverse = 0;
+        for (VideoItem item : input) {
+            if (item == null) continue;
+            String key = feedKey(item);
+            if (key.isEmpty()) continue;
+            if (!batch.add(key)) {
+                dup++;
+                continue;
+            }
+            boolean checkCurrent = this.immersiveMode || !this.gridPendingReplace;
+            if ((checkCurrent && listContainsKey(this.items, key))
+                || (!this.immersiveMode && this.gridBuffer.containsBvid(item.bvid, item.aid))) {
+                dup++;
+                continue;
+            }
+            if (FeedSeenStore.isHidden(this.context, item)) {
+                hidden++;
+                continue;
+            }
+            if (FeedSeenStore.isBlocked(this.context, item)) {
+                seen++;
+                continue;
+            }
+            if (diversity && !diversityAllows(item)) {
+                diverse++;
+                continue;
+            }
+            out.add(item);
+        }
+        if (evenOnly && (out.size() & 1) == 1) {
+            // The grid buffer stores rows as item pairs; drop the odd tail so
+            // a page with ads/live cards filtered out cannot shift card pairs.
+            out.remove(out.size() - 1);
+        }
+        for (VideoItem item : out) {
+            recordDiversity(item);
+        }
+        if (!out.isEmpty()) {
+            FeedSeenStore.markShown(this.context, out);
+        }
+        Log.i(TAG, tag + " accept=" + out.size() + " in=" + input.size()
+            + " dup=" + dup + " seen=" + seen + " hidden=" + hidden
+            + " diverse=" + diverse + " shown=" + FeedSeenStore.shownCount(this.context));
+        return out;
+    }
+
+    private void onCardFeedback(final VideoItem item, final int reasonId) {
+        if (item == null) return;
+        FeedSeenStore.markHidden(this.context, item);
+        if (!this.immersiveMode) {
+            this.gridBuffer.removeBvid(item.bvid, item.aid);
+            replaceGridItemsFromBuffer(false);
+            scheduleGridQueueCheck();
+        } else {
+            String key = feedKey(item);
+            for (int i = this.adapter.getItemCount() - 1; i >= 0; i -= 1) {
+                if (key.equals(feedKey(this.adapter.items.get(i)))) {
+                    this.adapter.items.remove(i);
+                    this.adapter.notifyItemRemoved(i);
+                }
+            }
+            for (int i = this.items.size() - 1; i >= 0; i -= 1) {
+                if (key.equals(feedKey(this.items.get(i)))) this.items.remove(i);
+            }
+            syncImmersive();
+        }
+        final String successMessage = reasonId == 4
+            ? "已反馈：将减少该 UP 主的内容推荐" : "已反馈：将减少相似内容推荐";
+        final BiliExtras target = this.extras;
+        try {
+            this.feedLoadPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject result = null;
+                    try {
+                        if (target != null) result = target.dislikeRecommendation(item, reasonId);
+                    } catch (Throwable error) {
+                        Log.w(TAG, "feedback failed", error);
+                    }
+                    final boolean ok = result != null && result.optBoolean("ok", false);
+                    FeedView.this.main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(FeedView.this.context,
+                                ok ? successMessage : "已隐藏该内容（反馈上报失败，已本地生效）",
+                                Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            });
+        } catch (Throwable error) {
+            Log.w(TAG, "feedback schedule failed", error);
+        }
+        Toast.makeText(this.context, "已隐藏该内容，正在上报反馈…", Toast.LENGTH_SHORT).show();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1591,7 +1835,6 @@ final class FeedView extends FrameLayout {
         this.gridQueueToken++;
         this.gridFetchingPage = false;
         this.gridNextPage = 1;
-        this.gridFreshIndex = storedFresh();
         this.gridHasMore = true;
         this.gridResetRetries = 0;
         this.gridConsecutiveFetches = 0;
@@ -1600,6 +1843,33 @@ final class FeedView extends FrameLayout {
         this.gridBuffer.clear();
         this.loading = false;
         this.resetRetries = 0;
+        this.api.clearRecommendCache();
+        this.diversityOwners.clear();
+        this.diversityTitles.clear();
+        boolean app = FeedSourceSettings.useApp(this.context);
+        BiliApi.FeedQuery q = new BiliApi.FeedQuery();
+        q.app = app;
+        q.page = 1;
+        q.ps = 20;
+        int[] screen = feedScreenSize();
+        q.screenWidth = screen[0];
+        q.screenHeight = screen[1];
+        q.freshIdx = storedFresh();
+        q.fresh1h = q.freshIdx;
+        q.brush = q.freshIdx;
+        q.fetchRow = 1;
+        if (app) {
+            q.appCursor = "0";
+            q.appFlush = this.gridAppStarted ? 6 : 0;
+            q.appPull = true;
+            this.gridAppStarted = true;
+        } else {
+            q.lastShowList = FeedSeenStore.buildWebLastShowList(this.context, 100);
+        }
+        this.gridFreshIndex = q.freshIdx;
+        this.gridQuery = q;
+        Log.i(TAG, "grid reset source=" + (app ? "app" : "web") + " fresh=" + q.freshIdx
+            + " lastShow=" + (q.lastShowList == null ? 0 : q.lastShowList.length()));
         requestGridPage(this.gridQueueToken);
     }
 
@@ -1610,14 +1880,15 @@ final class FeedView extends FrameLayout {
         this.gridFetchingPage = true;
         this.gridConsecutiveFetches++;
         final int page = this.gridNextPage;
-        final int fresh = this.gridFreshIndex;
-        final int fetchRow = ((Math.max(1, page) - 1) * 5) + 1;
+        final BiliApi.FeedQuery query = this.gridQuery.copy();
+        query.page = page;
+        query.ps = 20;
         this.feedLoadPool.execute(new Runnable() {
-            @Override // java.lang.Runnable
+            @Override
             public void run() {
                 JSONObject selected = null;
                 try {
-                    JSONObject result = FeedView.this.api.recommend(page, 20, fresh, fetchRow);
+                    JSONObject result = FeedView.this.api.recommendFeed(query);
                     JSONObject value = (result == null || !result.optBoolean("ok", false))
                             ? FeedView.this.api.popular(page, 20) : result;
                     if (value == null || !value.optBoolean("ok", false)
@@ -1635,16 +1906,16 @@ final class FeedView extends FrameLayout {
                 }
                 final JSONObject loaded = selected;
                 FeedView.this.main.post(new Runnable() {
-                    @Override // java.lang.Runnable
+                    @Override
                     public void run() {
-                        FeedView.this.onGridPageLoaded(token, page, loaded);
+                        FeedView.this.onGridPageLoaded(token, page, query, loaded);
                     }
                 });
             }
         });
     }
 
-    private void onGridPageLoaded(final int token, int page, JSONObject value) {
+    private void onGridPageLoaded(final int token, int page, BiliApi.FeedQuery query, JSONObject value) {
         if (token != this.gridQueueToken || this.immersiveMode) {
             return;
         }
@@ -1653,7 +1924,7 @@ final class FeedView extends FrameLayout {
             if (this.gridPendingReplace && this.gridBuffer.activeRowCount() == 0 && this.gridResetRetries < 2) {
                 this.gridResetRetries++;
                 this.main.postDelayed(new Runnable() {
-                    @Override // java.lang.Runnable
+                    @Override
                     public void run() {
                         if (token == FeedView.this.gridQueueToken && FeedView.this.gridPendingReplace
                                 && !FeedView.this.immersiveMode) {
@@ -1678,17 +1949,39 @@ final class FeedView extends FrameLayout {
             return;
         }
         List<VideoItem> rawRows = parseItems(value);
-        List<VideoItem> rows = FeedFilterSettings.filter(this.context, rawRows);
-        this.gridHasMore = !rawRows.isEmpty();
-        this.gridNextPage++;
-        this.gridFreshIndex++;
-        storeFresh(this.gridFreshIndex);
-        int warmPage = this.gridNextPage;
-        int warmFresh = this.gridFreshIndex;
-        this.api.prefetchRecommend(warmPage, 20, warmFresh, ((Math.max(1, warmPage) - 1) * 5) + 1);
+        List<VideoItem> filtered = FeedFilterSettings.filter(this.context, rawRows);
+        List<VideoItem> rows = acceptIncomingRows(filtered, true, "grid page=" + page, true);
+        this.gridHasMore = !rawRows.isEmpty() || value.optBoolean("has_more", false);
+        String source = value.optString("source", query.app ? "app" : "web");
+        int rowsFetched = Math.max(1, (rawRows.size() + 3) / 4);
         if (!rows.isEmpty()) {
             this.gridConsecutiveFetches = 0;
         }
+        this.gridNextPage = page + 1;
+        BiliApi.FeedQuery next = this.gridQuery.copy();
+        next.page = this.gridNextPage;
+        if ("app".equals(source)) {
+            String nextCursor = value.optString("next_cursor", "");
+            if (nextCursor != null && !nextCursor.isEmpty()) next.appCursor = nextCursor;
+            next.appFlush = 8;
+            next.appPull = false;
+        }
+        next.freshIdx = Math.max(1, next.freshIdx + 1);
+        next.fresh1h = Math.max(1, next.fresh1h + 1);
+        next.brush = Math.max(1, next.brush + 1);
+        next.fetchRow = Math.max(1, next.fetchRow + rowsFetched);
+        next.lastShowList = next.app ? "" : FeedSeenStore.buildWebLastShowList(this.context, 100);
+        this.gridFreshIndex = next.freshIdx;
+        storeFresh(this.gridFreshIndex);
+        this.gridQuery = next;
+        BiliApi.FeedQuery warm = next.copy();
+        warm.page = this.gridNextPage;
+        warm.ps = 20;
+        if (warm.app) {
+            warm.appFlush = 8;
+            warm.appPull = false;
+        }
+        this.api.prefetchRecommend(warm);
         this.gridBuffer.enqueueItems(rows);
         if (!rows.isEmpty()) {
             final List<VideoItem> coverRows = new ArrayList<>(rows);
@@ -2180,6 +2473,16 @@ final class FeedView extends FrameLayout {
             notifyItemRangeRemoved(0, safe);
         }
 
+        void removeKey(String key) {
+            if (key == null || key.isEmpty()) return;
+            for (int i = this.items.size() - 1; i >= 0; i -= 1) {
+                if (key.equals(feedKey(this.items.get(i)))) {
+                    this.items.remove(i);
+                    notifyItemRemoved(i);
+                }
+            }
+        }
+
         @Override // androidx.recyclerview.widget.RecyclerView.Adapter
         public CardHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             HomeGridCardView card = new HomeGridCardView(FeedView.this.context);
@@ -2200,6 +2503,12 @@ final class FeedView extends FrameLayout {
                         this.f$0.lambda$onBindViewHolder$0(item, holder);
                     }
                 });
+            holder.gridCard.setOnFeedback(new HomeGridCardView.OnFeedback() {
+                @Override
+                public void onFeedback(VideoItem target, int reasonId) {
+                    FeedView.this.onCardFeedback(target, reasonId);
+                }
+            });
         }
 
         /* JADX INFO: Access modifiers changed from: private */

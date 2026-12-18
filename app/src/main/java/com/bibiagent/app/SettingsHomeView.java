@@ -73,6 +73,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private TextView themeValue;
     private final String[] themeValues;
     private TextView timeValue;
+    private TextView sourceValue;
 
     interface Host {
         void settingsFeedFilterChanged();
@@ -332,6 +333,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             @Override // java.lang.Runnable
             public void run() {
                 SettingsHomeView.this.showStoryDrawer();
+            }
+        });
+        this.sourceValue = addNavigation("推荐来源", FeedSourceSettings.title(this.context), new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                SettingsHomeView.this.showSourceDrawer();
             }
         });
         if (HomeFeedLayout.isDouyin(this.context)) {
@@ -1297,6 +1304,21 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             this.storyValue.setText(this.storyLabels[index]);
         }
         this.host.settingsStoryModeChanged();
+    }
+
+    private void showSourceDrawer() {
+        showDrawer(FeedSourceSettings.LABELS, FeedSourceSettings.index(this.context), new Picker() {
+            @Override
+            public void onPick(int index) {
+                FeedSourceSettings.setSource(SettingsHomeView.this.context, FeedSourceSettings.valueAt(index));
+                if (SettingsHomeView.this.sourceValue != null) {
+                    SettingsHomeView.this.sourceValue.setText(FeedSourceSettings.LABELS[index]);
+                }
+                SettingsHomeView.this.host.settingsFeedFilterChanged();
+                Toast.makeText(SettingsHomeView.this.context,
+                    "已切换推荐来源，首页将重新加载", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     /* JADX INFO: Access modifiers changed from: private */

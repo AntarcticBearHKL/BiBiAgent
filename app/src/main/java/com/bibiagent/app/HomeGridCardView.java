@@ -1,6 +1,8 @@
 package com.bibiagent.app;
 
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
@@ -22,6 +24,10 @@ import com.bumptech.glide.signature.ObjectKey;
 
 /* JADX INFO: loaded from: classes3.dex */
 final class HomeGridCardView extends LinearLayout {
+    interface OnFeedback {
+        void onFeedback(VideoItem item, int reasonId);
+    }
+
     private final ImageView cover;
     private String cover43Url = "";
     private String coverOriginalUrl = "";
@@ -29,6 +35,7 @@ final class HomeGridCardView extends LinearLayout {
     private boolean coverLoading;
     private final TextView duration;
     private VideoItem item;
+    private OnFeedback onFeedback;
     final FrameLayout mediaHost;
     private Runnable onOpen;
     private final TextView owner;
@@ -88,6 +95,34 @@ final class HomeGridCardView extends LinearLayout {
         durationParams.rightMargin = NativeTheme.dp(context, 8.0f);
         durationParams.bottomMargin = NativeTheme.dp(context, 6.0f);
         media.addView(this.duration, durationParams);
+        TextView more = new TextView(context);
+        more.setText("\u22EE");
+        more.setTextColor(-1);
+        more.setTextSize(2, 19.0f);
+        more.setTypeface(NativeTheme.titleTypeface());
+        more.setGravity(17);
+        more.setIncludeFontPadding(false);
+        more.setContentDescription("更多操作");
+        more.setBackground(NativeTheme.rounded(0x66000000, NativeTheme.dp(context, 15.0f)));
+        FrameLayout.LayoutParams moreParams = new FrameLayout.LayoutParams(
+            NativeTheme.dp(context, 30.0f), NativeTheme.dp(context, 30.0f));
+        moreParams.gravity = 8388661;
+        moreParams.topMargin = NativeTheme.dp(context, 6.0f);
+        moreParams.rightMargin = NativeTheme.dp(context, 6.0f);
+        more.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showFeedbackMenu();
+            }
+        });
+        media.addView(more, moreParams);
+        setOnLongClickListener(new OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                showFeedbackMenu();
+                return true;
+            }
+        });
         FrameLayout progressTrack = new FrameLayout(context);
         progressTrack.setBackgroundColor(1207959551);
         this.progress = progressTrack;
@@ -159,6 +194,31 @@ final class HomeGridCardView extends LinearLayout {
         final HomeGridCardView f$0 = HomeGridCardView.this;
         if (this.onOpen != null) {
             this.onOpen.run();
+        }
+    }
+
+    void setOnFeedback(OnFeedback listener) {
+        this.onFeedback = listener;
+    }
+
+    private void showFeedbackMenu() {
+        if (this.item == null || this.onFeedback == null) return;
+        final VideoItem target = this.item;
+        String[] options = {"不感兴趣（减少相似内容）", "不想看此 UP 主"};
+        try {
+            new AlertDialog.Builder(getContext())
+                .setTitle(target.title)
+                .setItems(options, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        OnFeedback listener = onFeedback;
+                        if (listener != null) {
+                            listener.onFeedback(target, which == 0 ? 1 : 4);
+                        }
+                    }
+                })
+                .show();
+        } catch (Throwable ignored) {
         }
     }
 

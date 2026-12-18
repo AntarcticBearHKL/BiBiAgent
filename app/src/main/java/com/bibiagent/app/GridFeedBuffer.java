@@ -67,6 +67,66 @@ final class GridFeedBuffer {
         return appended;
     }
 
+    boolean removeBvid(String bvid, long aid) {
+        for (int i = this.active.size() - 1; i >= 0; i -= 1) {
+            VideoItem item = this.active.get(i);
+            if (matches(item, bvid, aid)) {
+                // Keep the two-column row pairing intact: remove the hidden card
+                // together with its pair instead of leaving an odd tail.
+                int partner = (i & 1) == 0 ? i + 1 : i - 1;
+                int first = Math.max(i, partner);
+                int second = Math.min(i, partner);
+                if (!(partner >= 0 && partner < this.active.size())) {
+                    first = -1;
+                    second = i;
+                }
+                if (first >= 0 && first < this.active.size()) this.active.remove(first);
+                if (second >= 0 && second < this.active.size()) this.active.remove(second);
+                return true;
+            }
+        }
+        for (int i = this.pending.size() - 1; i >= 0; i -= 1) {
+            VideoItem item = this.pending.get(i);
+            if (matches(item, bvid, aid)) {
+                int partner = (i & 1) == 0 ? i + 1 : i - 1;
+                int first = Math.max(i, partner);
+                int second = Math.min(i, partner);
+                if (!(partner >= 0 && partner < this.pending.size())) {
+                    first = -1;
+                    second = i;
+                }
+                if (first >= 0 && first < this.pending.size()) this.pending.remove(first);
+                if (second >= 0 && second < this.pending.size()) this.pending.remove(second);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matches(VideoItem item, String bvid, long aid) {
+        if (item == null) return false;
+        if (bvid != null && !bvid.isEmpty() && bvid.equals(item.bvid)) return true;
+        return (item.bvid == null || item.bvid.isEmpty()) && aid > 0 && item.aid == aid;
+    }
+
+    boolean containsBvid(String bvid, long aid) {
+        for (VideoItem item : this.active) {
+            if (item == null) continue;
+            if ((bvid != null && !bvid.isEmpty() && bvid.equals(item.bvid))
+                    || (item.bvid == null || item.bvid.isEmpty()) && aid > 0 && item.aid == aid) {
+                return true;
+            }
+        }
+        for (VideoItem item : this.pending) {
+            if (item == null) continue;
+            if ((bvid != null && !bvid.isEmpty() && bvid.equals(item.bvid))
+                    || (item.bvid == null || item.bvid.isEmpty()) && aid > 0 && item.aid == aid) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     boolean removeFirstRows(int rows) {
         if (rows <= 0) {
             return false;
