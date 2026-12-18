@@ -12,7 +12,9 @@ import android.widget.TextView;
 
 /**
  * Visual player onboarding. Two guides:
- *  - edge swipe / bottom-right button toggle: half-screen/full-screen switching;
+ *  - edge swipe toggle: full-screen page mirroring the home search setting UI
+ *    (question title, large half/full screen swipe preview, bottom sheet with
+ *    switch + 知道了 button);
  *  - fullscreen: long-press 2x, the two bottom corner buttons and landscape
  *    edge vertical swipes for brightness / volume.
  */
@@ -32,20 +34,18 @@ final class PlayerVisualGuideView extends FrameLayout {
     private int builtHeight;
     private LinearLayout card;
 
+    private FrameLayout edgePreviewFrame;
+    private EdgeSwipeIllustrationView edgePreview;
+    private TextView edgeHint;
+    private SettingsToggle edgeToggle;
+
     PlayerVisualGuideView(Context context, int type, boolean landscape, Listener listener) {
         super(context);
         this.guideType = type;
         this.landscape = landscape;
         this.listener = listener;
-        setBackgroundColor(0xD10A0B10);
         setClickable(true);
         setFocusable(true);
-        setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dismiss();
-            }
-        });
         rebuild();
     }
 
@@ -85,6 +85,206 @@ final class PlayerVisualGuideView extends FrameLayout {
         int screenW = builtWidth > 0 ? builtWidth : ctx.getResources().getDisplayMetrics().widthPixels;
         int screenH = builtHeight > 0 ? builtHeight : ctx.getResources().getDisplayMetrics().heightPixels;
         landscape = screenW > screenH;
+        edgePreview = null;
+        edgeHint = null;
+        edgeToggle = null;
+        edgePreviewFrame = null;
+        card = null;
+        if (guideType == TYPE_EDGE_SWIPE) {
+            setBackgroundColor(NativeTheme.background(ctx));
+            setOnClickListener(null);
+            setClickable(true);
+            setFocusable(true);
+            buildEdgePage(ctx);
+        } else {
+            setBackgroundColor(0xD10A0B10);
+            setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dismiss();
+                }
+            });
+            buildFullscreenCard(ctx, screenW, screenH);
+        }
+    }
+
+    // -------------------------------------------------------------- edge swipe page
+
+    private void buildEdgePage(Context ctx) {
+        int statusInset = systemDimension("status_bar_height", 24);
+        int navigationInset = systemDimension("navigation_bar_height", 0);
+
+        LinearLayout content = new LinearLayout(ctx);
+        content.setOrientation(LinearLayout.VERTICAL);
+        addView(content, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setGravity(Gravity.CENTER_HORIZONTAL);
+        header.setPadding(dp(24), 0, dp(24), 0);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
+        hp.topMargin = statusInset + dp(28);
+        content.addView(header, hp);
+
+        TextView title = label("要开启左右边缘上下滑动吗？", 24f, NativeTheme.foreground(ctx), true);
+        title.setGravity(Gravity.CENTER);
+        header.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        PreviewArea previewArea = new PreviewArea(ctx);
+        content.addView(previewArea, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        edgePreviewFrame = new FrameLayout(ctx);
+        edgePreviewFrame.setBackground(NativeTheme.rounded(NativeTheme.card(ctx), dp(22)));
+        edgePreviewFrame.setClipToOutline(true);
+        edgePreviewFrame.setClipChildren(true);
+        edgePreviewFrame.setElevation(dp(12));
+        edgePreviewFrame.setContentDescription("左右边缘上下滑动动画预览");
+        previewArea.addView(edgePreviewFrame);
+
+        edgePreview = new EdgeSwipeIllustrationView(ctx);
+        edgePreviewFrame.addView(edgePreview, new FrameLayout.LayoutParams(-1, -1));
+
+        GradientDrawable borderBg = new GradientDrawable();
+        borderBg.setColor(0);
+        borderBg.setStroke(Math.max(1, dp(1f)), NativeTheme.hairline(ctx));
+        borderBg.setCornerRadius(dp(22));
+        View border = new View(ctx);
+        border.setBackground(borderBg);
+        border.setClickable(false);
+        edgePreviewFrame.addView(border, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout sheet = new LinearLayout(ctx);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(18), dp(18), dp(18), dp(18));
+        sheet.setBackground(roundedCard(ctx, dp(24)));
+        sheet.setElevation(dp(14));
+        LinearLayout.LayoutParams sheetParams = new LinearLayout.LayoutParams(-1, -2);
+        sheetParams.leftMargin = dp(14);
+        sheetParams.rightMargin = dp(14);
+        sheetParams.topMargin = dp(8);
+        sheetParams.bottomMargin = navigationInset + dp(14);
+        content.addView(sheet, sheetParams);
+
+        LinearLayout toggleRow = new LinearLayout(ctx);
+        toggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
+        toggleRow.setPadding(dp(12), dp(8), dp(8), dp(8));
+        toggleRow.setBackground(NativeTheme.rounded(NativeTheme.isDark(ctx) ? 0x14FFFFFF : 0x0B000000, dp(16)));
+        toggleRow.setClickable(true);
+        toggleRow.setFocusable(true);
+        sheet.addView(toggleRow, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout toggleTexts = new LinearLayout(ctx);
+        toggleTexts.setOrientation(LinearLayout.VERTICAL);
+        toggleRow.addView(toggleTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView toggleTitle = label("左右边缘上下滑动", 15f, NativeTheme.foreground(ctx), true);
+        toggleTexts.addView(toggleTitle, new LinearLayout.LayoutParams(-1, -2));
+
+        edgeHint = label("", 11.5f, NativeTheme.secondary(ctx), false);
+        edgeHint.setLineSpacing(dp(1.5f), 1.15f);
+        LinearLayout.LayoutParams thp = new LinearLayout.LayoutParams(-1, -2);
+        thp.topMargin = dp(2);
+        toggleTexts.addView(edgeHint, thp);
+
+        final boolean initialEnabled = PlaybackSettings.modeSwipe(ctx);
+        edgeToggle = new SettingsToggle(ctx);
+        edgeToggle.setChecked(initialEnabled);
+        edgeToggle.setContentDescription("左右边缘上下滑动切换全屏/半屏");
+        edgeToggle.setOnCheckedChangeListener(new SettingsToggle.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                PlaybackSettings.setModeSwipe(ctx, checked);
+                updateEdgeState(checked);
+            }
+        });
+        toggleRow.addView(edgeToggle, new LinearLayout.LayoutParams(dp(64), dp(44)));
+        toggleRow.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                edgeToggle.toggle();
+            }
+        });
+
+        TextView doneButton = label("知道了", 15f, 0xFFFFFFFF, true);
+        doneButton.setGravity(Gravity.CENTER);
+        doneButton.setBackground(NativeTheme.rounded(NativeTheme.navBlue(ctx), dp(20)));
+        doneButton.setClickable(true);
+        doneButton.setFocusable(true);
+        doneButton.setContentDescription("关闭手势说明");
+        doneButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                dismiss();
+            }
+        });
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(50));
+        bp.topMargin = dp(14);
+        sheet.addView(doneButton, bp);
+
+        updateEdgeState(initialEnabled);
+    }
+
+    private void updateEdgeState(boolean enabled) {
+        if (edgePreview != null) edgePreview.setButtonMode(!enabled);
+        if (edgeHint != null) {
+            edgeHint.setText(enabled
+                ? "已开启：上下滑动切换半屏 / 全屏"
+                : "已关闭：可点击右下角按钮切换");
+            edgeHint.setTextColor(NativeTheme.secondary(getContext()));
+        }
+    }
+
+    private final class PreviewArea extends FrameLayout {
+        PreviewArea(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            int height = MeasureSpec.getSize(heightMeasureSpec);
+            int frameWidth;
+            int frameHeight;
+            if (height <= 0) {
+                frameWidth = dp(144);
+                frameHeight = dp(240);
+            } else {
+                int maxWidth = Math.min(Math.max(1, width - dp(64)), dp(238));
+                int maxHeight = Math.max(dp(120), height - dp(12));
+                frameWidth = Math.min(maxWidth, Math.round(maxHeight * 0.60f));
+                frameHeight = Math.round(frameWidth / 0.60f);
+                if (frameHeight > maxHeight) {
+                    frameHeight = maxHeight;
+                    frameWidth = Math.round(frameHeight * 0.60f);
+                }
+                frameWidth = Math.max(dp(96), frameWidth);
+                frameHeight = Math.round(frameWidth / 0.60f);
+            }
+            if (edgePreviewFrame != null) {
+                edgePreviewFrame.measure(
+                    MeasureSpec.makeMeasureSpec(frameWidth, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(frameHeight, MeasureSpec.EXACTLY)
+                );
+            }
+            setMeasuredDimension(width, height);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            if (edgePreviewFrame == null) return;
+            int frameWidth = edgePreviewFrame.getMeasuredWidth();
+            int frameHeight = edgePreviewFrame.getMeasuredHeight();
+            int frameLeft = (getWidth() - frameWidth) / 2;
+            int frameTop = (getHeight() - frameHeight) / 2;
+            edgePreviewFrame.layout(frameLeft, frameTop, frameLeft + frameWidth, frameTop + frameHeight);
+        }
+    }
+
+    // -------------------------------------------------------------- fullscreen card
+
+    private void buildFullscreenCard(Context ctx, int screenW, int screenH) {
         int cardWidth = landscape
             ? Math.min(screenW - dp(64), dp(560))
             : Math.min(screenW - dp(32), dp(420));
@@ -102,78 +302,7 @@ final class PlayerVisualGuideView extends FrameLayout {
         FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(cardWidth, -2);
         cardParams.gravity = Gravity.CENTER;
         addView(card, cardParams);
-
-        if (guideType == TYPE_EDGE_SWIPE) {
-            buildEdgeGuide(ctx);
-        } else {
-            buildFullscreenGuide(ctx);
-        }
-    }
-
-    private void buildEdgeGuide(final Context ctx) {
-        final boolean initialEnabled = PlaybackSettings.modeSwipe(ctx);
-        card.addView(label("播放器手势", landscape ? 10.5f : 11.5f, NativeTheme.secondary(ctx), false),
-            new LinearLayout.LayoutParams(-1, -2));
-        final TextView title = label("", landscape ? 19f : 21f, NativeTheme.foreground(ctx), true);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
-        tp.topMargin = dp(4);
-        card.addView(title, tp);
-        final TextView subtitle = label("", landscape ? 11.5f : 12.5f, NativeTheme.secondary(ctx), false);
-        subtitle.setLineSpacing(dp(2), 1.15f);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
-        sp.topMargin = dp(5);
-        card.addView(subtitle, sp);
-
-        LinearLayout toggleRow = new LinearLayout(ctx);
-        toggleRow.setOrientation(LinearLayout.HORIZONTAL);
-        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
-        toggleRow.setPadding(dp(12), dp(6), dp(6), dp(6));
-        toggleRow.setBackground(NativeTheme.rounded(NativeTheme.isDark(ctx) ? 0x14FFFFFF : 0x0A000000, dp(14)));
-        toggleRow.setClickable(true);
-        TextView toggleLabel = label("左右边缘滑动切换", landscape ? 13f : 14f, NativeTheme.foreground(ctx), true);
-        toggleRow.addView(toggleLabel, new LinearLayout.LayoutParams(0, -2, 1f));
-        final SettingsToggle toggle = new SettingsToggle(ctx);
-        toggle.setChecked(initialEnabled);
-        toggle.setContentDescription("左右边缘滑动切换全屏/半屏");
-        toggleRow.addView(toggle, new LinearLayout.LayoutParams(dp(60), dp(44)));
-        LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(-1, -2);
-        trp.topMargin = dp(landscape ? 6 : 10);
-        card.addView(toggleRow, trp);
-
-        final EdgeSwipeIllustrationView illustration = new EdgeSwipeIllustrationView(ctx);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, dp(landscape ? 108 : 190));
-        ip.topMargin = dp(landscape ? 4 : 6);
-        ip.bottomMargin = dp(landscape ? 4 : 6);
-        card.addView(illustration, ip);
-
-        applyEdgeGuideMode(title, subtitle, illustration, initialEnabled);
-        toggle.setOnCheckedChangeListener(new SettingsToggle.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(SettingsToggle button, boolean checked) {
-                PlaybackSettings.setModeSwipe(ctx, checked);
-                applyEdgeGuideMode(title, subtitle, illustration, checked);
-            }
-        });
-        toggleRow.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggle.toggle();
-            }
-        });
-
-        addDismissButton(ctx);
-    }
-
-    private void applyEdgeGuideMode(TextView title, TextView subtitle,
-                                    EdgeSwipeIllustrationView illustration, boolean enabled) {
-        if (enabled) {
-            title.setText("左右边缘上下滑动");
-            subtitle.setText("在屏幕两侧边缘上下滑动，随时切换半屏 / 全屏");
-        } else {
-            title.setText("点击右下角按钮切换");
-            subtitle.setText("点击视频右下角的放大按钮进入全屏，再次点击回到半屏");
-        }
-        illustration.setButtonMode(!enabled);
+        buildFullscreenGuide(ctx);
     }
 
     private void buildFullscreenGuide(final Context ctx) {
@@ -283,6 +412,23 @@ final class PlayerVisualGuideView extends FrameLayout {
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(landscape ? 40 : 46));
         bp.topMargin = dp(landscape ? 6 : 12);
         card.addView(button, bp);
+    }
+
+    private GradientDrawable roundedCard(Context ctx, float radius) {
+        GradientDrawable bg = NativeTheme.rounded(NativeTheme.card(ctx), radius);
+        bg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(ctx));
+        return bg;
+    }
+
+    private int systemDimension(String name, float fallbackDp) {
+        int id = getResources().getIdentifier(name, "dimen", "android");
+        if (id > 0) {
+            try {
+                return getResources().getDimensionPixelSize(id);
+            } catch (Throwable ignored) {
+            }
+        }
+        return dp(fallbackDp);
     }
 
     private TextView label(String text, float sizeSp, int color, boolean bold) {

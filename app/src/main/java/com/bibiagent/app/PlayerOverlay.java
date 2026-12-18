@@ -99,6 +99,8 @@ final class PlayerOverlay extends FrameLayout {
     private final ImageButton sideLyingToggle;
     private PlayerVisualGuideView activeGuide;
     private PlayerFullscreenCoachView activeCoach;
+    private boolean tutorialPaused;
+    private boolean tutorialWasPlaying;
     private final Runnable guideCheckRunnable = new Runnable() {
         @Override
         public void run() {
@@ -362,6 +364,8 @@ final class PlayerOverlay extends FrameLayout {
         this.loopOn = false;
         this.profilePaused = false;
         this.profileWasPlaying = false;
+        this.tutorialPaused = false;
+        this.tutorialWasPlaying = false;
         this.progressSaved = false;
         this.lastPlaybackPlaying = false;
         this.singleTapPending = false;
@@ -1782,8 +1786,11 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void maybeShowGuide() {
-        if (this.closing || this.destroyed || this.pipMode || this.activeGuide != null
-            || this.activeCoach != null) {
+        if (this.closing || this.destroyed || this.pipMode) {
+            clearTutorialPause();
+            return;
+        }
+        if (this.activeGuide != null || this.activeCoach != null) {
             return;
         }
         if (getWidth() <= 0 || getHeight() <= 0 || getWindowToken() == null || !isAttachedToWindow()
@@ -1801,15 +1808,46 @@ final class PlayerOverlay extends FrameLayout {
             }
             if (landscape && !prefs.getBoolean(PREF_GUIDE_LANDSCAPE, false)) {
                 showCoach(PlayerFullscreenCoachView.PHASE_LANDSCAPE_SWIPE);
+                return;
             }
-        } else {
-            if (prefs.getBoolean(PREF_GUIDE_EDGE, false)) return;
+        } else if (!prefs.getBoolean(PREF_GUIDE_EDGE, false)) {
             showGuide(PlayerVisualGuideView.TYPE_EDGE_SWIPE, false);
+            return;
         }
+        resumeAfterTutorial();
+    }
+
+    private void pauseForTutorial() {
+        if (this.tutorialPaused) return;
+        this.tutorialPaused = true;
+        // Include a still-loading first video so it cannot start playing behind
+        // the tutorial when its media source finishes preparing.
+        this.tutorialWasPlaying = this.engine.isPlaying() || this.engine.isWantPlay()
+            || (!this.profilePaused && !this.mediaRequested && !this.errorMode);
+        this.engine.pause();
+    }
+
+    private void clearTutorialPause() {
+        this.tutorialPaused = false;
+        this.tutorialWasPlaying = false;
+    }
+
+    private void resumeAfterTutorial() {
+        if (!this.tutorialPaused) return;
+        boolean resume = this.tutorialWasPlaying;
+        clearTutorialPause();
+        if (!resume || this.closing || this.destroyed || this.pipMode) return;
+        if (this.profilePaused) {
+            this.profileWasPlaying = true;
+            return;
+        }
+        if (this.activeGuide != null || this.activeCoach != null) return;
+        this.engine.play();
     }
 
     private void showCoach(int phase) {
         if (this.activeCoach != null || this.activeGuide != null || this.closing || this.destroyed) return;
+        pauseForTutorial();
         PlayerFullscreenCoachView coach = new PlayerFullscreenCoachView(getContext(), phase,
             new PlayerFullscreenCoachView.Listener() {
                 @Override
@@ -1837,7 +1875,8 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void showGuide(int type, boolean landscape) {
-        if (this.activeGuide != null || this.closing || this.destroyed) return;
+        if (this.activeGuide != null || this.activeCoach != null || this.closing || this.destroyed) return;
+        pauseForTutorial();
         PlayerVisualGuideView guide = new PlayerVisualGuideView(getContext(), type, landscape,
             new PlayerVisualGuideView.Listener() {
                 @Override
@@ -1875,15 +1914,17 @@ final class PlayerOverlay extends FrameLayout {
                 NativeTheme.prefs(getContext()).edit().putBoolean(key, true).apply();
             }
         }
-        if (this.activeGuide == null) return;
-        PlayerVisualGuideView guide = this.activeGuide;
-        this.activeGuide = null;
-        removeView(guide);
-        if (markSeen) {
-            String key = guide.getGuideType() == PlayerVisualGuideView.TYPE_FULLSCREEN
-                ? PREF_GUIDE_FULLSCREEN : PREF_GUIDE_EDGE;
-            NativeTheme.prefs(getContext()).edit().putBoolean(key, true).apply();
+        if (this.activeGuide != null) {
+            PlayerVisualGuideView guide = this.activeGuide;
+            this.activeGuide = null;
+            removeView(guide);
+            if (markSeen) {
+                String key = guide.getGuideType() == PlayerVisualGuideView.TYPE_FULLSCREEN
+                    ? PREF_GUIDE_FULLSCREEN : PREF_GUIDE_EDGE;
+                NativeTheme.prefs(getContext()).edit().putBoolean(key, true).apply();
+            }
         }
+        clearTutorialPause();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -2034,7 +2075,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         Log.i("BiBiAgentStart", "start cid=" + this.item.cid + " at=" + startMs + " started=" + this.started);
         this.mediaRequested = true;
-        this.engine.load(url, "", audio, "", !this.profilePaused, false, this.loopOn, startMs, value);
+        this.engine.load(url, "", audio, "", !this.profilePaused && !this.tutorialPaused, false, this.loopOn, startMs, value);
         if (this.detailView != null) {
             this.detailView.setPlaybackState(this.qualityQn, this.danmakuOn, this.loopOn);
         }
@@ -4251,7 +4292,7 @@ final class PlayerOverlay extends FrameLayout {
         // Treat a still-loading video as "wants to play" so it does not start
         // in the background behind the profile page and resumes on return.
         this.profileWasPlaying = this.engine.isPlaying() || this.engine.isWantPlay()
-            || (!this.mediaRequested && !this.errorMode);
+            || (!this.tutorialPaused && !this.mediaRequested && !this.errorMode);
         this.engine.pause();
     }
 
@@ -4262,7 +4303,8 @@ final class PlayerOverlay extends FrameLayout {
         this.profilePaused = false;
         boolean resume = this.profileWasPlaying;
         this.profileWasPlaying = false;
-        if (resume) {
+        if (resume && !this.tutorialPaused && this.activeGuide == null && this.activeCoach == null
+            && !this.closing && !this.destroyed && !this.pipMode) {
             this.engine.play();
         }
     }
@@ -4551,6 +4593,7 @@ final class PlayerOverlay extends FrameLayout {
         if (this.closing) {
             return;
         }
+        clearTutorialPause();
         cancelLongPressSpeed();
         Haptics.tap(this);
         this.closing = true;

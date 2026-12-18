@@ -1,5 +1,6 @@
 package com.bibiagent.app;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -7,16 +8,21 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.View;
+import android.view.animation.LinearInterpolator;
 
-/** Animated graphic: edge swipe or bottom-right button to switch half-screen and full-screen. */
+/**
+ * Large animated preview for the player's edge vertical swipe setting.
+ * Portrait half-screen expands to full-screen while a finger drags down the
+ * left edge, then a finger on the right edge drags up to return to half-screen.
+ * In button mode it shows the bottom-right expand button instead.
+ */
 final class EdgeSwipeIllustrationView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path phoneClip = new Path();
     private final Path path = new Path();
     private final RectF rect = new RectF();
     private final Drawable expandIcon;
     private final Drawable collapseIcon;
-    private android.animation.ValueAnimator animator;
+    private ValueAnimator animator;
     private float phase;
     private boolean buttonMode;
 
@@ -48,13 +54,13 @@ final class EdgeSwipeIllustrationView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        animator = android.animation.ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(2800L);
-        animator.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-        animator.setInterpolator(new android.view.animation.LinearInterpolator());
-        animator.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+        animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(3400L);
+        animator.setRepeatCount(ValueAnimator.INFINITE);
+        animator.setInterpolator(new LinearInterpolator());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
-            public void onAnimationUpdate(android.animation.ValueAnimator animation) {
+            public void onAnimationUpdate(ValueAnimator animation) {
                 phase = (Float) animation.getAnimatedValue();
                 invalidate();
             }
@@ -77,28 +83,26 @@ final class EdgeSwipeIllustrationView extends View {
         int width = getWidth();
         int height = getHeight();
         if (width <= 0 || height <= 0) return;
-        float phoneHeight = height - dp(10f);
-        float phoneWidth = Math.min(width * 0.62f, phoneHeight * 0.56f);
-        if (phoneWidth < dp(96f)) phoneWidth = Math.min(width - dp(12f), dp(96f));
-        float left = (width - phoneWidth) / 2f;
-        float top = (height - phoneHeight) / 2f;
-        float right = left + phoneWidth;
-        float bottom = top + phoneHeight;
-        float radius = dp(16f);
 
+        Context ctx = getContext();
+        boolean dark = NativeTheme.isDark(ctx);
+        int accent = NativeTheme.navBlue(ctx);
         float progress = phase % 1f;
         float stage;
         int side;
         float fingerT;
+        float tapPhase = -1f;
         if (buttonMode) {
             if (progress < 0.18f) {
                 stage = 0f;
+                tapPhase = progress / 0.18f;
             } else if (progress < 0.36f) {
                 stage = smooth((progress - 0.18f) / 0.18f);
             } else if (progress < 0.58f) {
                 stage = 1f;
             } else if (progress < 0.76f) {
                 stage = 1f - smooth((progress - 0.58f) / 0.18f);
+                tapPhase = (progress - 0.58f) / 0.18f;
             } else {
                 stage = 0f;
             }
@@ -120,75 +124,60 @@ final class EdgeSwipeIllustrationView extends View {
             fingerT = 1f - t;
         }
 
-        boolean dark = NativeTheme.isDark(getContext());
-        int screenBg = dark ? 0xFF111218 : 0xFFF4F5F9;
-        int cardBg = dark ? 0xFF1E2029 : 0xFFFFFFFF;
-        int line = dark ? 0xFF2B2E39 : 0xFFE2E4EC;
-        int accent = NativeTheme.navBlue(getContext());
+        int feedBg = NativeTheme.feedBackground(ctx);
+        int surface = NativeTheme.card(ctx);
+        int block = dark ? 0xFF24242A : 0xFFE8E8EE;
+        int strong = dark ? 0xFF303038 : 0xFFD9D9E2;
+        int meta = dark ? 0xFF303844 : 0xFFC6C6CF;
+        int line = NativeTheme.hairline(ctx);
 
-        rect.set(left, top, right, bottom);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(dark ? 0xFF0B0C10 : 0xFFEFF1F6);
-        canvas.drawRoundRect(rect, radius, radius, paint);
+        paint.setColor(feedBg);
+        canvas.drawRect(0f, 0f, width, height, paint);
 
-        int save = canvas.save();
-        phoneClip.reset();
-        phoneClip.addRoundRect(rect, radius, radius, Path.Direction.CW);
-        canvas.clipPath(phoneClip);
-
-        // Screen background.
-        canvas.drawColor(screenBg);
-
-        float halfVideo = phoneHeight * 0.42f;
-        float videoHeight = halfVideo + (phoneHeight - halfVideo) * stage;
-        float contentTop = top + videoHeight;
-
-        // Content skeleton below the video.
-        float cardLeft = left + dp(10f);
-        float cardRight = right - dp(10f);
-        paint.setStyle(Paint.Style.FILL);
-        for (int i = 0; i < 3; i += 1) {
-            float y = contentTop + dp(10f) + i * dp(60f);
-            if (y > bottom) break;
-            rect.set(cardLeft, y, cardRight, y + dp(52f));
-            paint.setColor(cardBg);
-            canvas.drawRoundRect(rect, dp(9f), dp(9f), paint);
-            rect.set(cardLeft + dp(8f), y + dp(8f), cardLeft + dp(50f), y + dp(44f));
-            paint.setColor(line);
-            canvas.drawRoundRect(rect, dp(6f), dp(6f), paint);
-            rect.set(cardLeft + dp(58f), y + dp(12f), cardRight - dp(8f), y + dp(20f));
-            paint.setColor(line);
-            canvas.drawRoundRect(rect, dp(4f), dp(4f), paint);
-            rect.set(cardLeft + dp(58f), y + dp(26f), cardRight - dp(30f), y + dp(32f));
-            paint.setColor(dark ? 0xFF252834 : 0xFFEDEFF5);
-            canvas.drawRoundRect(rect, dp(3f), dp(3f), paint);
+        float videoHeight = height * (0.44f + 0.56f * stage);
+        if (videoHeight < height - dp(4f)) {
+            drawDetailSkeleton(canvas, width, height, videoHeight, surface, block, strong, meta, line);
         }
 
-        // Video area.
-        rect.set(left, top, right, top + videoHeight);
-        paint.setColor(0xFF172233);
+        // Video surface.
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xFF131A26);
+        canvas.drawRect(0f, 0f, width, videoHeight, paint);
+        paint.setColor(0xFF1B2638);
+        rect.set(0f, 0f, width, videoHeight * 0.42f);
         canvas.drawRect(rect, paint);
-        float vx = (left + right) / 2f;
-        float vy = top + videoHeight * 0.48f;
-        float play = dp(15f);
+        float vx = width / 2f;
+        float vy = videoHeight * 0.46f;
+        float playRadius = Math.max(dp(20f), Math.min(dp(33f), Math.min(width, videoHeight) * 0.16f));
+        paint.setColor(0x38FFFFFF);
+        canvas.drawCircle(vx, vy, playRadius, paint);
         path.reset();
-        path.moveTo(vx - play * 0.55f, vy - play);
-        path.lineTo(vx - play * 0.55f, vy + play);
-        path.lineTo(vx + play, vy);
+        path.moveTo(vx - playRadius * 0.28f, vy - playRadius * 0.44f);
+        path.lineTo(vx + playRadius * 0.50f, vy);
+        path.lineTo(vx - playRadius * 0.28f, vy + playRadius * 0.44f);
         path.close();
-        paint.setColor(0xCCFFFFFF);
+        paint.setColor(0xE6FFFFFF);
         canvas.drawPath(path, paint);
-        rect.set(cardLeft, top + videoHeight - dp(17f), cardRight, top + videoHeight - dp(10f));
-        paint.setColor(0x55FFFFFF);
-        canvas.drawRoundRect(rect, dp(3.5f), dp(3.5f), paint);
-        canvas.restoreToCount(save);
+
+        // Progress bar along the bottom of the video surface.
+        float barLeft = dp(14f);
+        float barRight = width - dp(14f);
+        float barY = Math.max(dp(16f), videoHeight - dp(14f));
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(2.2f));
+        paint.setColor(0x33FFFFFF);
+        canvas.drawLine(barLeft, barY, barRight, barY, paint);
+        paint.setColor(accent);
+        canvas.drawLine(barLeft, barY, barLeft + (barRight - barLeft) * 0.38f, barY, paint);
+        paint.setStyle(Paint.Style.FILL);
 
         if (buttonMode) {
-            float buttonX = right - dp(17f);
-            float buttonY = top + videoHeight - dp(17f);
-            float buttonRadius = dp(11f);
+            float buttonX = width - dp(22f);
+            float buttonY = Math.max(dp(28f), videoHeight - dp(22f));
+            float buttonRadius = dp(12f);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x77000000);
+            paint.setColor(0x88000000);
             canvas.drawCircle(buttonX, buttonY, buttonRadius, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(dp(1.2f));
@@ -201,14 +190,6 @@ final class EdgeSwipeIllustrationView extends View {
                     Math.round(buttonX + buttonRadius) - pad, Math.round(buttonY + buttonRadius) - pad);
                 icon.draw(canvas);
             }
-            float tapPhase;
-            if (progress < 0.18f) {
-                tapPhase = progress / 0.18f;
-            } else if (progress >= 0.58f && progress < 0.76f) {
-                tapPhase = (progress - 0.58f) / 0.18f;
-            } else {
-                tapPhase = -1f;
-            }
             if (tapPhase >= 0f) {
                 float pulse = Math.min(1f, tapPhase / 0.7f);
                 paint.setStyle(Paint.Style.STROKE);
@@ -216,59 +197,79 @@ final class EdgeSwipeIllustrationView extends View {
                 paint.setColor(withAlpha(accent, Math.round(0xCC * (1f - pulse))));
                 canvas.drawCircle(buttonX, buttonY, buttonRadius + dp(8f) * pulse, paint);
                 float approach = tapPhase < 0.55f ? (1f - smooth(tapPhase / 0.55f)) : 0f;
-                float fx = buttonX - dp(15f) * approach;
-                float fy = buttonY + dp(17f) * approach;
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(0xF2FFFFFF);
-                canvas.drawCircle(fx, fy, dp(7f), paint);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(dp(1.8f));
-                paint.setColor(accent);
-                canvas.drawCircle(fx, fy, dp(7f), paint);
+                float fx = buttonX - dp(16f) * approach;
+                float fy = buttonY + dp(19f) * approach;
+                drawFinger(canvas, fx, fy, accent);
             }
-        } else {
-            float laneTop = top + phoneHeight * 0.20f;
-            float laneBottom = top + phoneHeight * 0.80f;
-            drawLane(canvas, left + dp(7f), laneTop, laneBottom, side == 0, accent);
-            drawLane(canvas, right - dp(7f), laneTop, laneBottom, side == 1, accent);
-
-            // Finger dot moving along the active edge.
-            if (side >= 0) {
-                float laneX = side == 0 ? left + dp(7f) : right - dp(7f);
-                float fingerY = laneTop + dp(8f) + (laneBottom - laneTop - dp(16f)) * fingerT;
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(0x44000000);
-                canvas.drawCircle(laneX + dp(1f), fingerY + dp(1.5f), dp(8f), paint);
-                paint.setColor(0xF2FFFFFF);
-                canvas.drawCircle(laneX, fingerY, dp(7.5f), paint);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(dp(2f));
-                paint.setColor(accent);
-                canvas.drawCircle(laneX, fingerY, dp(7.5f), paint);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(withAlpha(accent, 0xAA));
-                canvas.drawCircle(laneX, fingerY, dp(2.6f), paint);
-            }
+            return;
         }
 
-        // Phone outline.
-        rect.set(left, top, right, bottom);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, dp(1f)));
-        paint.setColor(0x33FFFFFF);
-        canvas.drawRoundRect(rect, radius, radius, paint);
+        float laneTop = dp(26f);
+        float laneBottom = height - dp(24f);
+        float leftX = dp(8f);
+        float rightX = width - dp(8f);
+        drawLane(canvas, leftX, laneTop, laneBottom, side == 0, accent);
+        drawLane(canvas, rightX, laneTop, laneBottom, side == 1, accent);
+        if (side >= 0) {
+            float laneX = side == 0 ? leftX : rightX;
+            float fingerY = laneTop + dp(12f) + (laneBottom - laneTop - dp(24f)) * fingerT;
+            drawFinger(canvas, laneX, fingerY, accent);
+        }
+    }
+
+    private void drawDetailSkeleton(Canvas canvas, int width, int height, float videoHeight,
+                                    int surface, int block, int strong, int meta, int line) {
+        float top = videoHeight + dp(12f);
         paint.setStyle(Paint.Style.FILL);
+        paint.setColor(strong);
+        canvas.drawCircle(dp(25f), top + dp(12f), dp(11f), paint);
+        paint.setColor(block);
+        rect.set(dp(44f), top + dp(4f), width * 0.55f, top + dp(11f));
+        canvas.drawRoundRect(rect, dp(3.5f), dp(3.5f), paint);
+        rect.set(dp(44f), top + dp(18f), width * 0.36f, top + dp(23f));
+        paint.setColor(meta);
+        canvas.drawRoundRect(rect, dp(2.5f), dp(2.5f), paint);
+        // Two small action pills on the right side of the author row.
+        rect.set(width - dp(68f), top + dp(4f), width - dp(16f), top + dp(22f));
+        paint.setColor(block);
+        canvas.drawRoundRect(rect, dp(9f), dp(9f), paint);
+
+        // Skeleton rows below.
+        float rowTop = top + dp(40f);
+        float rowHeight = dp(54f);
+        float step = rowHeight + dp(9f);
+        for (int i = 0; i < 3; i += 1) {
+            float y = rowTop + i * step;
+            if (y > height) break;
+            rect.set(dp(12f), y, width - dp(12f), Math.min(height + dp(12f), y + rowHeight));
+            paint.setColor(surface);
+            canvas.drawRoundRect(rect, dp(10f), dp(10f), paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, dp(0.6f)));
+            paint.setColor(line);
+            canvas.drawRoundRect(rect, dp(10f), dp(10f), paint);
+            paint.setStyle(Paint.Style.FILL);
+            rect.set(dp(19f), y + dp(7f), dp(59f), y + dp(47f));
+            paint.setColor(strong);
+            canvas.drawRoundRect(rect, dp(6f), dp(6f), paint);
+            rect.set(dp(68f), y + dp(13f), width - dp(36f), y + dp(21f));
+            paint.setColor(block);
+            canvas.drawRoundRect(rect, dp(4f), dp(4f), paint);
+            rect.set(dp(68f), y + dp(28f), width * 0.66f, y + dp(34f));
+            paint.setColor(meta);
+            canvas.drawRoundRect(rect, dp(3f), dp(3f), paint);
+        }
     }
 
     private void drawLane(Canvas canvas, float cx, float top, float bottom, boolean active, int accent) {
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(active ? withAlpha(accent, 0x66) : 0x222F7BE0);
-        rect.set(cx - dp(3.5f), top, cx + dp(3.5f), bottom);
-        canvas.drawRoundRect(rect, dp(3.5f), dp(3.5f), paint);
+        paint.setColor(active ? withAlpha(accent, 0x70) : withAlpha(accent, 0x30));
+        rect.set(cx - dp(4f), top, cx + dp(4f), bottom);
+        canvas.drawRoundRect(rect, dp(4f), dp(4f), paint);
 
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(dp(1.8f));
-        paint.setColor(active ? accent : withAlpha(accent, 0x99));
+        paint.setColor(active ? accent : withAlpha(accent, 0xAA));
         path.reset();
         path.moveTo(cx - dp(2.4f), top + dp(7f));
         path.lineTo(cx, top + dp(2f));
@@ -277,6 +278,21 @@ final class EdgeSwipeIllustrationView extends View {
         path.lineTo(cx, bottom - dp(2f));
         path.lineTo(cx + dp(2.4f), bottom - dp(7f));
         canvas.drawPath(path, paint);
+    }
+
+    private void drawFinger(Canvas canvas, float x, float y, int accent) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x33000000);
+        canvas.drawCircle(x + dp(1.2f), y + dp(1.2f), dp(8f), paint);
+        paint.setColor(0xF5FFFFFF);
+        canvas.drawCircle(x, y, dp(7.5f), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(1.8f));
+        paint.setColor(accent);
+        canvas.drawCircle(x, y, dp(7.5f), paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(accent);
+        canvas.drawCircle(x, y, dp(2.4f), paint);
     }
 
     private static float smooth(float t) {
