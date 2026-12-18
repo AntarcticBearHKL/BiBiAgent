@@ -7,33 +7,29 @@ import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.VelocityTracker;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * First-visit fullscreen home takeover: asks whether to use Bilibili or Douyin
- * mode. The two answers are previewed as an animated skeleton phone mockup in
- * the middle (swipe left/right to switch), and Douyin mode exposes a 全屏模式
- * switch.
+ * First page of the home setup pager: asks whether to use Bilibili or Douyin
+ * mode, with a large animated preview and a 全屏模式 switch for Douyin mode.
+ * Horizontal swiping is owned by HomeGuidePagerView so it moves between this
+ * page and the search setting page without any close/reopen transition.
  */
 final class HomeModeGuideView extends FrameLayout {
     static final String KEY = "feed_mode";
 
     interface Listener {
-        void onDone(boolean douyin, boolean fullscreen);
+        void onContinue(boolean douyin, boolean fullscreen);
     }
 
     private static final int MODE_BILIBILI = 0;
     private static final int MODE_DOUYIN = 1;
 
     private Listener listener;
-    private final int touchSlop;
     private final int statusInset;
     private final int navigationInset;
 
@@ -50,29 +46,31 @@ final class HomeModeGuideView extends FrameLayout {
 
     private int selectedMode = MODE_BILIBILI;
     private boolean fullscreenEnabled = true;
-    private float pagePosition;
-    private boolean dragging;
-    private float downX;
-    private float downY;
-    private float downPosition;
-    private VelocityTracker velocityTracker;
-    private ValueAnimator pageAnimator;
-    private boolean finished;
+    private float modePosition;
+    private ValueAnimator modeAnimator;
+    private boolean destroyed;
 
     HomeModeGuideView(Context context, Listener listener) {
         super(context);
         this.listener = listener;
-        this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         this.statusInset = systemDimension("status_bar_height", 24);
         this.navigationInset = systemDimension("navigation_bar_height", 0);
         this.selectedMode = HomeFeedLayout.isDouyin(context) ? MODE_DOUYIN : MODE_BILIBILI;
         this.fullscreenEnabled = HomeFeedLayout.douyinFullscreen(context);
-        this.pagePosition = this.selectedMode;
+        this.modePosition = this.selectedMode;
         setBackgroundColor(NativeTheme.background(context));
         setClickable(true);
         setFocusable(true);
         setWillNotDraw(false);
         buildViews();
+    }
+
+    boolean isDouyinSelected() {
+        return selectedMode == MODE_DOUYIN;
+    }
+
+    boolean isFullscreenEnabled() {
+        return fullscreenEnabled;
     }
 
     private void buildViews() {
@@ -128,7 +126,7 @@ final class HomeModeGuideView extends FrameLayout {
             @Override
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
                                        int oldLeft, int oldTop, int oldRight, int oldBottom) {
-                updatePagerTranslations();
+                updatePreviewTranslations();
             }
         });
 
@@ -180,17 +178,11 @@ final class HomeModeGuideView extends FrameLayout {
         dtp.leftMargin = dp(2);
         tabs.addView(douyinTab, dtp);
 
-        TextView swipeHint = label("左右滑动切换预览", 11.5f, NativeTheme.tertiary(getContext()), false);
-        swipeHint.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams swp = new LinearLayout.LayoutParams(-1, -2);
-        swp.topMargin = dp(8);
-        sheet.addView(swipeHint, swp);
-
         fullscreenRow = new LinearLayout(getContext());
         fullscreenRow.setOrientation(LinearLayout.HORIZONTAL);
         fullscreenRow.setGravity(Gravity.CENTER_VERTICAL);
         fullscreenRow.setPadding(dp(12), dp(8), dp(8), dp(8));
-        fullscreenRow.setBackground(NativeTheme.rounded(NativeTheme.isDark(getContext()) ? 0x14FFFFFF : 0x0A000000, dp(16)));
+        fullscreenRow.setBackground(NativeTheme.rounded(NativeTheme.isDark(getContext()) ? 0x14FFFFFF : 0x0B000000, dp(16)));
         fullscreenRow.setClickable(true);
         fullscreenRow.setFocusable(true);
         LinearLayout.LayoutParams frp = new LinearLayout.LayoutParams(-1, -2);
@@ -236,7 +228,8 @@ final class HomeModeGuideView extends FrameLayout {
             @Override
             public void onClick(View v) {
                 Haptics.tap(v);
-                confirm();
+                if (destroyed || listener == null) return;
+                listener.onContinue(selectedMode == MODE_DOUYIN, fullscreenEnabled);
             }
         });
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(50));
@@ -285,31 +278,64 @@ final class HomeModeGuideView extends FrameLayout {
     }
 
     private void selectMode(int mode, boolean animate) {
-        if (finished) return;
+        if (destroyed) return;
         int target = mode == MODE_DOUYIN ? MODE_DOUYIN : MODE_BILIBILI;
         applySelection(target);
         if (!animate) {
-            setPagePosition(target);
+            setModePosition(target);
             return;
         }
-        animatePageTo(target);
+        animateModeTo(target);
     }
 
-    private void confirm() {
-        if (finished) return;
-        finished = true;
-        cancelPageAnimator();
-        recycleVelocity();
-        boolean douyin = selectedMode == MODE_DOUYIN;
-        HomeFeedLayout.applyChoice(getContext(), douyin, fullscreenEnabled);
-        if (listener != null) {
-            listener.onDone(douyin, douyin && fullscreenEnabled);
+    private void animateModeTo(final float target) {
+        cancelModeAnimator();
+        final float from = modePosition;
+        if (Math.abs(target - from) < 0.001f) {
+            setModePosition(target);
+            return;
+        }
+        modeAnimator = ValueAnimator.ofFloat(from, target);
+        modeAnimator.setDuration(190L);
+        modeAnimator.setInterpolator(new DecelerateInterpolator());
+        modeAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                setModePosition((Float) animation.getAnimatedValue());
+            }
+        });
+        modeAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (modeAnimator == animation) modeAnimator = null;
+            }
+        });
+        modeAnimator.start();
+    }
+
+    private void cancelModeAnimator() {
+        if (modeAnimator != null) {
+            modeAnimator.cancel();
+            modeAnimator = null;
         }
     }
 
-    /** Back does not skip this required mode question. */
+    private void setModePosition(float value) {
+        modePosition = Math.max(0f, Math.min(1f, value));
+        updatePreviewTranslations();
+    }
+
+    private void updatePreviewTranslations() {
+        if (previewFrame == null || bilibiliPreview == null || douyinPreview == null) return;
+        float width = previewFrame.getWidth();
+        if (width <= 0f) return;
+        bilibiliPreview.setTranslationX(-modePosition * width);
+        douyinPreview.setTranslationX((1f - modePosition) * width);
+    }
+
+    /** Back bounces the sheet; mode selection is completed on this page. */
     boolean handleBack() {
-        if (finished) return true;
+        if (destroyed) return true;
         Haptics.tap(this);
         if (sheet != null) {
             sheet.animate().cancel();
@@ -327,137 +353,17 @@ final class HomeModeGuideView extends FrameLayout {
     }
 
     void destroy() {
-        finished = true;
-        cancelPageAnimator();
-        recycleVelocity();
+        destroyed = true;
+        cancelModeAnimator();
         if (bilibiliPreview != null) bilibiliPreview.stopAnimation();
         if (douyinPreview != null) douyinPreview.stopAnimation();
         listener = null;
     }
 
-    // -------------------------------------------------------------- swipe
-
-    @Override
-    public boolean onTouchEvent(MotionEvent event) {
-        if (finished) return true;
-        int action = event.getActionMasked();
-        switch (action) {
-            case MotionEvent.ACTION_DOWN:
-                cancelPageAnimator();
-                downX = event.getX();
-                downY = event.getY();
-                downPosition = pagePosition;
-                dragging = false;
-                recycleVelocity();
-                velocityTracker = VelocityTracker.obtain();
-                velocityTracker.addMovement(event);
-                return true;
-            case MotionEvent.ACTION_MOVE: {
-                if (velocityTracker != null) velocityTracker.addMovement(event);
-                float dx = event.getX() - downX;
-                float dy = event.getY() - downY;
-                if (!dragging && Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.15f) {
-                    dragging = true;
-                    Haptics.tap(this);
-                }
-                if (dragging) {
-                    float width = Math.max(1f,
-                        previewFrame != null && previewFrame.getWidth() > 0 ? previewFrame.getWidth() : getWidth());
-                    float next = Math.max(0f, Math.min(1f, downPosition - (dx / width)));
-                    setPagePosition(next);
-                    int liveMode = next >= 0.5f ? MODE_DOUYIN : MODE_BILIBILI;
-                    if (liveMode != selectedMode) {
-                        applySelection(liveMode);
-                    }
-                }
-                return true;
-            }
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL: {
-                float velocityX = 0f;
-                if (velocityTracker != null) {
-                    velocityTracker.addMovement(event);
-                    velocityTracker.computeCurrentVelocity(1000);
-                    velocityX = velocityTracker.getXVelocity();
-                }
-                recycleVelocity();
-                if (dragging) {
-                    dragging = false;
-                    int target = pagePosition >= 0.5f ? MODE_DOUYIN : MODE_BILIBILI;
-                    if (velocityX < -420f) {
-                        target = MODE_DOUYIN;
-                    } else if (velocityX > 420f) {
-                        target = MODE_BILIBILI;
-                    }
-                    selectMode(target, true);
-                }
-                return true;
-            }
-            default:
-                return true;
-        }
-    }
-
-    // -------------------------------------------------------------- pager
-
-    private void animatePageTo(final float target) {
-        cancelPageAnimator();
-        final float from = pagePosition;
-        if (Math.abs(target - from) < 0.001f) {
-            setPagePosition(target);
-            return;
-        }
-        pageAnimator = ValueAnimator.ofFloat(from, target);
-        pageAnimator.setDuration(190L);
-        pageAnimator.setInterpolator(new DecelerateInterpolator());
-        pageAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            @Override
-            public void onAnimationUpdate(ValueAnimator animation) {
-                setPagePosition((Float) animation.getAnimatedValue());
-            }
-        });
-        pageAnimator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (pageAnimator == animation) {
-                    pageAnimator = null;
-                }
-            }
-        });
-        pageAnimator.start();
-    }
-
-    private void cancelPageAnimator() {
-        if (pageAnimator != null) {
-            pageAnimator.cancel();
-            pageAnimator = null;
-        }
-    }
-
-    private void setPagePosition(float value) {
-        pagePosition = Math.max(0f, Math.min(1f, value));
-        updatePagerTranslations();
-    }
-
-    private void updatePagerTranslations() {
-        if (previewFrame == null || bilibiliPreview == null || douyinPreview == null) return;
-        float width = previewFrame.getWidth();
-        if (width <= 0f) return;
-        bilibiliPreview.setTranslationX(-pagePosition * width);
-        douyinPreview.setTranslationX((1f - pagePosition) * width);
-    }
-
-    private void recycleVelocity() {
-        if (velocityTracker != null) {
-            velocityTracker.recycle();
-            velocityTracker = null;
-        }
-    }
-
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
-        updatePagerTranslations();
+        updatePreviewTranslations();
     }
 
     // -------------------------------------------------------------- helpers

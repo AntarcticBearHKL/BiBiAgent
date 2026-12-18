@@ -9,21 +9,19 @@ import android.graphics.RectF;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 
-/** Large animated previews for the two ways to open search (same phone-mock scale as home mode preview). */
+/**
+ * Large animated preview for the swipe-to-search setting: alternates right-edge
+ * and left-edge inward swipes so both sides of the gesture are demonstrated.
+ */
 final class SearchWayPreviewView extends View {
-    static final int MODE_TOOLBAR_CLICK = 0;
-    static final int MODE_EDGE_SWIPE = 1;
-
-    private final int mode;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Path path = new Path();
     private ValueAnimator animator;
     private float phase;
 
-    SearchWayPreviewView(Context context, int mode) {
+    SearchWayPreviewView(Context context) {
         super(context);
-        this.mode = mode == MODE_EDGE_SWIPE ? MODE_EDGE_SWIPE : MODE_TOOLBAR_CLICK;
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
     }
@@ -32,7 +30,7 @@ final class SearchWayPreviewView extends View {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(mode == MODE_TOOLBAR_CLICK ? 3400L : 4400L);
+        animator.setDuration(4400L);
         animator.setRepeatCount(ValueAnimator.INFINITE);
         animator.setInterpolator(new LinearInterpolator());
         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
@@ -68,11 +66,7 @@ final class SearchWayPreviewView extends View {
         path.reset();
         path.addRect(0f, 0f, width, height, Path.Direction.CW);
         canvas.clipPath(path);
-        if (mode == MODE_TOOLBAR_CLICK) {
-            drawToolbarClick(canvas, width, height);
-        } else {
-            drawEdgeSwipe(canvas, width, height);
-        }
+        drawEdgeSwipe(canvas, width, height);
         canvas.restoreToCount(save);
     }
 
@@ -143,138 +137,7 @@ final class SearchWayPreviewView extends View {
         }
     }
 
-    // ------------------------------------------------------------------ way 1: toolbar click
-
-    private void drawToolbarClick(Canvas canvas, int width, int height) {
-        boolean dark = NativeTheme.isDark(getContext());
-        int accent = NativeTheme.navBlue(getContext());
-        drawFeed(canvas, width, height, accent, dark);
-        float p = phase % 1f;
-
-        // Compact dock at the bottom before expansion.
-        float dockLeft = dp(10f);
-        float dockRight = width - dp(10f);
-        float dockTop = height - dp(34f);
-        float dockBottom = height - dp(8f);
-        rect.set(dockLeft, dockTop, dockRight, dockBottom);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(dark ? 0xF2242832 : 0xF2FFFFFF);
-        canvas.drawRoundRect(rect, dp(13f), dp(13f), paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, dp(0.6f)));
-        paint.setColor(NativeTheme.hairline(getContext()));
-        canvas.drawRoundRect(rect, dp(13f), dp(13f), paint);
-        String[] dockLabels = {"视频流", "动态", "AI", "设置"};
-        for (int i = 0; i < dockLabels.length; i += 1) {
-            float cx = dockLeft + (dockRight - dockLeft) * (i + 0.5f) / dockLabels.length;
-            float cy = (dockTop + dockBottom) / 2f;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(i == 0 ? accent : NativeTheme.secondary(getContext()));
-            canvas.drawCircle(cx, cy - dp(6f), dp(2.2f), paint);
-            paint.setTypeface(i == 0 ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
-            paint.setTextSize(dp(8f));
-            paint.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText(dockLabels[i], cx, cy + dp(9f), paint);
-        }
-
-        // Sheet expansion: 0..0.10 idle swipe hint, 0.10..0.30 open, hold to 0.48, then search page opens.
-        float menuOpen;
-        if (p < 0.10f) menuOpen = 0f;
-        else if (p < 0.30f) menuOpen = smooth((p - 0.10f) / 0.20f);
-        else menuOpen = 1f;
-        float searchOpen;
-        if (p < 0.48f) searchOpen = 0f;
-        else if (p < 0.64f) searchOpen = smooth((p - 0.48f) / 0.16f);
-        else if (p < 0.90f) searchOpen = 1f;
-        else searchOpen = 1f - smooth((p - 0.90f) / 0.10f);
-
-        // Finger swiping dock upward in the first 10%.
-        if (p < 0.12f) {
-            float t = Math.min(1f, p / 0.12f);
-            float fx = width * 0.5f;
-            float fy = height - dp(34f) + dp(24f) - dp(32f) * smooth(t);
-            drawFinger(canvas, fx, fy, accent, 1f);
-        }
-
-        if (menuOpen > 0.01f && searchOpen < 0.999f) {
-            int save = canvas.save();
-            float sheetHeight = dp(286f);
-            float sheetTop = height - (sheetHeight * menuOpen);
-            // Dim feed behind menu.
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(withAlpha(0x000000, Math.round(0x55 * menuOpen)));
-            canvas.drawRect(0f, 0f, width, height, paint);
-            canvas.translate(0f, (1f - menuOpen) * sheetHeight);
-            rect.set(dp(4f), sheetTop, width - dp(4f), height + dp(16f));
-            paint.setColor(dark ? 0xFA1C1F29 : 0xFAFFFFFF);
-            canvas.drawRoundRect(rect, dp(16f), dp(16f), paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(1f, dp(0.6f)));
-            paint.setColor(NativeTheme.hairline(getContext()));
-            canvas.drawRoundRect(rect, dp(16f), dp(16f), paint);
-
-            String[] labels = {"视频流", "动态", "AI", "收藏夹", "稍后再看", "播放历史", "搜索", "消息", "设置"};
-            float rowHeight = Math.min(dp(31f), (height - sheetTop - dp(4f)) / labels.length);
-            float rowTop = sheetTop + dp(3f);
-            for (int i = 0; i < labels.length; i += 1) {
-                float top = rowTop + i * rowHeight;
-                float centerY = top + rowHeight / 2f;
-                boolean selected = i == 6;
-                if (selected) {
-                    rect.set(dp(12f), top + dp(1.5f), width - dp(12f), top + rowHeight - dp(1.5f));
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(withAlpha(accent, 0x22));
-                    canvas.drawRoundRect(rect, dp(8f), dp(8f), paint);
-                }
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(selected ? accent : NativeTheme.secondary(getContext()));
-                float iconX = dp(28f);
-                if (selected) {
-                    paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(dp(1.5f));
-                    canvas.drawCircle(iconX - dp(1.5f), centerY - dp(1.5f), dp(3.6f), paint);
-                    canvas.drawLine(iconX + dp(1.5f), centerY + dp(1.5f), iconX + dp(4.2f), centerY + dp(4.2f), paint);
-                    paint.setStyle(Paint.Style.FILL);
-                } else {
-                    canvas.drawRoundRect(iconX - dp(3.2f), centerY - dp(3.2f), iconX + dp(3.2f), centerY + dp(3.2f),
-                        dp(1.8f), dp(1.8f), paint);
-                }
-                paint.setTypeface(selected ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
-                paint.setTextSize(dp(selected ? 10.6f : 10f));
-                paint.setTextAlign(Paint.Align.LEFT);
-                canvas.drawText(labels[i], dp(42f), centerY + dp(3.4f), paint);
-                if (selected) {
-                    float pulse = 0.5f + 0.5f * (float) Math.sin(p * Math.PI * 2f * 2f);
-                    float tapX = width - dp(34f);
-                    float tapY = centerY;
-                    paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(dp(1.2f));
-                    paint.setColor(withAlpha(accent, Math.round(0xCC * (1f - pulse * 0.6f))));
-                    canvas.drawCircle(tapX, tapY, dp(4.5f) + dp(5f) * pulse, paint);
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(0xF5FFFFFF);
-                    canvas.drawCircle(tapX, tapY, dp(4.2f), paint);
-                    paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(dp(1.4f));
-                    paint.setColor(accent);
-                    canvas.drawCircle(tapX, tapY, dp(4.2f), paint);
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(accent);
-                    canvas.drawCircle(tapX, tapY, dp(1.5f), paint);
-                }
-            }
-            canvas.restoreToCount(save);
-        }
-
-        if (searchOpen > 0.01f) {
-            int save = canvas.save();
-            canvas.translate(0f, (1f - searchOpen) * height);
-            drawSearchPage(canvas, width, height, accent, dark, p, true);
-            canvas.restoreToCount(save);
-        }
-    }
-
-    // ------------------------------------------------------------------ way 2: edge swipe
+    // ------------------------------------------------------------------ edge swipe
 
     private void drawEdgeSwipe(Canvas canvas, int width, int height) {
         boolean dark = NativeTheme.isDark(getContext());
@@ -292,7 +155,7 @@ final class SearchWayPreviewView extends View {
         else if (t < 0.97f) open = 1f - smooth((t - 0.82f) / 0.15f);
         else open = 0f;
 
-        // Both edge lanes are available now.
+        // Both edge lanes are available.
         float lanePulse = 0.5f + 0.5f * (float) Math.sin(phase * Math.PI * 2f * 4f);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(withAlpha(accent, 0x45 + Math.round(0x45 * lanePulse)));
@@ -355,74 +218,6 @@ final class SearchWayPreviewView extends View {
             : width - dp(12f) - dp(52f) * drag;
         float fingerY = height * 0.58f;
         if (t < 0.97f) drawFinger(canvas, fingerX, fingerY, accent, 1f);
-    }
-
-    // ------------------------------------------------------------------ search screen drawings
-
-    private void drawSearchPage(Canvas canvas, int width, int height, int accent, boolean dark,
-                                float p, boolean fromToolbar) {
-        // Paint the page as a translated rect so the slide-up transition leaves the
-        // feed/menu visible above the incoming panel instead of blanking the preview.
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(NativeTheme.feedBackground(getContext()));
-        canvas.drawRect(0f, 0f, width, height, paint);
-        // Status/top gap then search field.
-        float barLeft = dp(10f);
-        float barRight = width - dp(10f);
-        float barTop = dp(14f);
-        float barBottom = barTop + dp(26f);
-        rect.set(barLeft, barTop, barRight, barBottom);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(dark ? 0xFF262A34 : 0xFFFFFFFF);
-        canvas.drawRoundRect(rect, dp(13f), dp(13f), paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, dp(0.6f)));
-        paint.setColor(NativeTheme.hairline(getContext()));
-        canvas.drawRoundRect(rect, dp(13f), dp(13f), paint);
-        // Magnifier icon.
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(1.5f));
-        paint.setColor(NativeTheme.secondary(getContext()));
-        canvas.drawCircle(barLeft + dp(15f), barTop + dp(12f), dp(4f), paint);
-        canvas.drawLine(barLeft + dp(18f), barTop + dp(15f), barLeft + dp(21f), barTop + dp(18f), paint);
-        // Placeholder + blinking cursor.
-        paint.setStyle(Paint.Style.FILL);
-        paint.setTypeface(NativeTheme.bodyTypeface());
-        paint.setTextSize(dp(9.5f));
-        paint.setTextAlign(Paint.Align.LEFT);
-        paint.setColor(NativeTheme.tertiary(getContext()));
-        float textBaseline = barTop + dp(16f);
-        canvas.drawText("搜索视频 / UP", barLeft + dp(25f), textBaseline, paint);
-        if (((int) (p * 12f)) % 2 == 0) {
-            paint.setColor(accent);
-            canvas.drawRect(barLeft + dp(24f), barTop + dp(7f), barLeft + dp(25.3f), barTop + dp(19f), paint);
-        }
-        // Clear x.
-        paint.setColor(NativeTheme.tertiary(getContext()));
-        float xRight = barRight - dp(13f);
-        float xMid = barTop + dp(13f);
-        canvas.drawLine(xRight - dp(3f), xMid - dp(3f), xRight + dp(3f), xMid + dp(3f), paint);
-        canvas.drawLine(xRight - dp(3f), xMid + dp(3f), xRight + dp(3f), xMid - dp(3f), paint);
-
-        // Hot search list skeleton with numbered pills.
-        String[] hot = {"高考作文素材", "年度动画盘点", "周末去哪儿", "新版本攻略", "科技新品"};
-        float rowTop = barBottom + dp(14f);
-        float rowStep = dp(30f);
-        for (int i = 0; i < hot.length; i += 1) {
-            float y = rowTop + i * rowStep;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(i < 3 ? accent : NativeTheme.secondary(getContext()));
-            paint.setTypeface(NativeTheme.titleTypeface());
-            paint.setTextSize(dp(10f));
-            paint.setTextAlign(Paint.Align.LEFT);
-            canvas.drawText(String.valueOf(i + 1), dp(18f), y + dp(14f), paint);
-            paint.setTypeface(NativeTheme.bodyTypeface());
-            paint.setColor(NativeTheme.foreground(getContext()));
-            canvas.drawText(hot[i], dp(34f), y + dp(14f), paint);
-            paint.setColor(dark ? 0xFF2D323E : 0xFFE8EBF2);
-            rect.set(width - dp(38f), y + dp(6f), width - dp(16f), y + dp(17f));
-            canvas.drawRoundRect(rect, dp(5f), dp(5f), paint);
-        }
     }
 
     private void drawSearchPanel(Canvas canvas, float panelLeft, float panelRight,

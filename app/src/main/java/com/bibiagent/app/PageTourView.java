@@ -221,15 +221,14 @@ final class PageTourView extends FrameLayout {
         bubble.setElevation(dp(12));
 
         if (gestureMode) {
-            swipeHint = new SwipeHintView(context);
-            LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(38));
-            bubble.addView(swipeHint, hp);
-
             bubbleTitle = label("", 19f, NativeTheme.foreground(context), true);
             bubbleTitle.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
-            titleParams.topMargin = dp(6);
-            bubble.addView(bubbleTitle, titleParams);
+            bubble.addView(bubbleTitle, new LinearLayout.LayoutParams(-1, -2));
+
+            swipeHint = new SwipeHintView(context);
+            LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(38));
+            hp.topMargin = dp(4);
+            bubble.addView(swipeHint, hp);
         } else {
             LinearLayout top = new LinearLayout(context);
             top.setOrientation(LinearLayout.HORIZONTAL);
