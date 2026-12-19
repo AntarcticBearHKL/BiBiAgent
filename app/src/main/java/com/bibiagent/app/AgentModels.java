@@ -83,6 +83,7 @@ final class AgentModels {
         long ms;
         long bytes;
         long tokens;
+        double costCny;
 
         Step copy() {
             Step row = new Step();
@@ -101,6 +102,7 @@ final class AgentModels {
             row.ms = ms;
             row.bytes = bytes;
             row.tokens = tokens;
+            row.costCny = costCny;
             return row;
         }
 
@@ -121,6 +123,7 @@ final class AgentModels {
                 out.put("ms", ms);
                 out.put("bytes", bytes);
                 out.put("tokens", tokens);
+                out.put("cost_cny", costCny);
                 JSONArray imgs = new JSONArray();
                 if (images != null) {
                     for (ImageRef image : images) {
@@ -150,6 +153,7 @@ final class AgentModels {
             row.ms = json.optLong("ms", 0);
             row.bytes = json.optLong("bytes", 0);
             row.tokens = json.optLong("tokens", 0);
+            row.costCny = json.optDouble("cost_cny", 0);
             JSONArray imgs = json.optJSONArray("images");
             if (imgs != null) {
                 for (int i = 0; i < imgs.length(); i += 1) {

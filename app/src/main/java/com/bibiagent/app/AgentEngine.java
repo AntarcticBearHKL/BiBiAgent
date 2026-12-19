@@ -772,6 +772,7 @@ final class AgentEngine {
                         upd.thinking = AgentModels.clip(reasoning, 12000);
                         upd.ms = askMs;
                         upd.tokens = asked.tokensIn + asked.tokensOut;
+                        upd.costCny = asked.costCny;
                         replaceStepLocked(chat, upd);
                     }
                     JSONObject assistant = new JSONObject();

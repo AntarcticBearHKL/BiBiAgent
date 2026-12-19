@@ -1,5 +1,8 @@
 package com.bibiagent.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -25,8 +28,11 @@ import android.text.style.URLSpan;
 import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -90,6 +96,12 @@ final class FishView extends FrameLayout {
         "看看我关注的人最近发了什么。",
         "帮我审计收藏夹：列出分类和数量，找出重复、失效和长期未分类的视频，先给我整理方案，不要执行。"
     };
+    private static final String[] HOME_REC_PROMPTS = {
+        "从首页推荐里挑 3 个值得看的视频，各给一句话理由。",
+        "帮我审计收藏夹：找出重复、失效和未分类的视频。",
+        "看看我的稍后再看，按值得看的顺序排列。",
+        "看看全站排行榜，挑 3 个值得看的视频。"
+    };
 
     private final Context context;
     private final AgentEngine engine;
@@ -97,6 +109,7 @@ final class FishView extends FrameLayout {
     private final CookieStore cookies;
     private final SharedPreferences prefs;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final int topInset;
     private final int headerHeight;
     private final int navBarHeight;
 
@@ -104,7 +117,19 @@ final class FishView extends FrameLayout {
     private final LinearLayout column;
     private final ScrollView threadScroll;
     private final LinearLayout threadStack;
-    private final LinearLayout composerWrap;
+    private final ScrollView emptyScroll;
+    private final LinearLayout emptyContent;
+    private final FrameLayout emptyComposerSlot;
+    private final TextView emptyKeyHint;
+    private final LinearLayout drawerSheet;
+    private final FrameLayout drawerComposerSlot;
+    private final LinearLayout drawerHistory;
+    private final LinearLayout drawerHistoryList;
+    private final View drawerScrim;
+    private final View drawerGripWrap;
+    private final FrostedBackdropView topBlur;
+    private final ImageButton settingsFab;
+    private final LinearLayout composerPanel;
     private final TextView sendButton;
     private final EditText composer;
     private final View headerBar;
@@ -121,6 +146,15 @@ final class FishView extends FrameLayout {
     private EditText settingsModel;
     private View lightbox;
     private PopupWindow quickMenu;
+
+    // Drawer / empty state
+    private boolean drawerExpanded;
+    private boolean drawerAnimating;
+    private ValueAnimator drawerAnimator;
+    private boolean emptyUiShown;
+    private boolean chatUiShown;
+    private final int drawerCollapsedHeight;
+    private String latestUserAnchor = "";
 
     // Rendering state
     private final Map<String, RowHolder> rows = new HashMap<>();
@@ -166,6 +200,8 @@ final class FishView extends FrameLayout {
         String anchor = "";
         AgentModels.Step step;
         final List<AgentModels.Step> steps = new ArrayList<>();
+        double turnCost;
+        long turnMs;
     }
 
     /** Small filled circle used for header / fold status dots. */
@@ -203,9 +239,10 @@ final class FishView extends FrameLayout {
         this.prefs = context.getSharedPreferences("bibiagent_native_ui", 0);
         setBackgroundColor(NativeTheme.background(context));
         setClickable(true);
-        int topInset = TopBlur.insetTop(this);
-        this.headerHeight = topInset + dp(52);
+        this.topInset = TopBlur.insetTop(this);
+        this.headerHeight = this.topInset + dp(52);
         this.navBarHeight = navBar();
+        this.drawerCollapsedHeight = dp(20) + dp(2) + dp(64) + dp(14) + navBarHeight;
         this.engine = new AgentEngine(context, cookies, api, extras);
         this.engine.setListener(new AgentEngine.Listener() {
             @Override
@@ -215,7 +252,7 @@ final class FishView extends FrameLayout {
 
             @Override
             public void onChatsChanged() {
-                if (historyOpen) scheduleRender();
+                scheduleRender();
             }
 
             @Override
@@ -229,13 +266,11 @@ final class FishView extends FrameLayout {
             }
         });
 
-        // ---- column: top spacer + thread + composer ----
+        // ---- conversation thread (full-screen, scrolls under the status blur) ----
         this.column = new LinearLayout(context);
         this.column.setOrientation(LinearLayout.VERTICAL);
         this.column.setBackgroundColor(NativeTheme.background(context));
         addView(column, new FrameLayout.LayoutParams(-1, -1));
-        View spacer = new View(context);
-        column.addView(spacer, new LinearLayout.LayoutParams(-1, headerHeight));
 
         this.threadScroll = new ScrollView(context);
         threadScroll.setClipToPadding(false);
@@ -244,7 +279,7 @@ final class FishView extends FrameLayout {
         threadScroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
         this.threadStack = new LinearLayout(context);
         threadStack.setOrientation(LinearLayout.VERTICAL);
-        threadStack.setPadding(dp(14), dp(8), dp(14), dp(24));
+        threadStack.setPadding(dp(16), topInset + dp(24), dp(16), drawerCollapsedHeight + dp(20));
         threadScroll.addView(threadStack, new FrameLayout.LayoutParams(-1, -2));
         threadScroll.setOnScrollChangeListener(new OnScrollChangeListener() {
             @Override
@@ -252,29 +287,38 @@ final class FishView extends FrameLayout {
                 stick = !threadScroll.canScrollVertically(1);
             }
         });
-        column.addView(threadScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        column.addView(threadScroll, new LinearLayout.LayoutParams(-1, -1));
 
-        // ---- composer ----
-        this.composerWrap = new LinearLayout(context);
-        composerWrap.setOrientation(LinearLayout.VERTICAL);
-        composerWrap.setBackground(NativeTheme.glassHeader(context));
-        column.addView(composerWrap, new LinearLayout.LayoutParams(-1, -2));
-        View hairline = new View(context);
-        hairline.setBackgroundColor(NativeTheme.hairline(context));
-        composerWrap.addView(hairline, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f))));
-        LinearLayout composerRow = new LinearLayout(context);
-        composerRow.setOrientation(LinearLayout.HORIZONTAL);
-        composerRow.setGravity(Gravity.BOTTOM | Gravity.CENTER_VERTICAL);
-        composerRow.setPadding(dp(10), dp(8), dp(10), dp(8) + navBarHeight);
-        composerWrap.addView(composerRow, new LinearLayout.LayoutParams(-1, -2));
+        // ---- empty / new conversation page ----
+        this.emptyScroll = new ScrollView(context);
+        emptyScroll.setFillViewport(true);
+        emptyScroll.setVerticalScrollBarEnabled(false);
+        emptyScroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        this.emptyContent = new LinearLayout(context);
+        emptyContent.setOrientation(LinearLayout.VERTICAL);
+        emptyContent.setGravity(Gravity.CENTER_HORIZONTAL);
+        emptyContent.setPadding(dp(20), topInset + dp(116), dp(20), dp(28));
+        emptyScroll.addView(emptyContent, new ScrollView.LayoutParams(-1, -2));
+        this.emptyComposerSlot = new FrameLayout(context);
+        this.emptyKeyHint = new TextView(context);
+        buildEmptyContent();
+        addView(emptyScroll, new FrameLayout.LayoutParams(-1, -1));
+        emptyScroll.setVisibility(GONE);
+
+        // ---- single composer bar, moved between empty page and bottom drawer ----
+        this.composerPanel = new LinearLayout(context);
+        composerPanel.setOrientation(LinearLayout.HORIZONTAL);
+        composerPanel.setGravity(Gravity.CENTER_VERTICAL);
+        composerPanel.setPadding(dp(9), 0, dp(10), 0);
+        composerPanel.setMinimumHeight(dp(64));
 
         TextView plus = new TextView(context);
         plus.setText("+");
-        plus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
-        plus.setTextColor(NativeTheme.foreground(context));
+        plus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+        plus.setTextColor(NativeTheme.secondary(context));
         plus.setTypeface(NativeTheme.bodyTypeface());
         plus.setGravity(Gravity.CENTER);
-        plus.setBackground(NativeTheme.rounded(NativeTheme.inputGlass(context), dp(19)));
+        plus.setBackground(NativeTheme.circle(NativeTheme.isDark(context) ? 0x1FFFFFFF : 0xFFF1F3F6));
         plus.setContentDescription("快捷功能");
         plus.setOnClickListener(new OnClickListener() {
             @Override
@@ -283,23 +327,23 @@ final class FishView extends FrameLayout {
                 showQuickMenu(view);
             }
         });
-        LinearLayout.LayoutParams plusParams = new LinearLayout.LayoutParams(dp(38), dp(38));
-        plusParams.rightMargin = dp(8);
-        composerRow.addView(plus, plusParams);
+        LinearLayout.LayoutParams plusParams = new LinearLayout.LayoutParams(dp(36), dp(36));
+        plusParams.rightMargin = dp(7);
+        composerPanel.addView(plus, plusParams);
 
         this.composer = new EditText(context);
         composer.setHint("给 AI 发消息…");
         composer.setHintTextColor(NativeTheme.tertiary(context));
         composer.setTextColor(NativeTheme.foreground(context));
-        composer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        composer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         composer.setTypeface(NativeTheme.bodyTypeface());
         composer.setSingleLine(false);
-        composer.setMaxLines(5);
-        composer.setMinHeight(dp(38));
+        composer.setMaxLines(4);
         composer.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        composer.setPadding(dp(12), dp(8), dp(12), dp(8));
-        composer.setBackground(NativeTheme.rounded(NativeTheme.inputGlass(context), dp(19)));
+        composer.setPadding(dp(2), 0, dp(2), 0);
+        composer.setBackgroundColor(0);
         composer.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION);
+        composer.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         composer.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -314,15 +358,14 @@ final class FishView extends FrameLayout {
                 updateComposerButton();
             }
         });
-        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, -2, 1f);
-        composerRow.addView(composer, inputParams);
+        composerPanel.addView(composer, new LinearLayout.LayoutParams(0, -1, 1f));
 
         this.sendButton = new TextView(context);
         sendButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         sendButton.setTypeface(NativeTheme.titleTypeface());
         sendButton.setTextColor(0xFFFFFFFF);
         sendButton.setGravity(Gravity.CENTER);
-        sendButton.setBackground(NativeTheme.rounded(NativeTheme.navBlue(context), dp(20)));
+        sendButton.setBackground(NativeTheme.circle(NativeTheme.navBlue(context)));
         sendButton.setContentDescription("发送");
         sendButton.setOnClickListener(new OnClickListener() {
             @Override
@@ -336,20 +379,769 @@ final class FishView extends FrameLayout {
             }
         });
         LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(dp(40), dp(40));
-        sendParams.leftMargin = dp(8);
-        composerRow.addView(sendButton, sendParams);
+        sendParams.leftMargin = dp(7);
+        composerPanel.addView(sendButton, sendParams);
 
-        // ---- header ----
+        // ---- drawer scrim + sheet ----
+        this.drawerScrim = new View(context);
+        drawerScrim.setBackgroundColor(NativeTheme.isDark(context) ? 0x66000000 : 0x3D0C121C);
+        drawerScrim.setClickable(true);
+        drawerScrim.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                collapseDrawer(true);
+            }
+        });
+        addView(drawerScrim, new FrameLayout.LayoutParams(-1, -1));
+        drawerScrim.setVisibility(GONE);
+
+        this.drawerSheet = new LinearLayout(context);
+        drawerSheet.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable sheetBg = roundedTop(NativeTheme.card(context), dp(26));
+        sheetBg.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context));
+        drawerSheet.setBackground(sheetBg);
+        drawerSheet.setElevation(dp(14));
+        drawerSheet.setClipChildren(true);
+        drawerSheet.setClipToPadding(true);
+        FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, drawerCollapsedHeight);
+        sheetParams.gravity = Gravity.BOTTOM;
+        addView(drawerSheet, sheetParams);
+        drawerSheet.setVisibility(GONE);
+
+        LinearLayout gripWrap = new LinearLayout(context);
+        gripWrap.setOrientation(LinearLayout.HORIZONTAL);
+        gripWrap.setGravity(Gravity.CENTER);
+        gripWrap.setClickable(true);
+        gripWrap.setFocusable(true);
+        gripWrap.setContentDescription("上拉查看聊天记录");
+        View grip = new View(context);
+        grip.setBackground(NativeTheme.rounded(
+            NativeTheme.isDark(context) ? 0x40FFFFFF : 0x2E111827, dp(2)));
+        gripWrap.addView(grip, new LinearLayout.LayoutParams(dp(38), dp(4)));
+        this.drawerGripWrap = gripWrap;
+        drawerSheet.addView(gripWrap, new LinearLayout.LayoutParams(-1, dp(20)));
+        installDrawerGripTouch(gripWrap);
+
+        this.drawerComposerSlot = new FrameLayout(context);
+        drawerComposerSlot.setPadding(dp(14), dp(2), dp(14), dp(14) + navBarHeight);
+        drawerSheet.addView(drawerComposerSlot, new LinearLayout.LayoutParams(-1, -2));
+
+        this.drawerHistory = new LinearLayout(context);
+        drawerHistory.setOrientation(LinearLayout.VERTICAL);
+        drawerHistory.setVisibility(GONE);
+        View sep = new View(context);
+        sep.setBackgroundColor(NativeTheme.hairline(context));
+        drawerHistory.addView(sep, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f))));
+
+        LinearLayout historyHead = new LinearLayout(context);
+        historyHead.setOrientation(LinearLayout.HORIZONTAL);
+        historyHead.setGravity(Gravity.CENTER_VERTICAL);
+        historyHead.setPadding(dp(16), dp(12), dp(16), dp(8));
+        TextView historyTitle = new TextView(context);
+        historyTitle.setText("聊天记录");
+        historyTitle.setTextColor(NativeTheme.foreground(context));
+        historyTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        historyTitle.setTypeface(NativeTheme.titleTypeface());
+        historyTitle.setContentDescription("长按清空全部聊天记录");
+        historyTitle.setOnLongClickListener(new OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View view) {
+                confirmClearHistory();
+                return true;
+            }
+        });
+        historyHead.addView(historyTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView newChatPill = new TextView(context);
+        newChatPill.setText("＋ 新对话");
+        newChatPill.setTextColor(NativeTheme.navBlue(context));
+        newChatPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        newChatPill.setTypeface(NativeTheme.titleTypeface());
+        newChatPill.setGravity(Gravity.CENTER);
+        GradientDrawable pillBg = NativeTheme.rounded(accentSoft(), dp(999));
+        newChatPill.setBackground(pillBg);
+        newChatPill.setPadding(dp(11), dp(6), dp(11), dp(6));
+        newChatPill.setContentDescription("新对话");
+        newChatPill.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Haptics.tap(view);
+                startNewChat();
+            }
+        });
+        historyHead.addView(newChatPill, new LinearLayout.LayoutParams(-2, -2));
+        drawerHistory.addView(historyHead, new LinearLayout.LayoutParams(-1, -2));
+
+        ScrollView historyScroll = new ScrollView(context);
+        historyScroll.setVerticalScrollBarEnabled(false);
+        historyScroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        this.drawerHistoryList = new LinearLayout(context);
+        drawerHistoryList.setOrientation(LinearLayout.VERTICAL);
+        drawerHistoryList.setPadding(dp(10), 0, dp(10), dp(14));
+        historyScroll.addView(drawerHistoryList, new FrameLayout.LayoutParams(-1, -2));
+        drawerHistory.addView(historyScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        drawerSheet.addView(drawerHistory, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // ---- status bar gradient blur + floating settings ----
+        this.topBlur = new FrostedBackdropView(context);
+        topBlur.setClickable(false);
+        topBlur.setFadeBottom(true);
+        topBlur.setGpuBlurEnabled(false);
+        topBlur.setSource(threadScroll);
+        addView(topBlur, new FrameLayout.LayoutParams(-1, topInset + dp(14)));
+        TopBlur.install(this, topBlur, 14);
+
+        // ---- header (kept unattached for legacy helpers; no top bar in the UI) ----
         this.headerBar = buildHeader(topInset);
-        addView(headerBar, new FrameLayout.LayoutParams(-1, headerHeight));
 
-        // ---- settings overlay ----
         this.settingsOverlay = buildSettingsOverlay();
         settingsOverlay.setVisibility(GONE);
         addView(settingsOverlay, new FrameLayout.LayoutParams(-1, -1));
 
+        this.settingsFab = new ImageButton(context);
+        settingsFab.setImageResource(R.drawable.ic_nav_settings);
+        settingsFab.setColorFilter(NativeTheme.foreground(context));
+        settingsFab.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        settingsFab.setPadding(dp(10), dp(10), dp(10), dp(10));
+        GradientDrawable fabBg = new GradientDrawable();
+        fabBg.setShape(GradientDrawable.OVAL);
+        fabBg.setColor(NativeTheme.isDark(context) ? 0x4DFFFFFF : 0xB8FFFFFF);
+        fabBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context));
+        settingsFab.setBackground(fabBg);
+        settingsFab.setElevation(dp(8));
+        settingsFab.setContentDescription("AI 设置");
+        settingsFab.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Haptics.tap(view);
+                if (settingsOverlay.getVisibility() == VISIBLE) hideSettings();
+                else showSettings();
+            }
+        });
+        FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(dp(40), dp(40));
+        fabParams.gravity = Gravity.TOP | Gravity.END;
+        fabParams.topMargin = topInset + dp(10);
+        fabParams.rightMargin = dp(14);
+        addView(settingsFab, fabParams);
+
+        attachComposer(emptyComposerSlot, true);
+        updateEmptyKeyHint();
         updateComposerButton();
         scheduleRender();
+    }
+
+    // ------------------------------------------------------------ empty state
+
+    private int accentSoft() {
+        return NativeTheme.isDark(context) ? 0x1F4C9BFF : 0x14005FB8;
+    }
+
+    private int accentText() {
+        return NativeTheme.isDark(context) ? 0xFF7FB8FF : 0xFF005FB8;
+    }
+
+    private GradientDrawable roundedTop(int color, float radius) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadii(new float[]{radius, radius, radius, radius, 0f, 0f, 0f, 0f});
+        return bg;
+    }
+
+    private GradientDrawable cardDrawable(int color, float radius, int strokeColor, float strokeWidth) {
+        GradientDrawable bg = NativeTheme.rounded(color, radius);
+        bg.setStroke(Math.max(1, Math.round(strokeWidth)), strokeColor);
+        return bg;
+    }
+
+    private void buildEmptyContent() {
+        LinearLayout brand = new LinearLayout(context);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView mark = new ImageView(context);
+        mark.setImageResource(R.drawable.ic_nav_ai);
+        mark.setColorFilter(NativeTheme.navBlue(context));
+        mark.setPadding(dp(7), dp(7), dp(7), dp(7));
+        mark.setBackground(NativeTheme.rounded(accentSoft(), dp(11)));
+        brand.addView(mark, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+        TextView brandTitle = new TextView(context);
+        brandTitle.setText("和 AI 说点什么");
+        brandTitle.setTextColor(NativeTheme.foreground(context));
+        brandTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+        brandTitle.setTypeface(NativeTheme.titleTypeface());
+        brandTitle.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams brandTitleParams = new LinearLayout.LayoutParams(-2, -2);
+        brandTitleParams.leftMargin = dp(10);
+        brand.addView(brandTitle, brandTitleParams);
+        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(-2, -2);
+        brandParams.bottomMargin = dp(16);
+        emptyContent.addView(brand, brandParams);
+
+        emptyKeyHint.setTextColor(COLOR_WARN);
+        emptyKeyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        emptyKeyHint.setTypeface(NativeTheme.bodyTypeface());
+        emptyKeyHint.setGravity(Gravity.CENTER);
+        emptyKeyHint.setPadding(dp(12), dp(6), dp(12), dp(6));
+        emptyKeyHint.setBackground(NativeTheme.rounded(
+            NativeTheme.isDark(context) ? 0x26D97706 : 0x1AD97706, dp(999)));
+        emptyKeyHint.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Haptics.tap(view);
+                showSettings();
+            }
+        });
+        LinearLayout.LayoutParams keyParams = new LinearLayout.LayoutParams(-2, -2);
+        keyParams.bottomMargin = dp(10);
+        emptyContent.addView(emptyKeyHint, keyParams);
+
+        emptyContent.addView(emptyComposerSlot, new LinearLayout.LayoutParams(-1, dp(66)));
+
+        LinearLayout recHead = new LinearLayout(context);
+        recHead.setOrientation(LinearLayout.HORIZONTAL);
+        recHead.setGravity(Gravity.CENTER_VERTICAL);
+        recHead.setPadding(dp(4), 0, dp(4), 0);
+        TextView recTitle = new TextView(context);
+        recTitle.setText("推荐问题");
+        recTitle.setTextColor(NativeTheme.tertiary(context));
+        recTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        recTitle.setTypeface(NativeTheme.titleTypeface());
+        recTitle.setLetterSpacing(0.06f);
+        recHead.addView(recTitle, new LinearLayout.LayoutParams(-2, -2));
+        View recLine = new View(context);
+        recLine.setBackgroundColor(NativeTheme.hairline(context));
+        LinearLayout.LayoutParams recLineParams = new LinearLayout.LayoutParams(0, Math.max(1, dp(0.5f)), 1f);
+        recLineParams.leftMargin = dp(8);
+        recHead.addView(recLine, recLineParams);
+        LinearLayout.LayoutParams recHeadParams = new LinearLayout.LayoutParams(-1, -2);
+        recHeadParams.topMargin = dp(21);
+        recHeadParams.bottomMargin = dp(9);
+        emptyContent.addView(recHead, recHeadParams);
+
+        LinearLayout recList = new LinearLayout(context);
+        recList.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < HOME_REC_PROMPTS.length; i += 1) {
+            final String prompt = HOME_REC_PROMPTS[i];
+            LinearLayout item = new LinearLayout(context);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(12), dp(11), dp(12), dp(11));
+            item.setBackground(cardDrawable(NativeTheme.card(context), dp(14), NativeTheme.hairline(context), dp(0.8f)));
+            item.setElevation(dp(1));
+            item.setClickable(true);
+            item.setContentDescription(prompt);
+            item.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    Haptics.tap(view);
+                    sendPrompt(prompt);
+                }
+            });
+
+            ImageView icon = new ImageView(context);
+            icon.setImageResource(R.drawable.ic_nav_ai);
+            icon.setColorFilter(NativeTheme.navBlue(context));
+            icon.setPadding(dp(6), dp(6), dp(6), dp(6));
+            icon.setBackground(NativeTheme.rounded(accentSoft(), dp(8)));
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(25), dp(25));
+            iconParams.rightMargin = dp(10);
+            item.addView(icon, iconParams);
+
+            TextView text = new TextView(context);
+            text.setText(prompt);
+            text.setTextColor(NativeTheme.foreground(context));
+            text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            text.setTypeface(NativeTheme.bodyTypeface());
+            text.setLineSpacing(dp(1.5f), 1.3f);
+            item.addView(text, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            ImageView arrow = new ImageView(context);
+            arrow.setImageResource(R.drawable.ic_chevron_down);
+            arrow.setColorFilter(NativeTheme.tertiary(context));
+            arrow.setRotation(-90f);
+            LinearLayout.LayoutParams arrowParams = new LinearLayout.LayoutParams(dp(14), dp(14));
+            arrowParams.leftMargin = dp(6);
+            item.addView(arrow, arrowParams);
+
+            LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(-1, -2);
+            itemParams.bottomMargin = dp(8);
+            recList.addView(item, itemParams);
+        }
+        emptyContent.addView(recList, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void updateEmptyKeyHint() {
+        if (emptyKeyHint == null) return;
+        boolean hasKey = !prefs.getString("ai_key", "").trim().isEmpty();
+        emptyKeyHint.setVisibility(hasKey ? GONE : VISIBLE);
+        if (!hasKey) emptyKeyHint.setText("还没有配置 API Key · 去设置");
+    }
+
+    private void attachComposer(FrameLayout slot, boolean heroStyle) {
+        if (slot == null || composerPanel == null) return;
+        boolean hadFocus = composer.hasFocus();
+        ViewParent parent = composerPanel.getParent();
+        if (parent != slot) {
+            if (parent instanceof ViewGroup) {
+                ((ViewGroup) parent).removeView(composerPanel);
+            }
+            slot.addView(composerPanel, new FrameLayout.LayoutParams(-1, dp(64)));
+            if (hadFocus) {
+                composer.requestFocus();
+                composer.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (destroyed || !composer.hasFocus()) return;
+                        try {
+                            android.view.inputmethod.InputMethodManager imm =
+                                (android.view.inputmethod.InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+                            if (imm != null) imm.showSoftInput(composer, 1);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }, 90L);
+            }
+        }
+        styleComposer(heroStyle);
+    }
+
+    private void styleComposer(boolean heroStyle) {
+        if (heroStyle) {
+            composerPanel.setBackground(cardDrawable(NativeTheme.card(context), dp(15),
+                NativeTheme.isDark(context) ? 0x2EFFFFFF : 0x16000000, dp(0.9f)));
+            composerPanel.setElevation(dp(4));
+        } else {
+            int fill = NativeTheme.isDark(context) ? 0x14FFFFFF : 0xFFF3F4F7;
+            composerPanel.setBackground(cardDrawable(fill, dp(15),
+                NativeTheme.isDark(context) ? 0x10FFFFFF : 0x0D000000, dp(0.6f)));
+            composerPanel.setElevation(0f);
+        }
+    }
+
+    private void sendPrompt(String prompt) {
+        if (prompt == null) return;
+        String text = prompt.trim();
+        if (text.isEmpty()) return;
+        if (engine.isBusy()) {
+            Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (prefs.getString("ai_key", "").trim().isEmpty()) {
+            showSettings();
+            Toast.makeText(context, "先填写 OpenCode Go API Key", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        stick = true;
+        engine.send(text);
+        scheduleRender();
+    }
+
+    // ------------------------------------------------------------ drawer + history
+
+    private int drawerExpandedHeight() {
+        int h = getHeight();
+        if (h <= 0) h = context.getResources().getDisplayMetrics().heightPixels;
+        return Math.max(drawerCollapsedHeight + dp(140), Math.round(h * 0.74f));
+    }
+
+    private void applyDrawerHeight(float height) {
+        int max = drawerExpandedHeight();
+        int ih = Math.max(drawerCollapsedHeight, Math.min(max, Math.round(height)));
+        ViewGroup.LayoutParams lp = drawerSheet.getLayoutParams();
+        if (lp.height != ih) {
+            lp.height = ih;
+            drawerSheet.setLayoutParams(lp);
+        }
+        float span = Math.max(1f, max - drawerCollapsedHeight);
+        float frac = Math.max(0f, Math.min(1f, (ih - drawerCollapsedHeight) / span));
+        if (frac > 0.01f) {
+            drawerScrim.setVisibility(VISIBLE);
+            drawerScrim.setAlpha(frac);
+            if (drawerHistory.getVisibility() != VISIBLE) drawerHistory.setVisibility(VISIBLE);
+        } else {
+            drawerScrim.setVisibility(GONE);
+            drawerScrim.setAlpha(0f);
+        }
+    }
+
+    private void cancelDrawerAnimator() {
+        if (drawerAnimator != null) {
+            ValueAnimator animator = drawerAnimator;
+            drawerAnimator = null;
+            animator.cancel();
+        }
+        drawerAnimating = false;
+    }
+
+    private void setDrawerExpanded(final boolean expand, boolean animate) {
+        if (!chatUiShown) {
+            drawerExpanded = false;
+            return;
+        }
+        if (drawerExpanded == expand && drawerAnimator == null && drawerSheet.getVisibility() == VISIBLE) {
+            if (expand) {
+                renderDrawerHistory(engine.snapshot());
+                drawerHistory.setVisibility(VISIBLE);
+                drawerScrim.setVisibility(VISIBLE);
+                drawerScrim.setAlpha(1f);
+                applyDrawerHeight(drawerExpandedHeight());
+            }
+            return;
+        }
+        drawerExpanded = expand;
+        cancelDrawerAnimator();
+        if (expand) {
+            renderDrawerHistory(engine.snapshot());
+            drawerHistory.setVisibility(VISIBLE);
+        }
+        int from = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerCollapsedHeight;
+        int to = expand ? drawerExpandedHeight() : drawerCollapsedHeight;
+        if (!animate || from == to) {
+            applyDrawerHeight(to);
+            if (expand) {
+                drawerScrim.setVisibility(VISIBLE);
+                drawerScrim.setAlpha(1f);
+            } else {
+                drawerHistory.setVisibility(GONE);
+                drawerScrim.setVisibility(GONE);
+                drawerScrim.setAlpha(0f);
+            }
+            return;
+        }
+        drawerAnimating = true;
+        if (expand) {
+            drawerScrim.setVisibility(VISIBLE);
+            drawerScrim.setAlpha(Math.max(0.05f, drawerScrim.getAlpha()));
+        }
+        drawerAnimator = ValueAnimator.ofFloat(from, to);
+        drawerAnimator.setDuration(280L);
+        drawerAnimator.setInterpolator(new DecelerateInterpolator());
+        drawerAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                applyDrawerHeight((Float) animation.getAnimatedValue());
+            }
+        });
+        drawerAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (drawerAnimator != animation) return;
+                drawerAnimator = null;
+                drawerAnimating = false;
+                if (expand) {
+                    drawerHistory.setVisibility(VISIBLE);
+                    drawerScrim.setVisibility(VISIBLE);
+                    drawerScrim.setAlpha(1f);
+                } else {
+                    drawerHistory.setVisibility(GONE);
+                    drawerScrim.setVisibility(GONE);
+                    drawerScrim.setAlpha(0f);
+                }
+            }
+        });
+        drawerAnimator.start();
+    }
+
+    private void expandDrawer() {
+        if (!drawerExpanded) setDrawerExpanded(true, true);
+    }
+
+    private void collapseDrawer(boolean animate) {
+        if (!drawerExpanded && drawerAnimator == null) return;
+        hideKeyboard();
+        setDrawerExpanded(false, animate);
+    }
+
+    private void installDrawerGripTouch(View handle) {
+        handle.setOnTouchListener(new OnTouchListener() {
+            float downRawY;
+            float startHeight;
+            boolean moved;
+            boolean active;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                if (!chatUiShown) return false;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downRawY = event.getRawY();
+                        startHeight = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerCollapsedHeight;
+                        moved = false;
+                        active = true;
+                        cancelDrawerAnimator();
+                        drawerScrim.setVisibility(drawerExpanded ? VISIBLE : GONE);
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (!active) return true;
+                        float dy = event.getRawY() - downRawY;
+                        if (Math.abs(dy) > dp(4)) moved = true;
+                        if (moved) {
+                            float target = Math.max(drawerCollapsedHeight,
+                                Math.min(drawerExpandedHeight(), startHeight - dy));
+                            applyDrawerHeight(target);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        if (!active) return true;
+                        active = false;
+                        float dy2 = event.getRawY() - downRawY;
+                        boolean expand;
+                        int mid = (drawerCollapsedHeight + drawerExpandedHeight()) / 2;
+                        if (!moved) {
+                            expand = !drawerExpanded;
+                        } else if (dy2 < -dp(24)) {
+                            expand = true;
+                        } else if (dy2 > dp(24)) {
+                            expand = false;
+                        } else {
+                            expand = drawerSheet.getHeight() > mid;
+                        }
+                        if (!expand) hideKeyboard();
+                        setDrawerExpanded(expand, true);
+                        return true;
+                    }
+                    default:
+                        return false;
+                }
+            }
+        });
+        handle.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                setDrawerExpanded(!drawerExpanded, true);
+            }
+        });
+    }
+
+    private void startNewChat() {
+        if (engine.isBusy()) {
+            Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        hideKeyboard();
+        composer.setText("");
+        if (drawerExpanded) setDrawerExpanded(false, false);
+        engine.newChat();
+        stick = true;
+        scheduleRender();
+    }
+
+    private void confirmDeleteChat(final AgentModels.Chat chat) {
+        if (chat == null) return;
+        String title = chat.title == null || chat.title.trim().isEmpty() ? "新对话" : chat.title;
+        new android.app.AlertDialog.Builder(context)
+            .setTitle("删除对话")
+            .setMessage("删除「" + title + "」？")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(android.content.DialogInterface dialog, int which) {
+                    if (engine.isBusy()) {
+                        Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    engine.deleteChat(chat.id);
+                    if (drawerExpanded) renderDrawerHistory(engine.snapshot());
+                }
+            }).show();
+    }
+
+    private void confirmClearHistory() {
+        if (engine.isBusy()) {
+            Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new android.app.AlertDialog.Builder(context)
+            .setTitle("清空聊天记录")
+            .setMessage("清空后无法恢复，确定继续？")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("清空", new android.content.DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(android.content.DialogInterface dialog, int which) {
+                    engine.clearChats();
+                    if (drawerExpanded) renderDrawerHistory(engine.snapshot());
+                }
+            }).show();
+    }
+
+    private String lastUserPreview(AgentModels.Chat chat) {
+        if (chat == null) return "";
+        if (chat.steps != null) {
+            for (int i = chat.steps.size() - 1; i >= 0; i -= 1) {
+                AgentModels.Step step = chat.steps.get(i);
+                if (step != null && "user".equals(step.kind)) {
+                    String text = step.thinking != null && !step.thinking.isEmpty() ? step.thinking : step.detail;
+                    if (text != null && !text.trim().isEmpty()) return AgentModels.collapseWs(text);
+                }
+            }
+        }
+        return chat.title == null ? "" : chat.title;
+    }
+
+    private int userTurnCount(AgentModels.Chat chat) {
+        if (chat == null || chat.steps == null) return 0;
+        int count = 0;
+        for (AgentModels.Step step : chat.steps) {
+            if (step != null && "user".equals(step.kind)) count += 1;
+        }
+        return count;
+    }
+
+    private void renderDrawerHistory(AgentModels.Snapshot snap) {
+        if (drawerHistoryList == null) return;
+        drawerHistoryList.removeAllViews();
+        List<AgentModels.Chat> chats = engine.listChats();
+        if (chats.isEmpty()) {
+            TextView empty = new TextView(context);
+            empty.setText("还没有对话记录");
+            empty.setTextColor(NativeTheme.secondary(context));
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(42), 0, dp(42));
+            drawerHistoryList.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+            return;
+        }
+        String activeId = snap == null ? "" : snap.chatId;
+        int maxTitle = Math.max(dp(110), getResources().getDisplayMetrics().widthPixels - dp(214));
+        for (int i = 0; i < chats.size(); i += 1) {
+            final AgentModels.Chat chat = chats.get(i);
+            final boolean active = chat.id != null && chat.id.equals(activeId);
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.TOP);
+            row.setPadding(dp(10), dp(10), dp(10), dp(10));
+            row.setBackground(NativeTheme.rounded(active ? accentSoft() : 0, dp(13)));
+            row.setClickable(true);
+            row.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    if (engine.isBusy()) {
+                        Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    hideKeyboard();
+                    setDrawerExpanded(false, false);
+                    engine.selectChat(chat.id);
+                    stick = true;
+                    scheduleRender();
+                }
+            });
+            row.setOnLongClickListener(new OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View view) {
+                    confirmDeleteChat(chat);
+                    return true;
+                }
+            });
+
+            ImageView icon = new ImageView(context);
+            icon.setImageResource(R.drawable.ic_comment_bubble);
+            icon.setColorFilter(active ? 0xFFFFFFFF : NativeTheme.secondary(context));
+            icon.setPadding(dp(7), dp(7), dp(7), dp(7));
+            icon.setBackground(NativeTheme.rounded(active ? NativeTheme.navBlue(context)
+                : (NativeTheme.isDark(context) ? 0x14FFFFFF : 0x0A000000), dp(10)));
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(29), dp(29));
+            iconParams.rightMargin = dp(10);
+            iconParams.topMargin = dp(1);
+            row.addView(icon, iconParams);
+
+            LinearLayout main = new LinearLayout(context);
+            main.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams mainParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            row.addView(main, mainParams);
+
+            LinearLayout top = new LinearLayout(context);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = new TextView(context);
+            name.setText(chat.title == null || chat.title.trim().isEmpty() ? "新对话" : chat.title);
+            name.setTextColor(NativeTheme.foreground(context));
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            name.setTypeface(NativeTheme.titleTypeface());
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setMaxWidth(maxTitle);
+            top.addView(name, new LinearLayout.LayoutParams(-2, -2));
+
+            TextView costTag = new TextView(context);
+            costTag.setText(String.format(Locale.US, "¥%.4f", chat.costCny));
+            costTag.setTextColor(accentText());
+            costTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            costTag.setTypeface(NativeTheme.titleTypeface());
+            costTag.setGravity(Gravity.CENTER);
+            costTag.setBackground(NativeTheme.rounded(accentSoft(), dp(6)));
+            costTag.setPadding(dp(6), dp(2), dp(6), dp(2));
+            costTag.setSingleLine(true);
+            LinearLayout.LayoutParams costParams = new LinearLayout.LayoutParams(-2, -2);
+            costParams.leftMargin = dp(6);
+            top.addView(costTag, costParams);
+            main.addView(top, new LinearLayout.LayoutParams(-1, -2));
+
+            TextView sub = new TextView(context);
+            sub.setText(lastUserPreview(chat));
+            sub.setTextColor(NativeTheme.secondary(context));
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            sub.setTypeface(NativeTheme.bodyTypeface());
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
+            subParams.topMargin = dp(3);
+            main.addView(sub, subParams);
+
+            TextView meta = new TextView(context);
+            String time = chatTime(chat.updatedAt);
+            String turns = userTurnCount(chat) + " 轮对话";
+            meta.setText(time.isEmpty() ? turns : time + " · " + turns);
+            meta.setTextColor(NativeTheme.tertiary(context));
+            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            meta.setTypeface(NativeTheme.bodyTypeface());
+            LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(-1, -2);
+            metaParams.topMargin = dp(2);
+            main.addView(meta, metaParams);
+
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+            rowParams.bottomMargin = dp(2);
+            drawerHistoryList.addView(row, rowParams);
+        }
+    }
+
+    private void applyState(boolean empty) {
+        if (empty) {
+            emptyScroll.setVisibility(VISIBLE);
+            column.setVisibility(GONE);
+            drawerSheet.setVisibility(GONE);
+            drawerScrim.setVisibility(GONE);
+            drawerScrim.setAlpha(0f);
+            drawerHistory.setVisibility(GONE);
+            if (drawerExpanded) {
+                drawerExpanded = false;
+                cancelDrawerAnimator();
+            }
+            topBlur.setSource(emptyScroll);
+            attachComposer(emptyComposerSlot, true);
+            updateEmptyKeyHint();
+            emptyUiShown = true;
+            chatUiShown = false;
+        } else {
+            emptyScroll.setVisibility(GONE);
+            column.setVisibility(VISIBLE);
+            drawerSheet.setVisibility(VISIBLE);
+            topBlur.setSource(threadScroll);
+            attachComposer(drawerComposerSlot, false);
+            if (!chatUiShown) {
+                if (!drawerExpanded) {
+                    ViewGroup.LayoutParams lp = drawerSheet.getLayoutParams();
+                    lp.height = drawerCollapsedHeight;
+                    drawerSheet.setLayoutParams(lp);
+                    drawerScrim.setVisibility(GONE);
+                    drawerScrim.setAlpha(0f);
+                    drawerHistory.setVisibility(GONE);
+                }
+            }
+            emptyUiShown = false;
+            chatUiShown = true;
+        }
     }
 
     private View buildHeader(int topInset) {
@@ -437,7 +1229,7 @@ final class FishView extends FrameLayout {
 
     private FrameLayout buildSettingsOverlay() {
         FrameLayout overlay = new FrameLayout(context);
-        overlay.setBackgroundColor(0xB3000000);
+        overlay.setBackgroundColor(NativeTheme.isDark(context) ? 0x33000000 : 0x140C121C);
         overlay.setClickable(true);
         overlay.setOnClickListener(new OnClickListener() {
             @Override
@@ -447,30 +1239,33 @@ final class FishView extends FrameLayout {
         });
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(NativeTheme.glassPanel(context, dp(20)));
-        card.setPadding(dp(20), dp(18), dp(20), dp(16));
+        card.setBackground(cardDrawable(NativeTheme.isDark(context) ? 0xF21C1F29 : 0xF5FFFFFF,
+            dp(18), NativeTheme.hairline(context), dp(0.8f)));
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setElevation(dp(14));
         card.setClickable(true);
-        FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(-1, -2);
-        cardParams.gravity = Gravity.CENTER;
-        cardParams.leftMargin = dp(24);
-        cardParams.rightMargin = dp(24);
+        int cardWidth = Math.min(getResources().getDisplayMetrics().widthPixels - dp(24), dp(304));
+        FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(cardWidth, -2);
+        cardParams.gravity = Gravity.TOP | Gravity.END;
+        cardParams.topMargin = topInset + dp(56);
+        cardParams.rightMargin = dp(12);
         overlay.addView(card, cardParams);
 
         TextView title = new TextView(context);
-        title.setText("Agent 设置");
+        title.setText("设置");
         title.setTextColor(NativeTheme.foreground(context));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         title.setTypeface(NativeTheme.titleTypeface());
         card.addView(title);
 
         TextView hint = new TextView(context);
-        hint.setText("使用 OpenCode Go 网关，默认模型 deepseek-v4.1-flash。API Key 只保存在本机设置里。");
+        hint.setText("API Key 只保存在本机，模型默认 " + AgentAssets.DEFAULT_MODEL);
         hint.setTextColor(NativeTheme.secondary(context));
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        hint.setLineSpacing(dp(2), 1.25f);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        hint.setLineSpacing(dp(1.5f), 1.2f);
         LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
-        hintParams.topMargin = dp(6);
-        hintParams.bottomMargin = dp(10);
+        hintParams.topMargin = dp(3);
+        hintParams.bottomMargin = dp(4);
         card.addView(hint, hintParams);
 
         card.addView(fieldLabel("OpenCode Go API Key"));
@@ -478,13 +1273,13 @@ final class FishView extends FrameLayout {
         settingsKey.setHint("sk-…");
         settingsKey.setHintTextColor(NativeTheme.tertiary(context));
         settingsKey.setTextColor(NativeTheme.foreground(context));
-        settingsKey.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        settingsKey.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         settingsKey.setTypeface(Typeface.MONOSPACE);
         settingsKey.setSingleLine(true);
         settingsKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT
             | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        settingsKey.setPadding(dp(12), dp(9), dp(12), dp(9));
-        settingsKey.setBackground(NativeTheme.rounded(NativeTheme.inputGlass(context), dp(14)));
+        settingsKey.setPadding(dp(10), dp(8), dp(10), dp(8));
+        settingsKey.setBackground(NativeTheme.rounded(NativeTheme.inputGlass(context), dp(12)));
         card.addView(settingsKey, new LinearLayout.LayoutParams(-1, -2));
 
         TextView modelLabel = fieldLabel("模型");
@@ -493,28 +1288,28 @@ final class FishView extends FrameLayout {
         settingsModel.setHint(AgentAssets.DEFAULT_MODEL);
         settingsModel.setHintTextColor(NativeTheme.tertiary(context));
         settingsModel.setTextColor(NativeTheme.foreground(context));
-        settingsModel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        settingsModel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         settingsModel.setTypeface(Typeface.MONOSPACE);
         settingsModel.setSingleLine(true);
-        settingsModel.setPadding(dp(12), dp(9), dp(12), dp(9));
-        settingsModel.setBackground(NativeTheme.rounded(NativeTheme.inputGlass(context), dp(14)));
+        settingsModel.setPadding(dp(10), dp(8), dp(10), dp(8));
+        settingsModel.setBackground(NativeTheme.rounded(NativeTheme.inputGlass(context), dp(12)));
         card.addView(settingsModel, new LinearLayout.LayoutParams(-1, -2));
 
         TextView endpoint = new TextView(context);
-        endpoint.setText("接口：https://opencode.ai/zen/go/v1/chat/completions");
+        endpoint.setText("接口：opencode.ai/zen/go/v1/chat/completions");
         endpoint.setTextColor(NativeTheme.tertiary(context));
-        endpoint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        endpoint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
         endpoint.setTypeface(Typeface.MONOSPACE);
         endpoint.setTextIsSelectable(true);
         LinearLayout.LayoutParams endpointParams = new LinearLayout.LayoutParams(-1, -2);
-        endpointParams.topMargin = dp(10);
+        endpointParams.topMargin = dp(8);
         card.addView(endpoint, endpointParams);
 
         LinearLayout actions = new LinearLayout(context);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-1, -2);
-        actionsParams.topMargin = dp(14);
+        actionsParams.topMargin = dp(10);
         card.addView(actions, actionsParams);
 
         TextView cancel = actionButton("取消", false);
@@ -524,10 +1319,10 @@ final class FishView extends FrameLayout {
                 hideSettings();
             }
         });
-        actions.addView(cancel, new LinearLayout.LayoutParams(-2, dp(38)));
+        actions.addView(cancel, new LinearLayout.LayoutParams(-2, dp(34)));
 
         TextView save = actionButton("保存", true);
-        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-2, dp(38));
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-2, dp(34));
         saveParams.leftMargin = dp(8);
         save.setOnClickListener(new OnClickListener() {
             @Override
@@ -571,7 +1366,6 @@ final class FishView extends FrameLayout {
         String model = prefs.getString("ai_model", "");
         settingsModel.setText(model.isEmpty() ? AgentAssets.DEFAULT_MODEL : model);
         settingsOverlay.setVisibility(VISIBLE);
-        settingsOverlay.bringToFront();
     }
 
     private void hideSettings() {
@@ -595,8 +1389,7 @@ final class FishView extends FrameLayout {
             .apply();
         hideSettings();
         Toast.makeText(context, key.isEmpty() ? "已保存模型设置（还没有填写 Key）" : "Agent 设置已保存", Toast.LENGTH_SHORT).show();
-        if (welcomeView != null && welcomeView.getParent() == threadStack) threadStack.removeView(welcomeView);
-        welcomeView = null;
+        updateEmptyKeyHint();
         scheduleRender();
     }
 
@@ -606,21 +1399,21 @@ final class FishView extends FrameLayout {
         boolean busy = engine.isBusy();
         if (busy) {
             sendButton.setText("■");
-            sendButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            sendButton.setBackground(NativeTheme.rounded(NativeTheme.isDark(context) ? 0xFF3A3A3C : 0xFFD1D1D6, dp(20)));
+            sendButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            sendButton.setBackground(NativeTheme.circle(NativeTheme.isDark(context) ? 0xFF3A3A3C : 0xFFD1D1D6));
             sendButton.setTextColor(NativeTheme.isDark(context) ? 0xFFFFFFFF : 0xFF1C1C1E);
             sendButton.setContentDescription("停止");
             sendButton.setEnabled(true);
             sendButton.setAlpha(1f);
         } else {
             sendButton.setText("↑");
-            sendButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
-            sendButton.setBackground(NativeTheme.rounded(NativeTheme.navBlue(context), dp(20)));
+            sendButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+            sendButton.setBackground(NativeTheme.circle(NativeTheme.navBlue(context)));
             sendButton.setTextColor(0xFFFFFFFF);
             sendButton.setContentDescription("发送");
             boolean ready = composer.getText().toString().trim().length() > 0;
             sendButton.setEnabled(ready);
-            sendButton.setAlpha(ready ? 1f : 0.45f);
+            sendButton.setAlpha(ready ? 1f : 0.42f);
         }
     }
 
@@ -642,7 +1435,7 @@ final class FishView extends FrameLayout {
         LinearLayout menu = new LinearLayout(context);
         menu.setOrientation(LinearLayout.VERTICAL);
         menu.setPadding(dp(6), dp(6), dp(6), dp(6));
-        menu.setBackground(NativeTheme.rounded(NativeTheme.isDark(context) ? 0xF21C1C1E : 0xF2FFFFFF, dp(14)));
+        menu.setBackground(NativeTheme.rounded(NativeTheme.isDark(context) ? 0xFF1C1C1E : 0xFFFFFFFF, dp(14)));
         menu.setElevation(dp(12));
         int width = dp(190);
         for (int i = 0; i < QUICK_LABELS.length; i += 1) {
@@ -673,7 +1466,11 @@ final class FishView extends FrameLayout {
         quickMenu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
         quickMenu.setOutsideTouchable(true);
         quickMenu.setElevation(dp(12));
-        quickMenu.showAtLocation(this, Gravity.BOTTOM | Gravity.START, dp(12), dp(74) + navBarHeight);
+        if (chatUiShown) {
+            quickMenu.showAtLocation(this, Gravity.BOTTOM | Gravity.START, dp(12), drawerCollapsedHeight + dp(6));
+        } else {
+            quickMenu.showAsDropDown(anchor, 0, dp(6));
+        }
     }
 
     // -------------------------------------------------------------- history
@@ -1010,6 +1807,7 @@ final class FishView extends FrameLayout {
             rows.clear();
             expanded.clear();
             latestReplyAnchor = "";
+            latestUserAnchor = "";
             welcomeView = null;
             waitingView = null;
             threadStack.removeAllViews();
@@ -1019,7 +1817,7 @@ final class FishView extends FrameLayout {
         updateComposerButton();
         prefetchVideoCards(snap.steps);
         renderSteps(snap);
-        if (historyOpen) renderHistory(snap);
+        if (drawerExpanded) renderDrawerHistory(snap);
     }
 
     private void updateHeader(AgentModels.Snapshot snap) {
@@ -1037,29 +1835,32 @@ final class FishView extends FrameLayout {
         List<AgentModels.Step> steps = snap.steps;
         if (steps.isEmpty()) {
             removeAllRowViews();
-            if (welcomeView == null) {
-                welcomeView = buildWelcome();
-                threadStack.addView(welcomeView, new LinearLayout.LayoutParams(-1, -2));
-            } else if (welcomeView.getParent() == null) {
-                threadStack.addView(welcomeView, new LinearLayout.LayoutParams(-1, -2));
-            }
+            applyState(true);
             return;
         }
-        if (welcomeView != null) {
-            if (welcomeView.getParent() == threadStack) threadStack.removeView(welcomeView);
-            welcomeView = null;
-        }
+        applyState(false);
         List<RenderItem> items = buildRenderItems(steps);
+        String latestUser = "";
         String latestAnchor = "";
         for (RenderItem item : items) {
-            if ("reply".equals(item.kind)) latestAnchor = item.anchor;
+            if ("user".equals(item.kind)) {
+                latestUser = item.anchor;
+                latestAnchor = "";
+            }
+            if ("reply".equals(item.kind) && (latestUser.isEmpty() || latestUser.equals(item.anchor))) {
+                latestAnchor = item.anchor;
+            }
         }
-        if (!latestAnchor.isEmpty() && !latestAnchor.equals(latestReplyAnchor)) {
+        if (!latestUser.equals(latestUserAnchor)) {
+            latestUserAnchor = latestUser;
             Iterator<String> expandedIterator = expanded.iterator();
             while (expandedIterator.hasNext()) {
                 String key = expandedIterator.next();
-                if (key != null && key.startsWith("r:")) expandedIterator.remove();
+                if (key != null && (key.startsWith("r:") || key.startsWith("t:"))) expandedIterator.remove();
             }
+            latestReplyAnchor = "";
+        }
+        if (!latestAnchor.isEmpty() && !latestAnchor.equals(latestReplyAnchor)) {
             expanded.add("r:" + latestAnchor);
             latestReplyAnchor = latestAnchor;
         }
@@ -1070,7 +1871,7 @@ final class FishView extends FrameLayout {
             RenderItem item = items.get(i);
             alive.add(item.key);
             boolean replyOpen = "reply".equals(item.kind) && expanded.contains("r:" + item.anchor);
-            boolean traceOpen = "reply".equals(item.kind) && expanded.contains("t:" + item.anchor);
+            boolean traceOpen = "trace".equals(item.kind) && expanded.contains("t:" + item.anchor);
             String signature = itemSignature(item, replyOpen, traceOpen);
             RowHolder holder = rows.get(item.key);
             if (holder == null || !signature.equals(holder.signature)) {
@@ -1118,9 +1919,11 @@ final class FishView extends FrameLayout {
         if (snap.busy && !hasLive) {
             if (waitingView == null) {
                 waitingView = buildWaitingFooter(snap.note);
-                threadStack.addView(waitingView, new LinearLayout.LayoutParams(-1, -2));
+                LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-1, -2);
+                wp.topMargin = dp(8);
+                threadStack.addView(waitingView, wp);
             } else {
-                waitingView.setText("● " + (snap.note == null || snap.note.isEmpty() ? "正在思考…" : snap.note));
+                waitingView.setText(waitingText(snap.note));
             }
         } else if (waitingView != null) {
             if (waitingView.getParent() == threadStack) threadStack.removeView(waitingView);
@@ -1139,46 +1942,94 @@ final class FishView extends FrameLayout {
     private List<RenderItem> buildRenderItems(List<AgentModels.Step> steps) {
         List<RenderItem> items = new ArrayList<>();
         String anchor = "";
-        RenderItem reply = null;
+        List<AgentModels.Step> turn = new ArrayList<>();
+        int index = 0;
         for (AgentModels.Step step : steps) {
+            index += 1;
             if (step == null) continue;
             String kind = step.kind == null ? "" : step.kind;
             if ("user".equals(kind)) {
-                reply = null;
-                anchor = step.id == null ? "" : step.id;
+                flushTurn(items, anchor, turn);
+                anchor = step.id == null ? "u" + index : step.id;
                 RenderItem item = new RenderItem();
                 item.key = "user:" + anchor;
                 item.kind = "user";
+                item.anchor = anchor;
                 item.step = step;
                 items.add(item);
             } else if ("error".equals(kind)) {
-                reply = null;
+                flushTurn(items, anchor, turn);
+                anchor = "";
                 String errorId = step.id == null ? String.valueOf(items.size()) : step.id;
-                anchor = "err:" + errorId;
                 RenderItem item = new RenderItem();
                 item.key = "error:" + errorId;
                 item.kind = "error";
+                item.anchor = "err:" + errorId;
                 item.step = step;
                 items.add(item);
             } else {
-                if (reply == null) {
-                    reply = new RenderItem();
-                    reply.kind = "reply";
-                    reply.anchor = anchor.isEmpty()
-                        ? "start:" + (step.id == null ? items.size() : step.id) : anchor;
-                    reply.key = "reply:" + reply.anchor;
-                    items.add(reply);
+                if (anchor.isEmpty()) {
+                    anchor = "start:" + (step.id == null ? String.valueOf(index) : step.id);
                 }
-                reply.steps.add(step);
+                turn.add(step);
             }
         }
+        flushTurn(items, anchor, turn);
         return items;
+    }
+
+    private void flushTurn(List<RenderItem> items, String anchor, List<AgentModels.Step> turn) {
+        if (turn.isEmpty()) return;
+        int finalIndex = -1;
+        for (int i = turn.size() - 1; i >= 0; i -= 1) {
+            AgentModels.Step step = turn.get(i);
+            if (step != null && "assistant".equals(step.kind)) {
+                finalIndex = i;
+                break;
+            }
+        }
+        double turnCost = 0;
+        long turnMs = 0;
+        for (AgentModels.Step step : turn) {
+            if (step == null) continue;
+            turnCost += step.costCny;
+            turnMs += step.ms;
+        }
+        String keyAnchor = anchor == null || anchor.isEmpty() ? "start" : anchor;
+        List<AgentModels.Step> traceSteps = new ArrayList<>();
+        for (int i = 0; i < turn.size(); i += 1) {
+            if (i == finalIndex) continue;
+            if (turn.get(i) != null) traceSteps.add(turn.get(i));
+        }
+        if (!traceSteps.isEmpty()) {
+            RenderItem trace = new RenderItem();
+            trace.kind = "trace";
+            trace.anchor = keyAnchor;
+            trace.key = "trace:" + keyAnchor;
+            trace.steps.addAll(traceSteps);
+            trace.turnCost = turnCost;
+            trace.turnMs = turnMs;
+            items.add(trace);
+        }
+        if (finalIndex >= 0 && turn.get(finalIndex) != null) {
+            RenderItem reply = new RenderItem();
+            reply.kind = "reply";
+            reply.anchor = keyAnchor;
+            reply.key = "reply:" + keyAnchor;
+            reply.step = turn.get(finalIndex);
+            reply.steps.add(turn.get(finalIndex));
+            reply.turnCost = turnCost;
+            reply.turnMs = turnMs;
+            items.add(reply);
+        }
+        turn.clear();
     }
 
     private View buildRenderItem(RenderItem item, boolean replyOpen, boolean traceOpen) {
         if ("user".equals(item.kind)) return buildUserRow(item.step);
         if ("error".equals(item.kind)) return buildErrorRow(item.step);
-        return buildReplyGroup(item, replyOpen, traceOpen);
+        if ("trace".equals(item.kind)) return buildTraceBlock(item, traceOpen);
+        return buildReplyBox(item, replyOpen);
     }
 
     private void removeAllRowViews() {
@@ -1209,8 +2060,14 @@ final class FishView extends FrameLayout {
         if ("user".equals(item.kind) || "error".equals(item.kind)) {
             if ("error".equals(item.kind)) out.append('|').append(expanded.contains(item.step.id));
             out.append('|').append(stepSignature(item.step, false));
+        } else if ("trace".equals(item.kind)) {
+            out.append('|').append(traceOpen);
+            for (AgentModels.Step step : item.steps) {
+                if (step != null) out.append('|').append(stepSignature(step, false));
+            }
         } else {
-            out.append('|').append(replyOpen).append('|').append(traceOpen);
+            out.append('|').append(replyOpen).append('|').append(item.turnMs)
+                .append('|').append(Math.round(item.turnCost * 10000.0d));
             for (AgentModels.Step step : item.steps) {
                 if (step != null) out.append('|').append(stepSignature(step, false));
             }
@@ -1227,14 +2084,21 @@ final class FishView extends FrameLayout {
             + "|" + cardVersion;
     }
 
+    private String waitingText(String note) {
+        return "思考和工具调用 · " + (note == null || note.isEmpty() ? "正在思考…" : note);
+    }
+
     private TextView buildWaitingFooter(String note) {
         TextView footer = new TextView(context);
-        footer.setText("● " + (note == null || note.isEmpty() ? "正在思考…" : note));
+        footer.setText(waitingText(note));
         footer.setTextColor(NativeTheme.secondary(context));
-        footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         footer.setTypeface(NativeTheme.bodyTypeface());
-        footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0, dp(10), 0, dp(10));
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        footer.setPadding(dp(12), dp(10), dp(12), dp(10));
+        footer.setBackground(cardDrawable(
+            NativeTheme.isDark(context) ? 0x14FFFFFF : 0x0A000000,
+            dp(12), NativeTheme.hairline(context), dp(0.8f)));
         return footer;
     }
 
@@ -1337,8 +2201,8 @@ final class FishView extends FrameLayout {
     private View buildUserRow(AgentModels.Step step) {
         LinearLayout wrapper = new LinearLayout(context);
         wrapper.setOrientation(LinearLayout.HORIZONTAL);
-        wrapper.setGravity(Gravity.END);
-        wrapper.setPadding(0, dp(5), 0, dp(5));
+        wrapper.setGravity(Gravity.START);
+        wrapper.setPadding(0, 0, 0, 0);
         TextView bubble = new TextView(context);
         String text = step.thinking != null && !step.thinking.isEmpty() ? step.thinking : step.detail;
         bubble.setText(text == null ? "" : text);
@@ -1346,13 +2210,247 @@ final class FishView extends FrameLayout {
         bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         bubble.setTypeface(NativeTheme.bodyTypeface());
         bubble.setLineSpacing(dp(2), 1.3f);
-        bubble.setPadding(dp(13), dp(9), dp(13), dp(9));
-        bubble.setBackground(NativeTheme.rounded(NativeTheme.isDark(context) ? 0x24FFFFFF : 0x0F000000, dp(16)));
+        bubble.setPadding(dp(13), dp(10), dp(13), dp(10));
+        GradientDrawable bubbleBg = NativeTheme.rounded(
+            NativeTheme.isDark(context) ? 0x1FFFFFFF : 0xFFF1F2F5, dp(14));
+        bubbleBg.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(context));
+        bubble.setBackground(bubbleBg);
         bubble.setTextIsSelectable(true);
-        int maxWidth = (int) (context.getResources().getDisplayMetrics().widthPixels * 0.82f);
+        int maxWidth = (int) (context.getResources().getDisplayMetrics().widthPixels * 0.90f);
         bubble.setMaxWidth(maxWidth);
         wrapper.addView(bubble, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams wrapperParams = new LinearLayout.LayoutParams(-1, -2);
+        wrapperParams.topMargin = dp(14);
+        wrapperParams.bottomMargin = dp(8);
+        wrapper.setLayoutParams(wrapperParams);
         return wrapper;
+    }
+
+    private ImageView chevronIcon(boolean open) {
+        ImageView view = new ImageView(context);
+        view.setImageResource(R.drawable.ic_chevron_down);
+        view.setColorFilter(NativeTheme.tertiary(context));
+        view.setRotation(open ? 180f : 0f);
+        view.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return view;
+    }
+
+    private LinearLayout buildTraceBlock(final RenderItem item, boolean open) {
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int fill = NativeTheme.isDark(context) ? 0xFF17191F : 0xFFF9FAFC;
+        box.setBackground(cardDrawable(fill, dp(12), NativeTheme.hairline(context), dp(0.8f)));
+        box.setClipToOutline(true);
+
+        boolean running = false;
+        long totalMs = 0;
+        for (AgentModels.Step step : item.steps) {
+            if (step == null) continue;
+            if ("running".equals(step.state)) running = true;
+            if (step.ms > 0) totalMs += step.ms;
+        }
+        final String foldKey = "t:" + item.anchor;
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(10), dp(10), dp(10));
+        header.setClickable(true);
+        header.setContentDescription("思考和工具调用");
+        header.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Haptics.tap(view);
+                toggleFold(foldKey);
+            }
+        });
+
+        ImageView spark = new ImageView(context);
+        spark.setImageResource(R.drawable.ic_nav_ai);
+        spark.setColorFilter(accentText());
+        LinearLayout.LayoutParams sparkParams = new LinearLayout.LayoutParams(dp(16), dp(16));
+        sparkParams.rightMargin = dp(8);
+        header.addView(spark, sparkParams);
+
+        TextView title = new TextView(context);
+        title.setText("思考和工具调用");
+        title.setTextColor(NativeTheme.isDark(context) ? 0xFFE8EAEE : 0xFF2A2D33);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        title.setTypeface(NativeTheme.titleTypeface());
+        title.setSingleLine(true);
+        header.addView(title, new LinearLayout.LayoutParams(-2, -2));
+
+        StringBuilder metaText = new StringBuilder();
+        metaText.append(item.steps.size()).append(" 项");
+        if (totalMs > 0) metaText.append(" · ").append(AgentModels.formatMs(totalMs));
+        TextView meta = new TextView(context);
+        meta.setText(metaText.toString());
+        meta.setTextColor(NativeTheme.secondary(context));
+        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        meta.setTypeface(NativeTheme.bodyTypeface());
+        meta.setSingleLine(true);
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(-2, -2);
+        metaParams.leftMargin = dp(6);
+        header.addView(meta, metaParams);
+        if (running) {
+            TextView live = new TextView(context);
+            live.setText("进行中");
+            live.setTextColor(accentText());
+            live.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            live.setTypeface(NativeTheme.titleTypeface());
+            live.setSingleLine(true);
+            LinearLayout.LayoutParams liveParams = new LinearLayout.LayoutParams(-2, -2);
+            liveParams.leftMargin = dp(6);
+            header.addView(live, liveParams);
+        }
+        header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
+        ImageView arrow = chevronIcon(open);
+        LinearLayout.LayoutParams arrowParams = new LinearLayout.LayoutParams(dp(14), dp(14));
+        arrowParams.leftMargin = dp(4);
+        header.addView(arrow, arrowParams);
+        box.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        if (open) {
+            LinearLayout body = new LinearLayout(context);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(dp(10), 0, dp(10), dp(10));
+            for (AgentModels.Step trace : item.steps) {
+                addTraceContent(body, trace);
+            }
+            box.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        }
+        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(-1, -2);
+        boxParams.bottomMargin = dp(8);
+        box.setLayoutParams(boxParams);
+        return box;
+    }
+
+    private LinearLayout buildReplyBox(final RenderItem item, boolean open) {
+        AgentModels.Step finalReply = item.step;
+        if (finalReply == null) {
+            for (int i = item.steps.size() - 1; i >= 0; i -= 1) {
+                AgentModels.Step step = item.steps.get(i);
+                if (step != null && "assistant".equals(step.kind)) {
+                    finalReply = step;
+                    break;
+                }
+            }
+        }
+        String text = finalReply == null ? ""
+            : (finalReply.thinking != null && !finalReply.thinking.isEmpty()
+                ? finalReply.thinking : (finalReply.detail == null ? "" : finalReply.detail));
+        String trimmed = text.trim();
+        boolean finalRunning = finalReply != null && "running".equals(finalReply.state);
+        final String foldKey = "r:" + item.anchor;
+
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = cardDrawable(
+            NativeTheme.card(context), dp(16),
+            NativeTheme.isDark(context) ? 0x24FFFFFF : 0x24000000, dp(0.9f));
+        box.setBackground(bg);
+        box.setElevation(dp(2));
+        box.setClipToOutline(true);
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(11), dp(10), dp(11));
+        header.setClickable(true);
+        header.setContentDescription("回复");
+        header.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Haptics.tap(view);
+                toggleFold(foldKey);
+            }
+        });
+
+        TextView name = new TextView(context);
+        name.setText("回复");
+        name.setTextColor(NativeTheme.foreground(context));
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        name.setTypeface(NativeTheme.titleTypeface());
+        name.setSingleLine(true);
+        header.addView(name, new LinearLayout.LayoutParams(-2, -2));
+
+        if (finalRunning) {
+            TextView state = new TextView(context);
+            state.setText("正在生成");
+            state.setTextColor(accentText());
+            state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            state.setTypeface(NativeTheme.titleTypeface());
+            state.setSingleLine(true);
+            LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(-2, -2);
+            stateParams.leftMargin = dp(6);
+            header.addView(state, stateParams);
+        }
+        if (!trimmed.isEmpty()) {
+            TextView chars = new TextView(context);
+            chars.setText(trimmed.length() + " 字符");
+            chars.setTextColor(NativeTheme.secondary(context));
+            chars.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            chars.setTypeface(NativeTheme.bodyTypeface());
+            chars.setSingleLine(true);
+            LinearLayout.LayoutParams charsParams = new LinearLayout.LayoutParams(-2, -2);
+            charsParams.leftMargin = dp(6);
+            header.addView(chars, charsParams);
+        }
+        if (item.turnCost > 0d) {
+            TextView costTag = new TextView(context);
+            costTag.setText(String.format(Locale.US, "¥%.4f", item.turnCost));
+            costTag.setTextColor(accentText());
+            costTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            costTag.setTypeface(NativeTheme.titleTypeface());
+            costTag.setGravity(Gravity.CENTER);
+            costTag.setBackground(NativeTheme.rounded(accentSoft(), dp(6)));
+            costTag.setPadding(dp(6), dp(2), dp(6), dp(2));
+            costTag.setSingleLine(true);
+            LinearLayout.LayoutParams costParams = new LinearLayout.LayoutParams(-2, -2);
+            costParams.leftMargin = dp(6);
+            header.addView(costTag, costParams);
+        }
+        header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        long timing = item.turnMs > 0 ? item.turnMs : (finalReply == null ? 0 : finalReply.ms);
+        if (timing > 0) {
+            TextView time = new TextView(context);
+            time.setText(AgentModels.formatMs(timing));
+            time.setTextColor(NativeTheme.tertiary(context));
+            time.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            time.setTypeface(NativeTheme.bodyTypeface());
+            time.setSingleLine(true);
+            LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(-2, -2);
+            timeParams.leftMargin = dp(6);
+            header.addView(time, timeParams);
+        }
+        ImageView arrow = chevronIcon(open);
+        LinearLayout.LayoutParams arrowParams = new LinearLayout.LayoutParams(dp(14), dp(14));
+        arrowParams.leftMargin = dp(4);
+        header.addView(arrow, arrowParams);
+        box.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        if (open) {
+            View divider = new View(context);
+            divider.setBackgroundColor(NativeTheme.hairline(context));
+            box.addView(divider, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f))));
+            LinearLayout body = new LinearLayout(context);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(dp(13), dp(10), dp(13), dp(14));
+            if (finalReply == null) {
+                body.addView(buildMuted("（没有内容）"));
+            } else if (finalRunning && trimmed.isEmpty()) {
+                body.addView(buildStreamWait("正在生成回复…"));
+            } else {
+                body.addView(buildRichText(trimmed.isEmpty() ? "（空回复）" : trimmed));
+                if (finalRunning) body.addView(buildCursor());
+            }
+            box.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        }
+        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(-1, -2);
+        boxParams.bottomMargin = dp(6);
+        box.setLayoutParams(boxParams);
+        return box;
     }
 
     private LinearLayout buildFoldHeader(int dotColor, String title, int badgeColor, String badgeText,
@@ -2760,7 +3858,7 @@ final class FishView extends FrameLayout {
     }
 
     View tourComposer() {
-        return this.composerWrap;
+        return this.composerPanel;
     }
 
     boolean handleBack() {
@@ -2774,6 +3872,10 @@ final class FishView extends FrameLayout {
         }
         if (quickMenu != null && quickMenu.isShowing()) {
             quickMenu.dismiss();
+            return true;
+        }
+        if (drawerExpanded) {
+            collapseDrawer(true);
             return true;
         }
         if (historyOpen) {
