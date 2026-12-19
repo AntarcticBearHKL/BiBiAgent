@@ -522,6 +522,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private void showTab(int index) {
         String entryId;
+        boolean createdFeed = false;
+        boolean enteringFeedFromTab = index == 0 && this.currentView != null && this.currentView != this.feed;
         if (this.feed != null && this.currentView == this.feed && index != 0) {
             this.feed.onPauseFeed();
         }
@@ -536,6 +538,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             case 0:
                 if (this.feed == null) {
                     this.feed = new FeedView(this, this.api, this.extras, this.cookies, this);
+                    createdFeed = true;
                 }
                 this.currentView = this.feed;
                 entryId = "recommend";
@@ -600,6 +603,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (index == 0 && this.feed != null && this.overlay == null && this.myView == null && !hasModuleOverlay() && !this.playerOpening) {
             this.feed.onResumeFeed();
+            if (enteringFeedFromTab && !createdFeed) {
+                this.feed.onFeedTabEntered();
+            }
         }
         refreshHomeStatusBar();
         refreshPageOrientation();
@@ -678,6 +684,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     /* JADX INFO: Access modifiers changed from: private */
     public void reselectEntry(String id) {
+        if ("recommend".equals(id) && this.feed != null && this.currentView == this.feed) {
+            this.feed.refreshFromTabClick();
+            return;
+        }
         if ("dynamic".equals(id) && this.dynamic != null) {
             this.dynamic.refreshFromTop();
             return;
@@ -2741,6 +2751,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.feed == null || isInPictureInPictureMode()) {
             return;
         }
+        this.feed.onActivityPaused();
         this.feed.onPauseFeed();
     }
 
@@ -2769,6 +2780,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             && this.currentView == this.feed && this.homeGuide == null
             && this.tutorialView == null) {
             this.feed.onResumeFeed();
+            this.feed.onActivityResumed();
         }
         refreshHomeStatusBar();
         if (!isInPictureInPictureMode()) {

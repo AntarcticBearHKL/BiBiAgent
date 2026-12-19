@@ -104,14 +104,20 @@ final class AppFeedClient {
         JSONArray entries = data == null ? null : data.optJSONArray("items");
         if (entries == null) entries = new JSONArray();
         JSONArray items = new JSONArray();
+        // Official Pegasus uses the tail card's idx as the next cursor (load more and refresh).
         String anchor = null;
+        for (int i = entries.length() - 1; i >= 0; i -= 1) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry == null) continue;
+            String candidate = entry.optString("idx", "");
+            if (isCursor(candidate)) {
+                anchor = candidate;
+                break;
+            }
+        }
         for (int i = 0; i < entries.length(); i += 1) {
             JSONObject entry = entries.optJSONObject(i);
             if (entry == null) continue;
-            if (anchor == null) {
-                String candidate = entry.optString("idx", "");
-                if (isCursor(candidate)) anchor = candidate;
-            }
             JSONObject row = convert(entry);
             if (row != null) items.put(row);
         }
@@ -120,6 +126,7 @@ final class AppFeedClient {
         out.put("items", items);
         out.put("source", "app");
         out.put("next_cursor", anchor == null ? "" : anchor);
+        out.put("raw_count", entries.length());
         out.put("has_more", entries.length() > 0);
         Log.i(TAG, "app feed idx=" + idx + " flush=" + flush + " pull=" + pull
             + " raw=" + entries.length() + " kept=" + items.length() + " next=" + anchor);

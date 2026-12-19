@@ -11,7 +11,7 @@ import org.json.JSONObject;
 
 /**
  * Persistent local feed memory:
- *  - recently shown items: hidden from the next pages and sent in last_showlist;
+ *  - recently shown items: kept only to build the official Web last_showlist parameter;
  *  - disliked/hidden items: hard-filtered on the client.
  */
 final class FeedSeenStore {
@@ -102,17 +102,6 @@ final class FeedSeenStore {
             first.next();
             first.remove();
         }
-    }
-
-    static synchronized boolean isBlocked(Context context, VideoItem item) {
-        init(context);
-        String key = keyOf(item);
-        if (key.isEmpty()) return false;
-        long now = System.currentTimeMillis();
-        Entry h = hidden.get(key);
-        if (h != null && now - h.at <= HIDDEN_TTL_MS) return true;
-        Entry s = shown.get(key);
-        return s != null && now - s.at <= SHOWN_TTL_MS;
     }
 
     static synchronized boolean isHidden(Context context, VideoItem item) {

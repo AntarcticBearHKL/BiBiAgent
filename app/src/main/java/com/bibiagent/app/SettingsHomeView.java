@@ -1316,7 +1316,10 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 }
                 SettingsHomeView.this.host.settingsFeedFilterChanged();
                 Toast.makeText(SettingsHomeView.this.context,
-                    "已切换推荐来源，首页将重新加载", Toast.LENGTH_SHORT).show();
+                    index == 1
+                        ? "已切换为官方 App 游客推荐（账号个性化请使用 B站 Web）"
+                        : "已切换推荐来源，首页将重新加载",
+                    Toast.LENGTH_SHORT).show();
             }
         });
     }

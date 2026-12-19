@@ -450,30 +450,25 @@ final class BiliApi {
         if (q.app) {
             try {
                 JSONObject appResult = AppFeedClient.fetch(this.cookies, q.appCursor, q.appFlush, q.appPull, q.ps);
-                if (appResult != null && appResult.optBoolean("ok", false)
-                    && appResult.optJSONArray("items") != null
-                    && appResult.optJSONArray("items").length() > 0) {
+                if (appResult != null && appResult.optBoolean("ok", false)) {
                     appResult.put("page", q.page);
                     appResult.put("fresh", q.freshIdx);
                     return appResult;
                 }
+                return error(new IOException("app recommend empty"));
             } catch (Throwable error) {
-                Log.w(TAG, "app recommend failed, falling back to web wbi", error);
+                Log.w(TAG, "app recommend failed", error);
+                return error(error);
             }
         }
         try {
             JSONObject web = webRecommendRequest(q, true);
             if (web != null && web.optBoolean("ok", false)) return web;
+            return error(new IOException("web wbi recommend failed"));
         } catch (Throwable error) {
             Log.w(TAG, "web wbi recommend failed", error);
+            return error(error);
         }
-        try {
-            JSONObject legacy = webRecommendRequest(q, false);
-            if (legacy != null && legacy.optBoolean("ok", false)) return legacy;
-        } catch (Throwable error) {
-            Log.w(TAG, "legacy web recommend failed", error);
-        }
-        return popular(q.page, q.ps);
     }
 
     private JSONObject webRecommendRequest(FeedQuery q, boolean wbi) throws Exception {
@@ -516,6 +511,7 @@ final class BiliApi {
         JSONObject data = root.optJSONObject("data");
         JSONArray list = data == null ? null : data.optJSONArray("item");
         JSONArray items = new JSONArray();
+        int rawCount = list == null ? 0 : list.length();
         if (list != null) {
             for (int i = 0; i < list.length(); i += 1) {
                 JSONObject item = list.optJSONObject(i);
@@ -534,9 +530,12 @@ final class BiliApi {
         out.put("fresh", q.freshIdx);
         out.put("source", "web");
         out.put("wbi", wbi);
+        out.put("raw_count", rawCount);
+        out.put("rows_fetched", Math.max(1, (rawCount + 3) / 4));
+        out.put("has_more", rawCount > 0);
         Log.i(TAG, "web feed wbi=" + wbi + " page=" + q.page + " fetchRow=" + q.fetchRow
             + " fresh=" + q.freshIdx + " lastShow=" + (q.lastShowList == null ? 0 : q.lastShowList.length())
-            + " raw=" + (list == null ? 0 : list.length()) + " kept=" + items.length());
+            + " raw=" + rawCount + " kept=" + items.length());
         return out;
     }
 

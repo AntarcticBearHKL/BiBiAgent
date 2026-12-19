@@ -7,7 +7,7 @@ final class FeedSourceSettings {
     private static final String KEY = "home_feed_source";
     static final String WEB = "web";
     static final String APP = "app";
-    static final String[] LABELS = {"B站 Web（WBI）", "官方 App"};
+    static final String[] LABELS = {"B站 Web（WBI）", "官方 App（游客）"};
     private static final String[] VALUES = {WEB, APP};
 
     private FeedSourceSettings() {
