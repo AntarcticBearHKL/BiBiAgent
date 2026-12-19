@@ -214,6 +214,7 @@ final class PlayerOverlay extends FrameLayout {
     private ValueAnimator portraitStageAnimator;
     private float portraitStageFraction;
     private float portraitStageTarget;
+    private Runnable backdropResumeRunnable;
     private final ImageView poster;
     private boolean profilePaused;
     private boolean profileWasPlaying;
@@ -1343,14 +1344,30 @@ final class PlayerOverlay extends FrameLayout {
         }
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) this.videoBackdrop.getLayoutParams();
         boolean halfScreen = !landscape && !this.portraitFullscreen;
-        params.width = -1;
-        params.height = halfScreen ? this.statusInset + baseVideoHeight() : -1;
-        params.gravity = Gravity.TOP | Gravity.LEFT;
-        params.leftMargin = 0;
-        params.rightMargin = 0;
-        params.topMargin = 0;
-        this.videoBackdrop.setFrameIntervalMs(halfScreen ? 100L : 33L);
-        this.videoBackdrop.setLayoutParams(params);
+        // Keep the blurred backdrop laid out full-screen and compress it with scaleY
+        // for the half-screen state. Resizing its layout every animation frame forces
+        // the blur layer to be rebuilt each time and makes the transition stutter.
+        int gravity = Gravity.TOP | Gravity.LEFT;
+        if (params.width != -1 || params.height != -1 || params.gravity != gravity
+            || params.leftMargin != 0 || params.rightMargin != 0 || params.topMargin != 0) {
+            params.width = -1;
+            params.height = -1;
+            params.gravity = gravity;
+            params.leftMargin = 0;
+            params.rightMargin = 0;
+            params.topMargin = 0;
+            this.videoBackdrop.setLayoutParams(params);
+        }
+        this.videoBackdrop.setPivotY(0.0f);
+        if (!landscape) {
+            float ratio = halfScreen
+                ? (this.statusInset + baseVideoHeight()) / (float) Math.max(1, getHeight())
+                : 1.0f;
+            this.videoBackdrop.setScaleY(Math.max(0.001f, Math.min(1.0f, ratio)));
+        } else {
+            this.videoBackdrop.setScaleY(1.0f);
+        }
+        this.videoBackdrop.setFrameIntervalMs(landscape ? 33L : (halfScreen ? 100L : 66L));
     }
 
     private int[] videoSizeForStage(int stageWidth, int stageHeight) {
@@ -1377,34 +1394,109 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         int[] size = videoSizeForStage(stageWidth, stageHeight);
+        int gravity = Gravity.TOP | Gravity.LEFT;
+        int left = Math.max(0, (stageWidth - size[0]) / 2);
+        int top = Math.max(0, (stageHeight - size[1]) / 2);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) this.dim.getLayoutParams();
+        if (params.width == size[0] && params.height == size[1] && params.gravity == gravity
+            && params.leftMargin == left && params.topMargin == top) {
+            return;
+        }
         params.width = size[0];
         params.height = size[1];
-        params.gravity = Gravity.TOP | Gravity.LEFT;
-        params.leftMargin = Math.max(0, (stageWidth - size[0]) / 2);
-        params.topMargin = Math.max(0, (stageHeight - size[1]) / 2);
+        params.gravity = gravity;
+        params.leftMargin = left;
+        params.topMargin = top;
         this.dim.setLayoutParams(params);
     }
 
-    private void layoutVideoSurface(int stageWidth, int stageHeight) {
-        if (this.engine == null || stageWidth <= 0 || stageHeight <= 0) {
+    private void layoutVideoSurfaceFill() {
+        if (this.engine == null) {
             return;
         }
         View surface = this.engine.videoSurface();
         if (surface == null) {
             return;
         }
-        int[] size = videoSizeForStage(stageWidth, stageHeight);
         ViewGroup.LayoutParams raw = surface.getLayoutParams();
         if (raw instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
-            params.width = size[0];
-            params.height = size[1];
+            if (params.width == -1 && params.height == -1 && params.leftMargin == 0 && params.topMargin == 0) {
+                return;
+            }
+            params.width = -1;
+            params.height = -1;
             params.gravity = Gravity.CENTER;
             params.leftMargin = 0;
             params.topMargin = 0;
             surface.setLayoutParams(params);
         }
+    }
+
+    /**
+     * Keeps PlayerView at the full window size so AspectRatioFrameLayout and the
+     * TextureView never change bounds during the half/full stage animation; the
+     * fitted video rect for the current stage is produced with a cheap view transform.
+     */
+    private void layoutVideoPlayerForStage(int width, int height, int stageHeight) {
+        if (this.engine == null || width <= 0 || height <= 0 || stageHeight <= 0) {
+            return;
+        }
+        View player = this.engine.view();
+        if (player == null) {
+            return;
+        }
+        layoutVideoSurfaceFill();
+        ViewGroup.LayoutParams raw = player.getLayoutParams();
+        if (raw instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+            if (lp.width != width || lp.height != height || lp.gravity != (Gravity.TOP | Gravity.LEFT)
+                || lp.leftMargin != 0 || lp.topMargin != 0) {
+                lp.width = width;
+                lp.height = height;
+                lp.gravity = Gravity.TOP | Gravity.LEFT;
+                lp.leftMargin = 0;
+                lp.topMargin = 0;
+                player.setLayoutParams(lp);
+            }
+        }
+        int[] fullFit = fittedVideoSize(width, height);
+        int[] stageFit = fittedVideoSize(width, stageHeight);
+        float scaleX = fullFit[0] > 0 ? stageFit[0] / (float) fullFit[0] : 1.0f;
+        float scaleY = fullFit[1] > 0 ? stageFit[1] / (float) fullFit[1] : 1.0f;
+        player.setPivotX(width * 0.5f);
+        player.setPivotY(height * 0.5f);
+        player.setScaleX(scaleX);
+        player.setScaleY(scaleY);
+        player.setTranslationX(0.0f);
+        player.setTranslationY((stageHeight * 0.5f) - (height * 0.5f));
+    }
+
+    private void layoutVideoPlayerFillStage() {
+        if (this.engine == null) {
+            return;
+        }
+        View player = this.engine.view();
+        if (player == null) {
+            return;
+        }
+        layoutVideoSurfaceFill();
+        ViewGroup.LayoutParams raw = player.getLayoutParams();
+        if (raw instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+            if (lp.width != -1 || lp.height != -1 || lp.leftMargin != 0 || lp.topMargin != 0) {
+                lp.width = -1;
+                lp.height = -1;
+                lp.gravity = Gravity.TOP | Gravity.LEFT;
+                lp.leftMargin = 0;
+                lp.topMargin = 0;
+                player.setLayoutParams(lp);
+            }
+        }
+        player.setScaleX(1.0f);
+        player.setScaleY(1.0f);
+        player.setTranslationX(0.0f);
+        player.setTranslationY(0.0f);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1427,6 +1519,9 @@ final class PlayerOverlay extends FrameLayout {
     public void layoutStage() {
         if (this.pipMode) {
             return;
+        }
+        if (this.dockBlur != null) {
+            this.dockBlur.setCapturePaused(this.portraitFullscreen || getWidth() > getHeight());
         }
         int width = getWidth();
         int height = getHeight();
@@ -1483,7 +1578,7 @@ final class PlayerOverlay extends FrameLayout {
                     stageParams.height = -1;
                     this.videoStage.setLayoutParams(stageParams);
                     layoutVideoDim(width, height);
-                    layoutVideoSurface(width, height);
+                    layoutVideoPlayerForStage(width, height, height);
                     contentParams.width = -1;
                     contentParams.topMargin = 0;
                     contentParams.height = 0;
@@ -1535,7 +1630,7 @@ final class PlayerOverlay extends FrameLayout {
                 stageParams.height = videoHeight;
                 this.videoStage.setLayoutParams(stageParams);
                 layoutVideoDim(width, videoHeight);
-                layoutVideoSurface(width, videoHeight);
+                layoutVideoPlayerForStage(width, height, videoHeight);
                 contentParams.width = -1;
                 contentParams.topMargin = this.statusInset + videoHeight;
                 contentParams.height = Math.max(0, (height - this.statusInset) - videoHeight);
@@ -1571,7 +1666,7 @@ final class PlayerOverlay extends FrameLayout {
             stageParams.height = -1;
             this.videoStage.setLayoutParams(stageParams);
             layoutVideoDim(width, height);
-            layoutVideoSurface(width, height);
+            layoutVideoPlayerForStage(width, height, height);
             this.videoStage.setTranslationY(0.0f);
             contentParams.width = -1;
             contentParams.topMargin = 0;
@@ -1693,6 +1788,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         this.openingTransition = true;
         setBackgroundColor(0);
+        layoutVideoPlayerFillStage();
         params.topMargin = sourceTop;
         params.height = sourceHeight;
         this.videoStage.setLayoutParams(params);
@@ -2276,40 +2372,121 @@ final class PlayerOverlay extends FrameLayout {
         NativeTheme.allowSystemEdgeGestures(this);
     }
 
+    private void cancelBackdropResume() {
+        if (this.backdropResumeRunnable != null) {
+            this.main.removeCallbacks(this.backdropResumeRunnable);
+            this.backdropResumeRunnable = null;
+        }
+    }
+
+    private void beginPortraitStageMotion() {
+        cancelBackdropResume();
+        if (this.videoBackdrop != null) {
+            // Freeze the blurred backdrop on its last frame while the stage moves:
+            // a TextureView.getBitmap readback mid-gesture blocks the UI thread.
+            this.videoBackdrop.setCaptureEnabled(false);
+        }
+        if (this.dockBlur != null) {
+            // The dock backdrop software-draws the whole comments page every 30ms;
+            // pause it while the page is sliding/fading out.
+            this.dockBlur.setCapturePaused(true);
+        }
+    }
+
+    private void scheduleBackdropCaptureResume(long delay) {
+        cancelBackdropResume();
+        this.backdropResumeRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (PlayerOverlay.this.backdropResumeRunnable != this) {
+                    return;
+                }
+                PlayerOverlay.this.backdropResumeRunnable = null;
+                if (PlayerOverlay.this.destroyed || PlayerOverlay.this.closing || PlayerOverlay.this.pipMode) {
+                    return;
+                }
+                PlayerOverlay.this.updateBackdropCapture();
+                if (PlayerOverlay.this.dockBlur != null && !PlayerOverlay.this.portraitFullscreen
+                    && !PlayerOverlay.this.landscapeStage) {
+                    PlayerOverlay.this.dockBlur.setCapturePaused(false);
+                }
+            }
+        };
+        this.main.postDelayed(this.backdropResumeRunnable, delay);
+    }
+
+    private void positionPortraitPanelsForSettle(int width, int height, boolean full) {
+        int panelHeight = NativeTheme.dp(getContext(), 100.0f);
+        int panelWidth = progressPanelWidth(width, false);
+        int halfPanelTop = ((this.statusInset + baseVideoHeight()) - panelHeight) - NativeTheme.dp(getContext(), 8.0f);
+        int fullPanelTop = ((height - NativeTheme.dp(getContext(), 18.0f)) - this.navInset) - panelHeight;
+        int panelTop = full ? fullPanelTop : halfPanelTop;
+        FrameLayout.LayoutParams panelParams = (FrameLayout.LayoutParams) this.bottomPanel.getLayoutParams();
+        if (panelParams.width != panelWidth || panelParams.height != panelHeight || panelParams.gravity != 49
+            || panelParams.topMargin != panelTop || panelParams.bottomMargin != 0) {
+            panelParams.width = panelWidth;
+            panelParams.height = panelHeight;
+            panelParams.gravity = 49;
+            panelParams.topMargin = panelTop;
+            panelParams.bottomMargin = 0;
+            this.bottomPanel.setLayoutParams(panelParams);
+        }
+        FrameLayout.LayoutParams panelBlurParams = (FrameLayout.LayoutParams) this.panelBlur.getLayoutParams();
+        if (panelBlurParams.width != panelWidth || panelBlurParams.height != panelHeight || panelBlurParams.gravity != 49
+            || panelBlurParams.topMargin != panelTop || panelBlurParams.bottomMargin != 0) {
+            panelBlurParams.width = panelWidth;
+            panelBlurParams.height = panelHeight;
+            panelBlurParams.gravity = 49;
+            panelBlurParams.topMargin = panelTop;
+            panelBlurParams.bottomMargin = 0;
+            this.panelBlur.setLayoutParams(panelBlurParams);
+        }
+        FrameLayout.LayoutParams bubbleParams = (FrameLayout.LayoutParams) this.seekBubble.getLayoutParams();
+        int bubbleTop = panelTop - NativeTheme.dp(getContext(), 27.0f);
+        if (bubbleParams.topMargin != bubbleTop) {
+            bubbleParams.topMargin = bubbleTop;
+            this.seekBubble.setLayoutParams(bubbleParams);
+        }
+        this.panelTopPx = panelTop;
+        this.videoBottomPx = full ? height : this.statusInset + baseVideoHeight();
+    }
+
     private void applyPortraitStageFraction(float fraction) {
         int width = getWidth();
         int height = getHeight();
-        if (width > height) {
+        if (width > height || width <= 0 || height <= 0) {
             return;
         }
-        if (width > 0 && height > 0) {
-            float f = Math.max(0.0f, Math.min(1.0f, fraction));
-            this.portraitStageFraction = f;
-            int videoHeight = baseVideoHeight();
-            int stageTop = Math.round(this.statusInset * (1.0f - f));
-            int stageHeight = Math.round(videoHeight + ((height - videoHeight) * f));
-            FrameLayout.LayoutParams stageParams = (FrameLayout.LayoutParams) this.videoStage.getLayoutParams();
+        float f = Math.max(0.0f, Math.min(1.0f, fraction));
+        this.portraitStageFraction = f;
+        boolean moving = this.portraitStageAnimating || this.sidePullLandscape
+            || this.portraitFullscreenReturnDrag || (f > 0.0005f && f < 0.9995f);
+        if (moving) {
+            beginPortraitStageMotion();
+        }
+        int videoHeight = baseVideoHeight();
+        int stageTop = Math.round(this.statusInset * (1.0f - f));
+        int stageHeight = Math.round(videoHeight + ((height - videoHeight) * f));
+        FrameLayout.LayoutParams stageParams = (FrameLayout.LayoutParams) this.videoStage.getLayoutParams();
+        if (stageParams.topMargin != stageTop || stageParams.height != stageHeight) {
             stageParams.topMargin = stageTop;
             stageParams.height = stageHeight;
             this.videoStage.setLayoutParams(stageParams);
-            layoutVideoDim(width, stageHeight);
-            layoutVideoSurface(width, stageHeight);
-            if (this.videoBackdrop != null) {
-                FrameLayout.LayoutParams backdropParams = (FrameLayout.LayoutParams) this.videoBackdrop.getLayoutParams();
-                int backdropHeight = stageTop + stageHeight;
-                if (backdropParams.height != backdropHeight) {
-                    backdropParams.width = -1;
-                    backdropParams.height = backdropHeight;
-                    backdropParams.gravity = Gravity.TOP | Gravity.LEFT;
-                    backdropParams.topMargin = 0;
-                    this.videoBackdrop.setLayoutParams(backdropParams);
-                }
-                this.videoBackdrop.setFrameIntervalMs(f < 0.5f ? 100L : 33L);
-            }
+        }
+        layoutVideoDim(width, stageHeight);
+        layoutVideoPlayerForStage(width, height, stageHeight);
+        if (this.videoBackdrop != null) {
+            float ratio = (stageTop + stageHeight) / (float) Math.max(1, height);
+            this.videoBackdrop.setPivotY(0.0f);
+            this.videoBackdrop.setScaleY(Math.max(0.001f, Math.min(1.0f, ratio)));
+        }
+        if (f < 0.9995f) {
             int contentTop = this.statusInset + videoHeight;
             int contentHeight = Math.max(0, (height - this.statusInset) - videoHeight);
             FrameLayout.LayoutParams contentParams = (FrameLayout.LayoutParams) this.contentHost.getLayoutParams();
-            if (contentParams.topMargin != contentTop || contentParams.height != contentHeight || this.contentHost.getVisibility() != 0) {
+            if (contentParams.width != -1 || contentParams.topMargin != contentTop
+                || contentParams.height != contentHeight || this.contentHost.getVisibility() != 0) {
+                contentParams.width = -1;
                 contentParams.topMargin = contentTop;
                 contentParams.height = contentHeight;
                 this.contentHost.setLayoutParams(contentParams);
@@ -2317,43 +2494,17 @@ final class PlayerOverlay extends FrameLayout {
             }
             this.contentHost.setTranslationY((height - contentTop) * f);
             this.contentHost.setAlpha(Math.max(0.0f, 1.0f - f));
-            int panelHeight = NativeTheme.dp(getContext(), 100.0f);
-            int panelWidth = progressPanelWidth(width, false);
-            int halfPanelTop = ((this.statusInset + videoHeight) - panelHeight) - NativeTheme.dp(getContext(), 8.0f);
-            int fullPanelTop = ((height - NativeTheme.dp(getContext(), 18.0f)) - this.navInset) - panelHeight;
-            int panelTop = Math.round(halfPanelTop + ((fullPanelTop - halfPanelTop) * f));
-            FrameLayout.LayoutParams panelParams = (FrameLayout.LayoutParams) this.bottomPanel.getLayoutParams();
-            panelParams.width = panelWidth;
-            panelParams.height = panelHeight;
-            panelParams.gravity = 49;
-            panelParams.topMargin = panelTop;
-            panelParams.bottomMargin = 0;
-            this.bottomPanel.setLayoutParams(panelParams);
-            FrameLayout.LayoutParams panelBlurParams = (FrameLayout.LayoutParams) this.panelBlur.getLayoutParams();
-            panelBlurParams.width = panelWidth;
-            panelBlurParams.height = panelHeight;
-            panelBlurParams.gravity = panelParams.gravity;
-            panelBlurParams.topMargin = panelTop;
-            panelBlurParams.bottomMargin = 0;
-            this.panelBlur.setLayoutParams(panelBlurParams);
-            FrameLayout.LayoutParams bubbleParams = (FrameLayout.LayoutParams) this.seekBubble.getLayoutParams();
-            bubbleParams.topMargin = panelTop - NativeTheme.dp(getContext(), 27.0f);
-            this.seekBubble.setLayoutParams(bubbleParams);
-            FrameLayout.LayoutParams loadingParams = (FrameLayout.LayoutParams) this.loadingPill.getLayoutParams();
-            loadingParams.topMargin = 0;
-            loadingParams.gravity = 17;
-            this.loadingPill.setLayoutParams(loadingParams);
-            this.videoBottomPx = stageTop + stageHeight;
-            this.panelTopPx = panelTop;
-            if (!this.controlsVisible || f < 0.999f) {
-                this.bottomPanel.setVisibility(8);
-                this.panelBlur.setVisibility(8);
-            } else {
-                this.bottomPanel.setVisibility(0);
-                this.panelBlur.setVisibility(8);
-                this.bottomPanel.setAlpha(1.0f);
-            }
-            applyPlayButtonState(this.engine.isPlaying());
+        }
+        int panelHeight = NativeTheme.dp(getContext(), 100.0f);
+        int halfPanelTop = ((this.statusInset + videoHeight) - panelHeight) - NativeTheme.dp(getContext(), 8.0f);
+        int fullPanelTop = ((height - NativeTheme.dp(getContext(), 18.0f)) - this.navInset) - panelHeight;
+        this.panelTopPx = Math.round(halfPanelTop + ((fullPanelTop - halfPanelTop) * f));
+        this.videoBottomPx = stageTop + stageHeight;
+        if (this.bottomPanel.getVisibility() != 8) {
+            this.bottomPanel.setVisibility(8);
+        }
+        if (this.panelBlur.getVisibility() != 8) {
+            this.panelBlur.setVisibility(8);
         }
     }
 
@@ -2396,6 +2547,7 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         this.portraitStageAnimating = true;
+        beginPortraitStageMotion();
         ValueAnimator animator = ValueAnimator.ofFloat(start, end);
         animator.setDuration(Math.max(150, Math.round((Math.abs(end - start) * 220.0f) + 150.0f)));
         animator.setInterpolator(new PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f));
@@ -2455,6 +2607,9 @@ final class PlayerOverlay extends FrameLayout {
         this.portraitStageTarget = full ? 1.0f : 0.0f;
         this.portraitStageFraction = full ? 1.0f : 0.0f;
         Log.d(TAG, "stage settle fs=" + full);
+        cancelBackdropResume();
+        int width = getWidth();
+        int height = getHeight();
         updateFullscreenButton();
         this.videoStage.setTranslationY(0.0f);
         if (full) {
@@ -2465,6 +2620,9 @@ final class PlayerOverlay extends FrameLayout {
             applyHalfScreenBars();
         }
         applyPortraitStageFraction(full ? 1.0f : 0.0f);
+        if (width > 0 && height > 0 && width <= height) {
+            positionPortraitPanelsForSettle(width, height, full);
+        }
         this.contentHost.setVisibility(full ? 8 : 0);
         if (!full) {
             this.contentHost.setAlpha(1.0f);
@@ -2474,6 +2632,10 @@ final class PlayerOverlay extends FrameLayout {
         this.bottomPanel.setVisibility(this.controlsVisible ? 0 : 8);
         this.panelBlur.setVisibility(8);
         this.bottomPanel.setAlpha(this.controlsVisible ? 1.0f : 0.0f);
+        if (this.videoBackdrop != null) {
+            this.videoBackdrop.setFrameIntervalMs(full ? 66L : 100L);
+        }
+        scheduleBackdropCaptureResume(120L);
         updateSideLyingToggle();
         applyPlayButtonState(this.engine.isPlaying());
         scheduleGuideCheck(full ? 360L : 240L);
@@ -4409,6 +4571,8 @@ final class PlayerOverlay extends FrameLayout {
     void setPipMode(boolean pip) {
         if (pip) {
             this.pipMode = true;
+            cancelBackdropResume();
+            layoutVideoPlayerFillStage();
             discardActiveGuide(false);
             FrameLayout.LayoutParams stageParams = (FrameLayout.LayoutParams) this.videoStage.getLayoutParams();
             stageParams.topMargin = 0;
@@ -4593,6 +4757,7 @@ final class PlayerOverlay extends FrameLayout {
         if (this.closing) {
             return;
         }
+        cancelBackdropResume();
         clearTutorialPause();
         cancelLongPressSpeed();
         Haptics.tap(this);
@@ -4750,6 +4915,8 @@ final class PlayerOverlay extends FrameLayout {
         this.videoStage.setTranslationY(0.0f);
         this.contentHost.setTranslationY(0.0f);
         this.bottomPanel.setTranslationY(0.0f);
+        cancelBackdropResume();
+        layoutVideoPlayerFillStage();
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) this.videoStage.getLayoutParams();
         final int startTop = params.topMargin;
         final int startHeight = params.height;

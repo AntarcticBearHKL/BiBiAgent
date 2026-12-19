@@ -34,7 +34,7 @@ final class GlassTabBarView extends FrameLayout {
     private final int[] entryIcons;
     private final String[] entryIds;
     private final String[] entryTitles;
-    private final int expandedHeight;
+    private final int expandedMinHeight;
     private float expansion;
     private ValueAnimator expansionAnimator;
     private boolean forcedDark;
@@ -49,7 +49,8 @@ final class GlassTabBarView extends FrameLayout {
     private final View pill;
     private boolean pillAnimating;
     private ValueAnimator pillAnimator;
-    private final int rowHeight;
+    private int rowHeight;
+    private int expandedHeight;
     private String selectedId;
     private final View[] separators;
     private final int touchSlop;
@@ -88,17 +89,8 @@ final class GlassTabBarView extends FrameLayout {
         this.forcedDark = false;
         this.pillAnimating = false;
         this.compactHeight = NativeTheme.dp(context, 76.0f);
-        int statusBar = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
-        int navBar = context.getResources().getIdentifier("navigation_bar_height", "dimen", "android");
-        int statusPx = statusBar > 0 ? context.getResources().getDimensionPixelSize(statusBar) : NativeTheme.dp(context, 24.0f);
-        int navPx = navBar > 0 ? context.getResources().getDimensionPixelSize(navBar) : 0;
-        int available = context.getResources().getDisplayMetrics().heightPixels
-            - statusPx - navPx - NativeTheme.dp(context, 18.0f);
-        int desiredRow = NativeTheme.dp(context, 60.0f);
-        int fittedRow = available / this.entryTitles.length;
-        // Keep all nine rows reachable on short screens (e.g. 320x533dp).
-        this.rowHeight = Math.max(NativeTheme.dp(context, 42.0f), Math.min(desiredRow, fittedRow));
-        this.expandedHeight = this.rowHeight * this.entryTitles.length;
+        this.expandedMinHeight = NativeTheme.dp(context, 42.0f);
+        refreshRowMetrics();
         this.barRadius = NativeTheme.dp(context, 18.0f);
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setClipChildren(false);
@@ -161,6 +153,51 @@ final class GlassTabBarView extends FrameLayout {
 
     void setBackdropSource(View view) {
         this.backdrop.setSource(view);
+    }
+
+    private void refreshRowMetrics() {
+        Context context = getContext();
+        int statusBar = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        int navBar = context.getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        int statusPx = statusBar > 0 ? context.getResources().getDimensionPixelSize(statusBar) : NativeTheme.dp(context, 24.0f);
+        int navPx = navBar > 0 ? context.getResources().getDimensionPixelSize(navBar) : 0;
+        int windowHeight = context.getResources().getDisplayMetrics().heightPixels;
+        if (getParent() instanceof View) {
+            int parentHeight = ((View) getParent()).getHeight();
+            if (parentHeight > 0) {
+                windowHeight = parentHeight;
+            }
+        }
+        int available = windowHeight - statusPx - navPx - NativeTheme.dp(context, 18.0f);
+        int desiredRow = NativeTheme.dp(context, 60.0f);
+        int fittedRow = available / this.entryTitles.length;
+        // Keep all nine rows reachable on short screens (e.g. 320x533dp).
+        this.rowHeight = Math.max(this.expandedMinHeight, Math.min(desiredRow, fittedRow));
+        this.expandedHeight = this.rowHeight * this.entryTitles.length;
+    }
+
+    @Override // android.view.View
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        refreshRowMetrics();
+    }
+
+    @Override // android.view.View
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        post(new Runnable() {
+            @Override
+            public void run() {
+                if (!isAttachedToWindow()) {
+                    return;
+                }
+                int before = GlassTabBarView.this.rowHeight;
+                refreshRowMetrics();
+                if (GlassTabBarView.this.rowHeight != before) {
+                    applyExpansion(GlassTabBarView.this.expansion);
+                }
+            }
+        });
     }
 
     private void applyAppearance() {
@@ -516,6 +553,18 @@ final class GlassTabBarView extends FrameLayout {
         int width = getWidth();
         if (width <= 1) {
             return;
+        }
+        int oldRowHeight = this.rowHeight;
+        refreshRowMetrics();
+        if (this.rowHeight != oldRowHeight) {
+            ViewGroup.LayoutParams params = getLayoutParams();
+            if (params != null) {
+                int height = Math.round(this.compactHeight + ((this.expandedHeight - this.compactHeight) * this.expansion));
+                if (params.height != height) {
+                    params.height = height;
+                    setLayoutParams(params);
+                }
+            }
         }
         float quarter = width / 4.0f;
         float p = this.expansion;
