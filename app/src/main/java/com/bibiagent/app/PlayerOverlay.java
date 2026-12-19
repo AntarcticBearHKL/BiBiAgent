@@ -68,6 +68,9 @@ final class PlayerOverlay extends FrameLayout {
     static final String PREF_GUIDE_EDGE = "player_guide_edge_v1";
     static final String PREF_GUIDE_FULLSCREEN = "player_guide_full_v1";
     static final String PREF_GUIDE_LANDSCAPE = "player_guide_landscape_v1";
+    private static final int TUTORIAL_MODE_HALF = 0;
+    private static final int TUTORIAL_MODE_FULL = 1;
+    private static final int TUTORIAL_MODE_LANDSCAPE = 2;
     private static final boolean SHOW_DANMAKU_LOG = false;
     private static final int TAB_AI = 1;
     private static final int TAB_COMMENTS = 2;
@@ -104,7 +107,7 @@ final class PlayerOverlay extends FrameLayout {
     private final Runnable guideCheckRunnable = new Runnable() {
         @Override
         public void run() {
-            maybeShowGuide();
+            syncTutorialForState();
         }
     };
     private boolean quickBarVisible;
@@ -1712,6 +1715,7 @@ final class PlayerOverlay extends FrameLayout {
                 layoutStage();
                 PlayerOverlay.this.layoutChangedAt = System.currentTimeMillis();
                 updateGestureExclusion();
+                PlayerOverlay.this.postTutorialSync();
             }
         });
         scheduleLayoutSettle();
@@ -1728,6 +1732,7 @@ final class PlayerOverlay extends FrameLayout {
                 layoutStage();
                 PlayerOverlay.this.layoutChangedAt = System.currentTimeMillis();
                 updateGestureExclusion();
+                PlayerOverlay.this.postTutorialSync();
             }
         }, 180L);
     }
@@ -1747,7 +1752,7 @@ final class PlayerOverlay extends FrameLayout {
         layoutStage();
         startOpeningTransition();
         updateGestureExclusion();
-        scheduleGuideCheck(420L);
+        postTutorialSync();
         scheduleLayoutSettle();
     }
 
@@ -1831,6 +1836,7 @@ final class PlayerOverlay extends FrameLayout {
                     PlayerOverlay.this.showControls();
                 }
                 PlayerOverlay.this.updatePlayState(PlayerOverlay.this.engine.isPlaying());
+                PlayerOverlay.this.postTutorialSync();
             }
         });
         this.openingAnimator = animator;
@@ -1871,44 +1877,100 @@ final class PlayerOverlay extends FrameLayout {
                 }
             }, 250L);
         }
-        scheduleGuideCheck(820L);
+        postTutorialSync();
     }
 
-    private void scheduleGuideCheck(long delay) {
-        if (this.main == null) return;
+    private void postTutorialSync() {
+        if (this.main == null) {
+            return;
+        }
         this.main.removeCallbacks(this.guideCheckRunnable);
-        if (this.closing || this.destroyed) return;
-        this.main.postDelayed(this.guideCheckRunnable, delay);
+        if (this.closing || this.destroyed) {
+            return;
+        }
+        this.main.post(this.guideCheckRunnable);
     }
 
-    private void maybeShowGuide() {
+    private int currentTutorialMode() {
+        int width = getWidth();
+        int height = getHeight();
+        boolean landscape = (width > 0 && height > 0) ? width > height : isLandscapeRequested();
+        if (landscape) {
+            return TUTORIAL_MODE_LANDSCAPE;
+        }
+        if (this.portraitStageAnimating) {
+            return this.portraitStageTarget >= 0.5f ? TUTORIAL_MODE_FULL : TUTORIAL_MODE_HALF;
+        }
+        if (this.portraitFullscreen) {
+            return TUTORIAL_MODE_FULL;
+        }
+        return TUTORIAL_MODE_HALF;
+    }
+
+    private void detachActiveTutorialView() {
+        if (this.activeCoach != null) {
+            PlayerFullscreenCoachView coach = this.activeCoach;
+            this.activeCoach = null;
+            removeView(coach);
+        }
+        if (this.activeGuide != null) {
+            PlayerVisualGuideView guide = this.activeGuide;
+            this.activeGuide = null;
+            removeView(guide);
+        }
+    }
+
+    /**
+     * Tutorials are bound to the exact player mode they explain and are entered
+     * immediately when that mode starts. No delayed checks are used, so a quick
+     * swipe-enter then swipe-back can never surface a fullscreen / landscape
+     * tutorial over the half-screen player.
+     */
+    private void syncTutorialForState() {
+        if (this.main != null) {
+            this.main.removeCallbacks(this.guideCheckRunnable);
+        }
         if (this.closing || this.destroyed || this.pipMode) {
-            clearTutorialPause();
             return;
         }
-        if (this.activeGuide != null || this.activeCoach != null) {
+        if (this.openingTransition) {
             return;
         }
-        if (getWidth() <= 0 || getHeight() <= 0 || getWindowToken() == null || !isAttachedToWindow()
-            || this.openingTransition) {
-            scheduleGuideCheck(260L);
+        if (getWidth() <= 0 || getHeight() <= 0 || getWindowToken() == null || !isAttachedToWindow()) {
+            return;
+        }
+        int mode = currentTutorialMode();
+        if (this.activeCoach != null) {
+            int phase = this.activeCoach.getPhase();
+            boolean valid = (phase == PlayerFullscreenCoachView.PHASE_GENERAL
+                    && (mode == TUTORIAL_MODE_FULL || mode == TUTORIAL_MODE_LANDSCAPE))
+                || (phase == PlayerFullscreenCoachView.PHASE_LANDSCAPE_SWIPE
+                    && mode == TUTORIAL_MODE_LANDSCAPE);
+            if (!valid) {
+                detachActiveTutorialView();
+            }
+        }
+        if (this.activeGuide != null && mode != TUTORIAL_MODE_HALF) {
+            detachActiveTutorialView();
+        }
+        if (this.activeCoach != null || this.activeGuide != null) {
             return;
         }
         SharedPreferences prefs = NativeTheme.prefs(getContext());
-        boolean landscape = this.landscapeStage || isLandscapeGestureStage();
-        boolean full = landscape || this.portraitFullscreen || this.portraitStageFraction >= 0.5f;
-        if (full) {
+        if (mode == TUTORIAL_MODE_HALF) {
+            if (!prefs.getBoolean(PREF_GUIDE_EDGE, false)) {
+                showGuide(PlayerVisualGuideView.TYPE_EDGE_SWIPE, false);
+                return;
+            }
+        } else {
             if (!prefs.getBoolean(PREF_GUIDE_FULLSCREEN, false)) {
                 showCoach(PlayerFullscreenCoachView.PHASE_GENERAL);
                 return;
             }
-            if (landscape && !prefs.getBoolean(PREF_GUIDE_LANDSCAPE, false)) {
+            if (mode == TUTORIAL_MODE_LANDSCAPE && !prefs.getBoolean(PREF_GUIDE_LANDSCAPE, false)) {
                 showCoach(PlayerFullscreenCoachView.PHASE_LANDSCAPE_SWIPE);
                 return;
             }
-        } else if (!prefs.getBoolean(PREF_GUIDE_EDGE, false)) {
-            showGuide(PlayerVisualGuideView.TYPE_EDGE_SWIPE, false);
-            return;
         }
         resumeAfterTutorial();
     }
@@ -1967,7 +2029,8 @@ final class PlayerOverlay extends FrameLayout {
         } else {
             prefs.edit().putBoolean(PREF_GUIDE_LANDSCAPE, true).apply();
         }
-        scheduleGuideCheck(280L);
+        // Next frame: avoid mutating the view tree while the old coach handles its touch.
+        postTutorialSync();
     }
 
     private void showGuide(int type, boolean landscape) {
@@ -1996,7 +2059,7 @@ final class PlayerOverlay extends FrameLayout {
         } else {
             prefs.edit().putBoolean(PREF_GUIDE_EDGE, true).apply();
         }
-        scheduleGuideCheck(280L);
+        postTutorialSync();
     }
 
     private void discardActiveGuide(boolean markSeen) {
@@ -2355,6 +2418,8 @@ final class PlayerOverlay extends FrameLayout {
         Log.d(TAG, "enter fs");
         animatePortraitStageTo(1.0f);
         performHapticFeedback(4);
+        // Show the fullscreen tutorial right away, before the user can swipe back.
+        syncTutorialForState();
     }
 
     private void exitPortraitFullscreen() {
@@ -2638,7 +2703,7 @@ final class PlayerOverlay extends FrameLayout {
         scheduleBackdropCaptureResume(120L);
         updateSideLyingToggle();
         applyPlayButtonState(this.engine.isPlaying());
-        scheduleGuideCheck(full ? 360L : 240L);
+        syncTutorialForState();
     }
 
     private void enterLandscape() {
@@ -4598,7 +4663,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         this.pipMode = false;
         layoutStage();
-        scheduleGuideCheck(380L);
+        postTutorialSync();
         this.contentHost.setVisibility((this.portraitFullscreen || this.landscapeStage) ? 8 : 0);
         this.bottomPanel.setVisibility(this.controlsVisible ? 0 : 8);
         this.playButton.setVisibility(0);
