@@ -2296,23 +2296,27 @@ final class FeedView extends FrameLayout {
 
     void onActivityPaused() {
         this.activityPausedAt = SystemClock.elapsedRealtime();
+        Log.i(TAG, "activity paused at=" + this.activityPausedAt);
     }
 
     /** App resumed from background: refresh a stale feed if it is still resting at the top. */
     void onActivityResumed() {
         long pausedAt = this.activityPausedAt;
         this.activityPausedAt = 0L;
-        if (pausedAt <= 0L) {
+        long now = SystemClock.elapsedRealtime();
+        long away = pausedAt <= 0L ? -1L : now - pausedAt;
+        boolean atTop = this.items.isEmpty() || isGridAtTop();
+        long sinceLoad = this.lastFeedLoadAt <= 0L ? -1L : now - this.lastFeedLoadAt;
+        Log.i(TAG, "activity resumed away=" + away + " paused=" + this.feedPaused
+            + " search=" + this.searchOpen + " immersive=" + this.immersiveMode
+            + " atTop=" + atTop + " sinceLoad=" + sinceLoad);
+        if (pausedAt <= 0L || away < 30000L || this.feedPaused || this.searchOpen || this.immersiveMode) {
             return;
         }
-        long away = SystemClock.elapsedRealtime() - pausedAt;
-        if (away < 30000L || this.feedPaused || this.searchOpen || this.immersiveMode) {
+        if (!atTop) {
             return;
         }
-        if (!this.items.isEmpty() && !isGridAtTop()) {
-            return;
-        }
-        if (this.lastFeedLoadAt > 0L && SystemClock.elapsedRealtime() - this.lastFeedLoadAt < 30000L) {
+        if (sinceLoad >= 0L && sinceLoad < 30000L) {
             return;
         }
         this.pendingRefreshReason = REFRESH_AUTO_BACK;
