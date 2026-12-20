@@ -146,6 +146,7 @@ final class ProviderClient {
         JSONObject env = new JSONObject();
         JSONObject extraHeaders = new JSONObject();
         JSONArray caps = new JSONArray();
+        boolean jsonMode;
 
         boolean hasKey() {
             return apiKey != null && !apiKey.trim().isEmpty();
@@ -382,6 +383,7 @@ final class ProviderClient {
                 body.put("stream_options", new JSONObject().put("include_usage", true));
             }
             if (temperature > 0) body.put("temperature", temperature);
+            if (cfg.jsonMode) body.put("response_format", new JSONObject().put("type", "json_object"));
             if (tools != null && tools.length() > 0) {
                 body.put("tools", tools);
                 body.put("tool_choice", "auto");
@@ -1033,7 +1035,7 @@ final class ProviderClient {
                 String contentType = response.header("Content-Type", "");
                 boolean eventStream = contentType != null && contentType.toLowerCase(Locale.ROOT).contains("text/event-stream");
                 boolean interactions = "google-interactions".equals(cfg.protocol);
-                if ((stream || interactions) && eventStream) {
+                if (eventStream) {
                     readStream(cfg.protocol, rbBody, listener, result, started);
                 } else if (stream || interactions) {
                     String raw = rbBody.string();

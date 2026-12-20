@@ -161,6 +161,9 @@ final class FishView extends FrameLayout {
     // Fold keys: "r:<turn>" top-level reply, "t:<turn>" thinking/tool section,
     // and plain error step ids. Replies are auto-folded per latest turn.
     private final Set<String> expanded = new HashSet<>();
+    // Fold keys that already received their desktop-style default-open pass, so
+    // manually collapsing a generated reply / running process group sticks.
+    private final Set<String> autoOpened = new HashSet<>();
     private final LruCache<String, Bitmap> bitmaps = new LruCache<>(24);
     private View welcomeView;
     private TextView waitingView;
@@ -168,11 +171,12 @@ final class FishView extends FrameLayout {
     private String latestReplyAnchor = "";
     private boolean historyOpen;
     private boolean stick = true;
-    private boolean renderScheduled;
-    private boolean destroyed;
+    private volatile boolean renderScheduled;
+    private volatile boolean destroyed;
     private AgentModels.Chat historySnapshotChat;
     private String deleteConfirmId = "";
     private Runnable deleteConfirmReset;
+    private boolean sidebarAutoSelectSuppressed;
 
     // ---- video card markdown (```video ... ```) ----
     private static final Pattern BVID_PATTERN = Pattern.compile("BV[0-9A-Za-z]{10}");
@@ -202,6 +206,8 @@ final class FishView extends FrameLayout {
         final List<AgentModels.Step> steps = new ArrayList<>();
         double turnCost;
         long turnMs;
+        boolean running;
+        boolean sidebar;
     }
 
     /** Small filled circle used for header / fold status dots. */
@@ -243,7 +249,7 @@ final class FishView extends FrameLayout {
         this.headerHeight = this.topInset + dp(52);
         this.navBarHeight = navBar();
         this.drawerCollapsedHeight = dp(20) + dp(2) + dp(64) + dp(14) + navBarHeight;
-        this.engine = new AgentEngine(context, cookies, api, extras);
+        this.engine = AgentEngine.get(context, cookies, api, extras);
         this.engine.setListener(new AgentEngine.Listener() {
             @Override
             public void onAgentChanged() {
@@ -261,6 +267,16 @@ final class FishView extends FrameLayout {
                     @Override
                     public void run() {
                         if (!destroyed) Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+
+            @Override
+            public void onSidebarHistory(final String chatId) {
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        maybeAutoSelectSidebarChat(chatId);
                     }
                 });
             }
@@ -921,6 +937,7 @@ final class FishView extends FrameLayout {
         hideKeyboard();
         composer.setText("");
         if (drawerExpanded) setDrawerExpanded(false, false);
+        sidebarAutoSelectSuppressed = true;
         engine.newChat();
         stick = true;
         scheduleRender();
@@ -1422,6 +1439,7 @@ final class FishView extends FrameLayout {
                     Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
                     return;
                 }
+                sidebarAutoSelectSuppressed = true;
                 engine.newChat();
                 stick = true;
                 closeHistory();
@@ -1687,6 +1705,7 @@ final class FishView extends FrameLayout {
             renderedChatId = snap.chatId;
             rows.clear();
             expanded.clear();
+            autoOpened.clear();
             latestReplyAnchor = "";
             latestUserAnchor = "";
             welcomeView = null;
@@ -1694,11 +1713,47 @@ final class FishView extends FrameLayout {
             threadStack.removeAllViews();
             stick = true;
         }
+        updateComposerPlaceholder(snap);
+        if (!snap.chatId.isEmpty() && engine.storeRef().get(snap.chatId) != null) {
+            sidebarAutoSelectSuppressed = false;
+        }
         updateHeader(snap);
         updateComposerButton();
         prefetchVideoCards(snap.steps);
         renderSteps(snap);
         if (drawerExpanded) renderDrawerHistory(snap);
+        if (historyOpen) renderHistory(snap);
+    }
+
+    private boolean isSidebarChatId(String chatId) {
+        return chatId != null && chatId.startsWith("sidebar-");
+    }
+
+    /**
+     * Desktop AgentDev keeps following a sidebar history entry while the chat
+     * page sits on a fresh unsaved conversation: the newly generated sidebar
+     * entry is selected automatically and then streams its additions live.
+     */
+    private void maybeAutoSelectSidebarChat(String chatId) {
+        if (destroyed || !isSidebarChatId(chatId)) return;
+        if (getVisibility() != VISIBLE || !isShown()) return;
+        if (sidebarAutoSelectSuppressed) return;
+        if (engine.isBusy() || historyOpen) return;
+        if (composer != null && composer.getText().length() > 0) return;
+        AgentModels.Snapshot snap = engine.snapshot();
+        if (snap == null || engine.storeRef().get(snap.chatId) != null) return;
+        if (engine.storeRef().get(chatId) == null) return;
+        engine.selectChat(chatId);
+        stick = true;
+        scheduleRender();
+    }
+
+    private void updateComposerPlaceholder(AgentModels.Snapshot snap) {
+        if (composer == null) return;
+        String hint = snap != null && isSidebarChatId(snap.chatId)
+            ? "随时插话：补充修改要求或提问，Agent 会继续回应并更新速览…"
+            : "给 AI 发消息…";
+        if (!hint.equals(composer.getHint())) composer.setHint(hint);
     }
 
     private void updateHeader(AgentModels.Snapshot snap) {
@@ -1720,30 +1775,54 @@ final class FishView extends FrameLayout {
             return;
         }
         applyState(false);
-        List<RenderItem> items = buildRenderItems(steps);
-        String latestUser = "";
-        String latestAnchor = "";
+        boolean sidebarTrace = isSidebarTrace(steps);
+        List<RenderItem> items = sidebarTrace ? buildSidebarRenderItems(steps) : buildRenderItems(steps);
+        if (!sidebarTrace) {
+            String latestUser = "";
+            String latestAnchor = "";
+            for (RenderItem item : items) {
+                if ("user".equals(item.kind)) {
+                    latestUser = item.anchor;
+                    latestAnchor = "";
+                }
+                if ("reply".equals(item.kind) && (latestUser.isEmpty() || latestUser.equals(item.anchor))) {
+                    latestAnchor = item.anchor;
+                }
+            }
+            if (!latestUser.equals(latestUserAnchor)) {
+                latestUserAnchor = latestUser;
+                Iterator<String> expandedIterator = expanded.iterator();
+                while (expandedIterator.hasNext()) {
+                    String key = expandedIterator.next();
+                    if (key != null && (key.startsWith("r:") || key.startsWith("t:"))) expandedIterator.remove();
+                }
+                latestReplyAnchor = "";
+            }
+            if (!latestAnchor.isEmpty() && !latestAnchor.equals(latestReplyAnchor)) {
+                expanded.add("r:" + latestAnchor);
+                latestReplyAnchor = latestAnchor;
+            }
+        } else {
+            // Desktop sidebar transcript: "Agent 初稿" / "Agent 定稿" and the latest
+            // assistant reply open by default, and a running process group opens itself.
+            String latestReply = "";
+            for (RenderItem item : items) {
+                if ("reply".equals(item.kind)) latestReply = item.anchor;
+            }
+            for (RenderItem item : items) {
+                if ("reply".equals(item.kind) && item.step != null) {
+                    String title = item.step.title == null ? "" : item.step.title;
+                    boolean generated = "Agent 初稿".equals(title) || "Agent 定稿".equals(title);
+                    if (generated || item.anchor.equals(latestReply)) {
+                        if (autoOpened.add("r:" + item.anchor)) expanded.add("r:" + item.anchor);
+                    }
+                }
+            }
+        }
         for (RenderItem item : items) {
-            if ("user".equals(item.kind)) {
-                latestUser = item.anchor;
-                latestAnchor = "";
+            if ("trace".equals(item.kind) && item.running) {
+                if (autoOpened.add("t:" + item.anchor)) expanded.add("t:" + item.anchor);
             }
-            if ("reply".equals(item.kind) && (latestUser.isEmpty() || latestUser.equals(item.anchor))) {
-                latestAnchor = item.anchor;
-            }
-        }
-        if (!latestUser.equals(latestUserAnchor)) {
-            latestUserAnchor = latestUser;
-            Iterator<String> expandedIterator = expanded.iterator();
-            while (expandedIterator.hasNext()) {
-                String key = expandedIterator.next();
-                if (key != null && (key.startsWith("r:") || key.startsWith("t:"))) expandedIterator.remove();
-            }
-            latestReplyAnchor = "";
-        }
-        if (!latestAnchor.isEmpty() && !latestAnchor.equals(latestReplyAnchor)) {
-            expanded.add("r:" + latestAnchor);
-            latestReplyAnchor = latestAnchor;
         }
         boolean orderOk = true;
         int expected = 0;
@@ -1751,7 +1830,7 @@ final class FishView extends FrameLayout {
         for (int i = 0; i < items.size(); i += 1) {
             RenderItem item = items.get(i);
             alive.add(item.key);
-            boolean replyOpen = "reply".equals(item.kind) && expanded.contains("r:" + item.anchor);
+            boolean replyOpen = ("reply".equals(item.kind) || "prompt".equals(item.kind)) && expanded.contains("r:" + item.anchor);
             boolean traceOpen = "trace".equals(item.kind) && expanded.contains("t:" + item.anchor);
             String signature = itemSignature(item, replyOpen, traceOpen);
             RowHolder holder = rows.get(item.key);
@@ -1859,6 +1938,95 @@ final class FishView extends FrameLayout {
         return items;
     }
 
+    private boolean isSidebarTrace(List<AgentModels.Step> steps) {
+        if (steps == null) return false;
+        for (AgentModels.Step step : steps) {
+            if (step != null && step.id != null && step.id.startsWith("side-")) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Desktop AgentTrace transcript layout: prompt / user / assistant rows are
+     * standalone blocks and consecutive thinking / tool rows fold into one
+     * "思考与工具调用" process group.
+     */
+    private List<RenderItem> buildSidebarRenderItems(List<AgentModels.Step> steps) {
+        List<RenderItem> items = new ArrayList<>();
+        List<AgentModels.Step> pending = new ArrayList<>();
+        int index = 0;
+        for (AgentModels.Step step : steps) {
+            index += 1;
+            if (step == null) continue;
+            String kind = step.kind == null ? "" : step.kind;
+            String stepId = step.id == null || step.id.isEmpty() ? "step-" + index : step.id;
+            if ("user".equals(kind)) {
+                flushSidebarProcess(items, pending);
+                RenderItem item = new RenderItem();
+                item.kind = "user";
+                item.key = "user:" + stepId;
+                item.anchor = stepId;
+                item.step = step;
+                item.sidebar = true;
+                items.add(item);
+            } else if ("error".equals(kind)) {
+                flushSidebarProcess(items, pending);
+                RenderItem item = new RenderItem();
+                item.kind = "error";
+                item.key = "error:" + stepId;
+                item.anchor = "err:" + stepId;
+                item.step = step;
+                item.sidebar = true;
+                items.add(item);
+            } else if ("assistant".equals(kind)) {
+                flushSidebarProcess(items, pending);
+                RenderItem item = new RenderItem();
+                item.kind = "reply";
+                item.key = "reply:" + stepId;
+                item.anchor = stepId;
+                item.step = step;
+                item.steps.add(step);
+                item.sidebar = true;
+                item.turnMs = step.ms;
+                item.turnCost = step.costCny;
+                items.add(item);
+            } else if ("prompt".equals(kind)) {
+                flushSidebarProcess(items, pending);
+                RenderItem item = new RenderItem();
+                item.kind = "prompt";
+                item.key = "prompt:" + stepId;
+                item.anchor = stepId;
+                item.step = step;
+                item.sidebar = true;
+                items.add(item);
+            } else {
+                pending.add(step);
+            }
+        }
+        flushSidebarProcess(items, pending);
+        return items;
+    }
+
+    private void flushSidebarProcess(List<RenderItem> items, List<AgentModels.Step> pending) {
+        if (pending.isEmpty()) return;
+        String firstId = pending.get(0).id == null || pending.get(0).id.isEmpty()
+            ? "process-" + items.size() : pending.get(0).id;
+        RenderItem trace = new RenderItem();
+        trace.kind = "trace";
+        trace.key = "trace:" + firstId + ":" + items.size();
+        trace.anchor = firstId + ":" + items.size();
+        trace.sidebar = true;
+        for (AgentModels.Step step : pending) {
+            if (step == null) continue;
+            trace.steps.add(step);
+            trace.turnCost += step.costCny;
+            trace.turnMs += step.ms;
+            if ("running".equals(step.state)) trace.running = true;
+        }
+        pending.clear();
+        if (!trace.steps.isEmpty()) items.add(trace);
+    }
+
     private void flushTurn(List<RenderItem> items, String anchor, List<AgentModels.Step> turn) {
         if (turn.isEmpty()) return;
         int finalIndex = -1;
@@ -1890,6 +2058,12 @@ final class FishView extends FrameLayout {
             trace.steps.addAll(traceSteps);
             trace.turnCost = turnCost;
             trace.turnMs = turnMs;
+            for (AgentModels.Step step : traceSteps) {
+                if (step != null && "running".equals(step.state)) {
+                    trace.running = true;
+                    break;
+                }
+            }
             items.add(trace);
         }
         if (finalIndex >= 0 && turn.get(finalIndex) != null) {
@@ -1910,6 +2084,7 @@ final class FishView extends FrameLayout {
         if ("user".equals(item.kind)) return buildUserRow(item.step);
         if ("error".equals(item.kind)) return buildErrorRow(item.step);
         if ("trace".equals(item.kind)) return buildTraceBlock(item, traceOpen);
+        if ("prompt".equals(item.kind)) return buildPromptRow(item.step, replyOpen);
         return buildReplyBox(item, replyOpen);
     }
 
@@ -1941,6 +2116,8 @@ final class FishView extends FrameLayout {
         if ("user".equals(item.kind) || "error".equals(item.kind)) {
             if ("error".equals(item.kind)) out.append('|').append(expanded.contains(item.step.id));
             out.append('|').append(stepSignature(item.step, false));
+        } else if ("prompt".equals(item.kind)) {
+            out.append('|').append(replyOpen).append('|').append(stepSignature(item.step, false));
         } else if ("trace".equals(item.kind)) {
             out.append('|').append(traceOpen);
             for (AgentModels.Step step : item.steps) {
@@ -1966,7 +2143,7 @@ final class FishView extends FrameLayout {
     }
 
     private String waitingText(String note) {
-        return "思考和工具调用 · " + (note == null || note.isEmpty() ? "正在思考…" : note);
+        return "思考与工具调用 · " + (note == null || note.isEmpty() ? "正在思考…" : note);
     }
 
     private TextView buildWaitingFooter(String note) {
@@ -2117,6 +2294,134 @@ final class FishView extends FrameLayout {
         return view;
     }
 
+    private static int alphaColor(int color, float alpha) {
+        int a = Math.round(255f * Math.max(0f, Math.min(1f, alpha)));
+        return (color & 0x00FFFFFF) | (a << 24);
+    }
+
+    private void applyTextLineHeight(TextView view, float sp, float multiplier) {
+        if (view == null) return;
+        float sizePx = sp * context.getResources().getDisplayMetrics().scaledDensity;
+        Paint.FontMetrics fm = view.getPaint().getFontMetrics();
+        float natural = fm.descent - fm.ascent;
+        float target = sizePx * multiplier;
+        view.setLineSpacing(Math.max(0f, target - natural), 1.0f);
+    }
+
+    /** Sidebar prompt stage row (初稿提示词 / 定稿提示词 / 追加提示词), mirroring desktop PromptStepRow. */
+    private LinearLayout buildPromptRow(final AgentModels.Step step, boolean open) {
+        final String stepId = step.id == null ? "" : step.id;
+        final String foldKey = "r:" + stepId;
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int fill = NativeTheme.isDark(context) ? 0xFF17191F : 0xFFF9FAFC;
+        box.setBackground(cardDrawable(fill, dp(12), NativeTheme.hairline(context), dp(0.8f)));
+        box.setClipToOutline(true);
+
+        String text = step.thinking != null && !step.thinking.isEmpty()
+            ? step.thinking : (step.detail == null ? "" : step.detail);
+        String trimmed = text == null ? "" : text.trim();
+        String title = step.title == null || step.title.trim().isEmpty() ? "输入提示词" : step.title.trim();
+        String meta = step.meta == null ? "" : step.meta.trim();
+        if (meta.isEmpty()) meta = trimmed.length() + " 字符";
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(10), dp(10), dp(10));
+        header.setClickable(true);
+        header.setContentDescription(title);
+        header.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Haptics.tap(view);
+                stick = false;
+                if (expanded.contains(foldKey)) expanded.remove(foldKey);
+                else expanded.add(foldKey);
+                scheduleRender();
+            }
+        });
+
+        DotView dot = new DotView(context, 3.5f);
+        dot.setDotColor(accentText());
+        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(14), dp(20));
+        header.addView(dot, dotParams);
+
+        TextView titleView = new TextView(context);
+        titleView.setText(title);
+        titleView.setTextColor(NativeTheme.foreground(context));
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        titleView.setTypeface(NativeTheme.titleTypeface());
+        titleView.setSingleLine(true);
+        header.addView(titleView, new LinearLayout.LayoutParams(-2, -2));
+
+        int success = NativeTheme.isDark(context) ? 0xFF6AD3A2 : 0xFF2C8B62;
+        TextView badge = new TextView(context);
+        badge.setText("已输入");
+        badge.setTextColor(success);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        badge.setTypeface(NativeTheme.titleTypeface());
+        badge.setSingleLine(true);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(NativeTheme.rounded(alphaColor(success, 0.13f), dp(999)));
+        badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(-2, -2);
+        badgeParams.leftMargin = dp(6);
+        header.addView(badge, badgeParams);
+
+        if (!open) {
+            TextView preview = new TextView(context);
+            String previewText = step.detail != null && !step.detail.trim().isEmpty()
+                ? step.detail : AgentModels.clip(trimmed, 180);
+            preview.setText(previewText == null ? "" : previewText.replaceAll("\\s+", " ").trim());
+            preview.setTextColor(NativeTheme.tertiary(context));
+            preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            preview.setTypeface(NativeTheme.bodyTypeface());
+            preview.setSingleLine(true);
+            preview.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            previewParams.leftMargin = dp(8);
+            header.addView(preview, previewParams);
+        } else {
+            header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
+        }
+
+        TextView metaView = new TextView(context);
+        metaView.setText(meta);
+        metaView.setTextColor(NativeTheme.tertiary(context));
+        metaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        metaView.setTypeface(NativeTheme.bodyTypeface());
+        metaView.setSingleLine(true);
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(-2, -2);
+        metaParams.leftMargin = dp(6);
+        header.addView(metaView, metaParams);
+
+        ImageView arrow = chevronIcon(open);
+        LinearLayout.LayoutParams arrowParams = new LinearLayout.LayoutParams(dp(14), dp(14));
+        arrowParams.leftMargin = dp(4);
+        header.addView(arrow, arrowParams);
+        box.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        if (open) {
+            View divider = new View(context);
+            divider.setBackgroundColor(NativeTheme.hairline(context));
+            box.addView(divider, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f))));
+            TextView body = new TextView(context);
+            body.setText(trimmed.isEmpty() ? "（空提示词）" : trimmed);
+            body.setTextColor(NativeTheme.secondary(context));
+            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            body.setTypeface(NativeTheme.bodyTypeface());
+            applyTextLineHeight(body, 12.5f, 1.75f);
+            body.setPadding(dp(13), dp(10), dp(13), dp(13));
+            body.setTextIsSelectable(true);
+            box.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        }
+        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(-1, -2);
+        boxParams.bottomMargin = dp(8);
+        box.setLayoutParams(boxParams);
+        return box;
+    }
+
     private LinearLayout buildTraceBlock(final RenderItem item, boolean open) {
         LinearLayout box = new LinearLayout(context);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -2138,12 +2443,15 @@ final class FishView extends FrameLayout {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), dp(10), dp(10), dp(10));
         header.setClickable(true);
-        header.setContentDescription("思考和工具调用");
+        header.setContentDescription("思考与工具调用");
         header.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View view) {
                 Haptics.tap(view);
-                toggleFold(foldKey);
+                stick = false;
+                if (expanded.contains(foldKey)) expanded.remove(foldKey);
+                else expanded.add(foldKey);
+                scheduleRender();
             }
         });
 
@@ -2155,7 +2463,7 @@ final class FishView extends FrameLayout {
         header.addView(spark, sparkParams);
 
         TextView title = new TextView(context);
-        title.setText("思考和工具调用");
+        title.setText("思考与工具调用");
         title.setTextColor(NativeTheme.isDark(context) ? 0xFFE8EAEE : 0xFF2A2D33);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         title.setTypeface(NativeTheme.titleTypeface());
@@ -2238,8 +2546,11 @@ final class FishView extends FrameLayout {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), dp(11), dp(10), dp(11));
+        final String replyTitle = item.sidebar && finalReply != null
+            && finalReply.title != null && !finalReply.title.trim().isEmpty()
+            ? finalReply.title.trim() : "回复";
         header.setClickable(true);
-        header.setContentDescription("回复");
+        header.setContentDescription(replyTitle);
         header.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -2249,7 +2560,7 @@ final class FishView extends FrameLayout {
         });
 
         TextView name = new TextView(context);
-        name.setText("回复");
+        name.setText(replyTitle);
         name.setTextColor(NativeTheme.foreground(context));
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         name.setTypeface(NativeTheme.titleTypeface());
@@ -2515,7 +2826,7 @@ final class FishView extends FrameLayout {
                         toggleFold("t:" + item.anchor);
                     }
                 });
-                traceHeader.addView(headerText("思考和工具调用", 12f,
+                traceHeader.addView(headerText("思考与工具调用", 12f,
                     NativeTheme.secondary(context), true));
                 TextView count = headerText(traceSteps.size() + " 项", 11f,
                     NativeTheme.tertiary(context), false);

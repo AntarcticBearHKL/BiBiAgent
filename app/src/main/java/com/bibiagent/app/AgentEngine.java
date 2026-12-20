@@ -14,6 +14,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -32,6 +33,9 @@ final class AgentEngine {
         void onChatsChanged();
 
         void onToast(String message, boolean error);
+
+        default void onSidebarHistory(String chatId) {
+        }
     }
 
     private static final ExecutorService SHARED_TOOL_POOL = Executors.newFixedThreadPool(6, new ThreadFactory() {
@@ -63,16 +67,24 @@ final class AgentEngine {
     private boolean busy;
     private AtomicBoolean cancelFlag;
     private volatile AgentLlm.AskHandle askHandle;
-    private Listener listener;
+    private final List<Listener> listeners = new CopyOnWriteArrayList<>();
+    private final SidebarAiService sidebar;
+    private static AgentEngine shared;
 
-    AgentEngine(Context context, CookieStore cookies, BiliApi api, BiliExtras extras) {
+    static synchronized AgentEngine get(Context context, CookieStore cookies, BiliApi api, BiliExtras extras) {
+        if (shared == null) shared = new AgentEngine(context, cookies, api, extras);
+        return shared;
+    }
+
+    private AgentEngine(Context context, CookieStore cookies, BiliApi api, BiliExtras extras) {
         AgentAssets.init(context);
         this.context = context.getApplicationContext();
         ProviderStore.init(this.context);
         this.prefs = this.context.getSharedPreferences("bibiagent_native_ui", 0);
-        this.store = new AgentStore(this.context);
+        this.store = AgentStore.get(this.context);
         this.store.load();
         this.toolkit = new AgentToolkit(this.context, store, cookies, api, extras);
+        this.sidebar = new SidebarAiService(this, this.context, this.store, this.toolkit);
         AgentModels.Chat chosen = null;
         String cur = store.currentId();
         if (cur != null && !cur.isEmpty()) chosen = store.get(cur);
@@ -88,23 +100,55 @@ final class AgentEngine {
         this.current = chosen;
     }
 
+    SidebarAiService sidebar() {
+        return sidebar;
+    }
+
+    AgentStore storeRef() {
+        return store;
+    }
+
+    Context engineContext() {
+        return context;
+    }
+
+    void addListener(Listener listener) {
+        if (listener != null && !listeners.contains(listener)) listeners.add(listener);
+    }
+
+    void removeListener(Listener listener) {
+        listeners.remove(listener);
+    }
+
     void setListener(Listener listener) {
-        this.listener = listener;
+        listeners.clear();
+        if (listener != null) listeners.add(listener);
     }
 
     private void notifyChanged() {
-        Listener l = listener;
-        if (l != null) l.onAgentChanged();
+        for (Listener l : listeners) {
+            if (l != null) l.onAgentChanged();
+        }
     }
 
     private void notifyChatsChanged() {
-        Listener l = listener;
-        if (l != null) l.onChatsChanged();
+        for (Listener l : listeners) {
+            if (l != null) l.onChatsChanged();
+        }
+    }
+
+    void notifySidebarHistoryChanged(String chatId) {
+        notifyChanged();
+        notifyChatsChanged();
+        for (Listener l : listeners) {
+            if (l != null) l.onSidebarHistory(chatId);
+        }
     }
 
     private void toast(String message, boolean error) {
-        Listener l = listener;
-        if (l != null) l.onToast(message, error);
+        for (Listener l : listeners) {
+            if (l != null) l.onToast(message, error);
+        }
     }
 
     // ------------------------------------------------------------ chat state
@@ -122,17 +166,30 @@ final class AgentEngine {
         return chat;
     }
 
-    private static void prepareLoadedChat(AgentModels.Chat chat) {
+    private void prepareLoadedChat(AgentModels.Chat chat) {
         chat.busy = false;
         chat.state = "idle";
         chat.note = "等你说话。";
-        for (int i = 0; i < chat.steps.size(); i += 1) {
-            AgentModels.Step step = chat.steps.get(i);
-            if (step != null && "running".equals(step.state)) {
-                AgentModels.Step copy = step.copy();
-                copy.state = "skipped";
-                if ("等待工具返回…".equals(copy.detail)) copy.detail = "上次运行已中断";
-                chat.steps.set(i, copy);
+        if (chat.id != null && chat.id.startsWith("sidebar-")) {
+            chat.systemPrompt = "";
+            if (sidebar != null && sidebar.prepareSavedHistory(chat)) {
+                store.saveFromSidebar(chat);
+            }
+            // Live sidebar loops keep updating their own running rows; only
+            // mark rows stale when no loop owns this video right now.
+            String bvid = chat.openedBvid != null && !chat.openedBvid.trim().isEmpty()
+                ? chat.openedBvid.trim() : chat.id.substring("sidebar-".length());
+            if (sidebar != null && sidebar.isLoopActive(bvid)) return;
+        }
+        synchronized (store) {
+            for (int i = 0; i < chat.steps.size(); i += 1) {
+                AgentModels.Step step = chat.steps.get(i);
+                if (step != null && "running".equals(step.state)) {
+                    AgentModels.Step copy = step.copy();
+                    copy.state = "skipped";
+                    if ("等待工具返回…".equals(copy.detail)) copy.detail = "上次运行已中断";
+                    chat.steps.set(i, copy);
+                }
             }
         }
     }
@@ -151,18 +208,20 @@ final class AgentEngine {
             AgentModels.Chat chat = current;
             AgentModels.Snapshot snap = new AgentModels.Snapshot();
             if (chat == null) return snap;
-            snap.chatId = chat.id == null ? "" : chat.id;
-            snap.title = chat.title == null ? "" : chat.title;
-            snap.model = chat.model == null || chat.model.isEmpty() ? configuredModel() : chat.model;
-            snap.note = chat.note == null ? "" : chat.note;
-            snap.state = chat.state == null ? "idle" : chat.state;
-            snap.busy = busy || chat.busy;
-            snap.tokensIn = chat.tokensIn;
-            snap.tokensOut = chat.tokensOut;
-            snap.tokensCached = chat.tokensCached;
-            snap.costCny = chat.costCny;
-            snap.modelMs = chat.modelMs;
-            snap.steps = new ArrayList<>(chat.steps);
+            synchronized (store) {
+                snap.chatId = chat.id == null ? "" : chat.id;
+                snap.title = chat.title == null ? "" : chat.title;
+                snap.model = chat.model == null || chat.model.isEmpty() ? configuredModel() : chat.model;
+                snap.note = chat.note == null ? "" : chat.note;
+                snap.state = chat.state == null ? "idle" : chat.state;
+                snap.busy = busy || chat.busy;
+                snap.tokensIn = chat.tokensIn;
+                snap.tokensOut = chat.tokensOut;
+                snap.tokensCached = chat.tokensCached;
+                snap.costCny = chat.costCny;
+                snap.modelMs = chat.modelMs;
+                snap.steps = new ArrayList<>(chat.steps);
+            }
             return snap;
         }
     }
@@ -194,6 +253,17 @@ final class AgentEngine {
     void send(String rawText) {
         String text = rawText == null ? "" : rawText.trim();
         if (text.isEmpty()) return;
+        final AgentModels.Chat sidebarChat = current;
+        if (sidebarChat != null && sidebarChat.id != null && sidebarChat.id.startsWith("sidebar-")) {
+            String bvid = sidebarChat.openedBvid != null && !sidebarChat.openedBvid.trim().isEmpty()
+                ? sidebarChat.openedBvid.trim() : sidebarChat.id.substring("sidebar-".length());
+            try {
+                sidebar.say(bvid, text);
+            } catch (Throwable error) {
+                toast(messageOf(error), true);
+            }
+            return;
+        }
         final AgentModels.Chat chat;
         final AtomicBoolean cancel;
         synchronized (lock) {
@@ -347,7 +417,13 @@ final class AgentEngine {
 
     void destroy() {
         cancel();
-        worker.shutdownNow();
+    }
+
+    static synchronized void resetForTests() {
+        if (shared != null) {
+            shared.cancel();
+            shared = null;
+        }
     }
 
     // ------------------------------------------------------------ chat loop

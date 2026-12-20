@@ -25,6 +25,13 @@ final class AgentStore {
     private String currentId = "";
     private boolean loaded;
 
+    private static AgentStore shared;
+
+    static synchronized AgentStore get(Context context) {
+        if (shared == null) shared = new AgentStore(context);
+        return shared;
+    }
+
     AgentStore(Context context) {
         this.context = context.getApplicationContext();
         this.root = new File(this.context.getFilesDir(), "agent");
@@ -77,6 +84,7 @@ final class AgentStore {
         chat.clipCount = obj.optInt("clip_count", 0);
         chat.messages = obj.optJSONArray("messages");
         chat.messages = chat.messages == null ? new JSONArray() : chat.messages;
+        chat.sidebarBundle = obj.optJSONObject("sidebar_bundle");
         JSONArray steps = obj.optJSONArray("steps");
         if (steps != null) {
             for (int i = 0; i < steps.length(); i += 1) {
@@ -125,6 +133,9 @@ final class AgentStore {
                 }
             }
             out.put("steps", steps);
+            if (chat.sidebarBundle != null) {
+                out.put("sidebar_bundle", new JSONObject(chat.sidebarBundle.toString()));
+            }
         } catch (Throwable ignored) {
         }
         return out;
@@ -162,6 +173,25 @@ final class AgentStore {
         if (!replaced) chats.add(chat);
         sortChats();
         currentId = chat.id;
+        writeStore();
+    }
+
+    /** Persist a chat updated by the AI sidebar without hijacking the active chat slot. */
+    synchronized void saveFromSidebar(AgentModels.Chat chat) {
+        if (chat == null || chat.id.isEmpty()) return;
+        long now = System.currentTimeMillis() / 1000L;
+        if (chat.createdAt <= 0) chat.createdAt = now;
+        chat.updatedAt = now;
+        boolean replaced = false;
+        for (int i = 0; i < chats.size(); i += 1) {
+            if (chat.id.equals(chats.get(i).id)) {
+                chats.set(i, chat);
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) chats.add(chat);
+        sortChats();
         writeStore();
     }
 

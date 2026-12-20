@@ -153,6 +153,39 @@ final class AgentLlm {
         return ask;
     }
 
+    AgentModels.Ask askRaw(ProviderStore.Config config, JSONArray messages, JSONArray tools,
+                           int maxTokens, double temperature) throws Exception {
+        return askRaw(config, messages, tools, maxTokens, temperature, false);
+    }
+
+    /** Generic non-streaming model call used by the AI sidebar (prompt or tool loop). */
+    AgentModels.Ask askRaw(ProviderStore.Config config, JSONArray messages, JSONArray tools,
+                           int maxTokens, double temperature, boolean jsonMode) throws Exception {
+        if (config == null || !config.usable()) {
+            throw new IOException("还没有配置模型 API Key，先在 Agent 设置里填写");
+        }
+        ProviderClient.CallConfig cfg = ProviderClient.fromStore(config);
+        cfg.retries = 0; // sidebar retry loop lives in SidebarAiService.
+        cfg.jsonMode = jsonMode;
+        if (cfg.modelId == null || cfg.modelId.trim().isEmpty()) {
+            throw new IOException("缺少模型 ID");
+        }
+        ProviderClient.Result result = ProviderClient.generate(cfg, messages, tools,
+            Math.max(64, maxTokens), false, null, null, null, temperatureFor(config, temperature));
+        if (!result.ok && !result.aborted && cfg.jsonMode && result.error != null
+            && (result.error.status == 400 || result.error.status == 422)) {
+            // Some OpenAI-compatible relays reject response_format; retry as plain chat.
+            cfg.jsonMode = false;
+            result = ProviderClient.generate(cfg, messages, tools,
+                Math.max(64, maxTokens), false, null, null, null, temperatureFor(config, temperature));
+        }
+        if (result.aborted) throw new CancelledException("已取消");
+        if (!result.ok) throw toException(result.error, config.timeoutSec);
+        AgentModels.Ask ask = fromResult(config, result);
+        ask.response = result.text == null ? "" : result.text;
+        return ask;
+    }
+
     private static double temperatureFor(ProviderStore.Config config, double requested) {
         if (config == null) return 0d;
         String pid = config.providerId == null ? "" : config.providerId.toLowerCase(java.util.Locale.ROOT);

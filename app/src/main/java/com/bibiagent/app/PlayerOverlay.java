@@ -147,6 +147,8 @@ final class PlayerOverlay extends FrameLayout {
     private EpisodesView episodesView;
     private boolean errorMode;
     private final BiliExtras extras;
+    private AgentEngine agentEngine;
+    private long aiPositionMs;
     private boolean fastClose;
     private boolean firstFrameRendered;
     private boolean forcePlayRefresh;
@@ -409,6 +411,10 @@ final class PlayerOverlay extends FrameLayout {
         this.cookies = cookies;
         this.extras = new BiliExtras(cookies, api);
         this.item = item;
+        this.agentEngine = AgentEngine.get(context, cookies, api, this.extras);
+        if (item != null && item.bvid != null && !item.bvid.trim().isEmpty()) {
+            this.agentEngine.sidebar().prewarm(item.bvid.trim());
+        }
         this.currentPageCid = item.cid;
         this.sourceView = sourceView;
         this.onClose = onClose;
@@ -987,6 +993,10 @@ final class PlayerOverlay extends FrameLayout {
                 PlayerOverlay.this.danmaku.setPlaying(playing, positionMs);
                 PlayerOverlay.this.updatePlayState(playing);
                 PlayerOverlay.this.updateLoadingState();
+                PlayerOverlay.this.aiPositionMs = positionMs;
+                if (PlayerOverlay.this.aiView != null) {
+                    PlayerOverlay.this.aiView.updatePlayback(positionMs, durationMsValue, playing);
+                }
                 long now = System.currentTimeMillis();
                 if (PlayerOverlay.this.selectedTab == 3 && PlayerOverlay.this.episodesView != null && now - PlayerOverlay.this.lastEpisodesRefreshAt >= 1000) {
                     PlayerOverlay.this.lastEpisodesRefreshAt = now;
@@ -1002,6 +1012,13 @@ final class PlayerOverlay extends FrameLayout {
                         PlayerOverlay.this.lastHistoryReportAt = now;
                         PlayerOverlay.this.reportWatchHistory((int) (positionMs / 1000));
                     }
+                }
+            }
+
+            @Override // com.bibiagent.app.VideoEngine.Listener
+            public void onEnded() {
+                if (PlayerOverlay.this.aiView != null) {
+                    PlayerOverlay.this.aiView.notifyEnded();
                 }
             }
 
@@ -4441,6 +4458,32 @@ final class PlayerOverlay extends FrameLayout {
         this.aiView = new AiTabView(getContext());
         this.aiView.setOnSwipeListener(new PlayerOverlay$$ExternalSyntheticLambda8(this));
         this.aiView.setOnContentScrollListener(new PlayerOverlay$$ExternalSyntheticLambda11(this));
+        if (this.agentEngine == null) {
+            this.agentEngine = AgentEngine.get(getContext(), this.cookies, this.api, this.extras);
+        }
+        long startMs = this.aiPositionMs;
+        try {
+            startMs = Math.max(startMs, this.engine.player().getCurrentPosition());
+        } catch (Throwable ignored) {
+        }
+        this.aiView.bind(this.agentEngine, this.item, startMs, this.durationMs, this.engine.isPlaying(),
+            new AiTabView.SeekListener() {
+                @Override
+                public void onSeek(long positionMs) {
+                    long target = Math.max(0L, positionMs);
+                    if (PlayerOverlay.this.durationMs > 0 && target > PlayerOverlay.this.durationMs) {
+                        target = PlayerOverlay.this.durationMs;
+                    }
+                    PlayerOverlay.this.engine.seekTo(target);
+                    PlayerOverlay.this.danmaku.seekTo(target);
+                    PlayerOverlay.this.aiPositionMs = target;
+                    if (PlayerOverlay.this.aiView != null) {
+                        PlayerOverlay.this.aiView.updatePlayback(target, PlayerOverlay.this.durationMs,
+                            PlayerOverlay.this.engine.isPlaying());
+                    }
+                    PlayerOverlay.this.showControls();
+                }
+            });
         this.contentHost.addView(this.aiView, 0, new FrameLayout.LayoutParams(-1, -1));
         this.aiView.setVisibility(this.selectedTab != 1 ? 8 : 0);
         return this.aiView;
@@ -5094,6 +5137,9 @@ final class PlayerOverlay extends FrameLayout {
         }
         if (this.commentsView != null) {
             this.commentsView.destroy();
+        }
+        if (this.aiView != null) {
+            this.aiView.destroy();
         }
         if (this.relatedView != null) {
             this.relatedView.destroy();

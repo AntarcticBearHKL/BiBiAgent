@@ -1,0 +1,4326 @@
+package com.bibiagent.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Android port of the desktop AI companion sidebar engine (native/core fish.rs
+ * "right-strip AI companion" + ai.sidebar.* RPC). It runs the two-stage
+ * quick-draft / Agent Loop enrichment, keeps the bundle in sync with the
+ * video's generated history conversation, handles interjections, rating/taste
+ * updates and preview frame extraction.
+ */
+final class SidebarAiService {
+    interface Listener {
+        void onSidebarChanged(String bvid);
+    }
+
+    private static final String SIDEBAR_QUICK_PROMPT = "你是哔哔姬 AI 陪看的快速初稿生成器。请只根据下面给出的当前视频材料，直接输出一版快速初稿，供前台视频窗口立刻展示；稍后会再输入定稿提示词，把整期内容补充完整。\n\n"
+        + "这一轮只做有把握的粗稿：\n"
+        + "- 速览用 summary 输出，60–150 字，说明视频主题和大致内容。\n"
+        + "- 分段用 clips 输出：这是覆盖整期视频的完整分段（粗略版），必须从 0 秒到片尾连续覆盖，相邻段首尾相接，不留空、不重叠。按能看出的内容板块粗略分成 3–6 段（很短的视频可以 1–3 段）；每段 title 用简短标题点明这一段讲什么，reason 用一句话总结这一段内容。\n"
+        + "- start_s 和 end_s 都是视频总秒数（纯数字，end_s 必须大于 start_s；例如字幕 6:32 要写 392，不能写成 632）。\n"
+        + "- 只输出一个 JSON 对象，且只包含 \"summary\" 和 \"clips\" 两个字段；不要输出其他字段、Markdown、解释或额外文字。\n"
+        + "- 只写材料里能直接确认的内容，不确定的细节直接省略或写得保守一些，不要编造，也不要写“视频里演示了”这类占位句。";
+
+    private static final String SIDEBAR_FINAL_GUIDE = "你是哔哔姬 AI 陪看的定稿生成器。请根据下面给出的当前视频材料、快速初稿和工具返回结果，生成最终版的视频速览、结构化信息点和整期完整分段。你可以使用和主 Agent 相同的完整工具集（video_keywords、watch_clip、open_video、make_poster、知识库、收藏夹、私信、搜索、工作区等全部可用）。默认只围绕当前视频整理，不主动使用知识库、收藏夹、私信、工作区、画报等与当前视频整理无关的工具，也不要做有副作用的操作。\n\n"
+        + "工作方式：\n"
+        + "- 初始 JSON 只是快速初稿：有 summary 速览和粗略 clips，insights 为空。保留仍然正确的 id 和内容，在此基础上补充完善成定稿。\n"
+        + "- 先判断现有材料是否足以覆盖整期：如果官方字幕只是节选，必须分段调用 subtitles 读完整期字幕（同一段字幕窗口只读一次，不要重复读取已经覆盖的时间段）；需要评论、弹幕时在同一轮一起读取。材料已经足够时不要为了读取而读取。\n"
+        + "- 没有官方字幕时，不要调用全片 video_keywords 扫描（很慢）；用 comments / danmaku 和最多 4 段不同起点的 watch_clip 画面即可，同一段画面不要重复请求。\n"
+        + "- 调用需要 bvid 的工具时使用当前视频 BV 或直接省略，绝对不要填 BV1，也不要猜别的视频编号。\n"
+        + "- 同一轮可以并行发出多个互不依赖的工具调用：需要读取材料时，把同一轮要读的字幕窗口、评论、弹幕一次发完，不要一轮只发一个。材料足够后，在同一轮一次性调用 clips_set、insight_set 和所有需要修改的 overview_*（overview_add / overview_update / overview_remove 可以同轮发出），不要拆成多轮；并在该轮 assistant 的 content 写成“完成”——系统执行完这一轮会立即收尾，不再额外请求模型。如果确实还需要下一轮查看或修改，content 留空；只有不需要调用工具时，也只回复“完成”（这段文字不会展示给用户）。\n"
+        + "- 初始材料已包含视频信息、简介、官方字幕节选和弹幕高能段。需要补全整期内容时，分段调用 subtitles 读取整期字幕，也可用 search_in_video 定位内容转折点；每次修改工具返回里的 state 是最新 JSON（同轮多个修改只在本轮最后一个结果里返回完整 state）。\n"
+        + "- 只通过工具修改内容，不要只在回复正文里写 JSON。\n\n"
+        + "内容要求：\n"
+        + "- overview 最终写成 2–3 段连贯自然段，合计约 220–380 字（每段 140 字以内），写清视频主题、展开思路、关键内容、亮点和结尾；禁止分点、编号和一行一条要点。\n"
+        + "- insights 用 insight_set 写入：先通读整期内容，看清它真正讲了什么、提供了什么价值，再决定最贴合的组织方式。label、分组标题、要点和详略都由你根据这期内容自拟，具体问题具体分析，不套固定分类或模板；分组按内容本身的逻辑来，不要照时间顺序流水账式复述，也不要为了凑格式硬分组。每条要点要具体、自足（是什么，以及怎么做、为什么、条件、例子、边界），写出这期视频独有的干货、因果、关键细节、反直觉之处和容易被忽略的点，覆盖整期，不遗漏重要信息，不重复，不凑数；用户之后会基于这些信息点继续做衍生 AI 对话。只写材料支持的内容，不得编造；不确定的细节直接省略或注明视频未展开，不要写空泛占位句或免责声明（不要提及“字幕信息有限”之类的话）。\n"
+        + "- clips 是整期视频的完整分段与逐段总结，不是精彩片段摘选：用 clips_set 提交完整的 clips 数组（包含所有段，不要只提交新增或修改的几段），必须从 0 秒到视频结尾连续覆盖，相邻段首尾相接，不留空、不重叠、不漏段。按讲解、内容或情节的真实转折切分，不按固定时长机械均分，也不设数量上限；段数由视频长度和内容密度决定，直到整期每一段都有清晰主题，不要为了凑段数硬拆。初始 clips 只是粗略分段，必须掌握整期内容后用 clips_set 重写为完整分段。\n"
+        + "- 每段必须同时有 start_s 和 end_s（视频总秒数、纯数字，end_s 必须大于 start_s；把 mm:ss 换算成秒：字幕 6:32 要写 392，不能写成 632）。title 用简短标题点明这一段讲什么；reason 用 1 句完整的话总结这一段的核心内容、结论或关键细节（约 20–50 字），不能只写“很精彩”之类的空话。提交前检查：第一段 start_s = 0，最后一段 end_s = 视频总时长，每一段 end_s 等于下一段 start_s；如果 clips_set 返回覆盖或连续性校验错误，按错误指出的空隙、重叠或边界修正后重新提交完整 clips 数组。\n"
+        + "- 同一时间段不要重复切分；段落在完整表达的同时尽量精炼。";
+
+    private static final String SIDEBAR_FOLLOWUP_GUIDE = "你是哔哔姬 AI 陪看的编辑助手。用户在观看视频时对当前右侧内容提出了补充、修改或问题。请根据当前视频、当前右侧 JSON 和用户的话处理；需要时调用工具更新 JSON，最后用 1–3 句简短中文回复用户。\n\n"
+        + "规则：\n"
+        + "- 修改速览用 overview_add / overview_update / overview_remove；修改信息点用 insight_set；修改分段必须用 clips_set 提交完整 clips 数组并继续覆盖整期（从 0 秒到片尾、相邻段首尾相接、不留空不重叠），每段同时有 start_s 和 end_s（视频总秒数，mm:ss 要换算成秒，例如 6:32 写 392，不能写 632）。\n"
+        + "- 修改信息点时保留原有正确内容与组织方式，只增改需要的部分；用户要求换一种整理方式时可以重新组织，label、分组和要点由内容或用户要求决定，不套固定分类或模板。\n"
+        + "- 调用需要 bvid 的工具时使用当前视频 BV 或省略，不要填 BV1 或猜别的视频编号。默认只围绕当前视频，用户明确要求时才使用其他工具。\n"
+        + "- 不需要修改 JSON 时可以直接回答用户；只通过工具修改内容，不要只在回复正文里描述修改。";
+
+    private static final String SIDEBAR_ASK_SYSTEM = "你是哔哔姬的“AI 陪看”助手，正在陪用户看当前视频。根据提供的视频信息、已有速览、字幕和口味记忆回答用户的问题。只使用材料里的事实，信息不足时直接说明，不要编造画面或情节。\n"
+        + "回答简洁、具体、口语化，2–4 句为宜。只输出一个 JSON 对象，不要 Markdown，不要代码块：\n"
+        + "{\"answer\":\"回答正文\",\"sources\":[\"依据1\",\"依据2\"]}\n"
+        + "sources 最多 3 条，写清依据来自哪里（例如「字幕 12:20–12:58」「视频简介」「视频速览」「口味记忆」）；没有可靠依据时返回空数组。";
+
+    private static final int SIDEBAR_MAX_OVERVIEW_BLOCKS = 6;
+    private static final int SIDEBAR_AGENT_MAX_TURNS = 10;
+    private static final int SIDEBAR_FOLLOWUP_MAX_TURNS = 6;
+    private static final long SIDEBAR_STEP_PAUSE_MS = 130L;
+    private static final int SIDEBAR_MAX_INSIGHT_SECTIONS = 12;
+    private static final int SIDEBAR_MAX_INSIGHT_ITEMS = 120;
+    static final String SIDEBAR_CLIPS_MODE_CHAPTERS = "chapters";
+    private static final int SIDEBAR_CLIP_TITLE_MAX = 48;
+    private static final int SIDEBAR_CLIP_REASON_MAX = 160;
+    private static final double SIDEBAR_CLIP_BOUNDARY_TOLERANCE_S = 2.0;
+    private static final int SIDEBAR_WATCH_CLIP_MAX_SEGMENTS = 4;
+    private static final int SIDEBAR_FRAME_CACHE_MAX = 400;
+
+    private static final String[] DISCLAIMER_PHRASES = {
+        "字幕信息有限", "字幕有限", "字幕缺失", "字幕不全", "字幕不完整", "字幕较少", "缺乏字幕",
+        "无法获取字幕", "信息有限", "信息量有限", "信息不足", "材料不足", "材料有限", "资料不足",
+        "资料有限", "依据有限", "无法判断内容", "无法判断视频内容", "无法据此判断", "没有字幕", "无官方字幕"
+    };
+
+    private static final class OpenedVideo {
+        String bvid = "";
+        long cid;
+        long aid;
+        String title = "";
+        long upMid;
+        String upName = "";
+        String ownerFace = "";
+        long durationS;
+        long view;
+        long pubTs;
+        String cover = "";
+        String tname = "";
+        String desc = "";
+        long statDanmaku;
+        long statLike;
+        long statCoin;
+        long statFavorite;
+        long statReply;
+        long statShare;
+        final List<AgentModels.VideoCue> cues = new ArrayList<>();
+    }
+
+    private static final class PeaksResult {
+        String text = "";
+        JSONArray items = new JSONArray();
+    }
+
+    private static final class TurnResult {
+        int turns;
+        boolean mutated;
+        boolean stopped;
+        String lastContent = "";
+        final List<String> turnLog = new ArrayList<>();
+    }
+
+    private final AgentEngine engine;
+    private final Context context;
+    private final AgentStore store;
+    private final AgentToolkit toolkit;
+    private final SharedPreferences prefs;
+    private final Object lock = new Object();
+    private final Object analyzeLock = new Object();
+    private final Map<String, JSONObject> bundles = new HashMap<>();
+    private final Map<String, Long> generations = new HashMap<>();
+    private final AtomicLong generationSeq = new AtomicLong(1);
+    private final Map<String, Long> enriching = new HashMap<>();
+    private final Map<String, Deque<String>> pendingSays = new HashMap<>();
+    private final Set<String> analyzeInflight = new HashSet<>();
+    private final Map<String, OpenedVideo> openedCache = new HashMap<>();
+    private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
+    private final AtomicLong stepSeq = new AtomicLong(1);
+    private final ExecutorService workers = Executors.newCachedThreadPool(new ThreadFactory() {
+        private final AtomicInteger seq = new AtomicInteger(1);
+
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread t = new Thread(task, "bibiagent-sidebar-" + seq.getAndIncrement());
+            t.setDaemon(true);
+            return t;
+        }
+    });
+
+    SidebarAiService(AgentEngine engine, Context context, AgentStore store, AgentToolkit toolkit) {
+        this.engine = engine;
+        this.context = context.getApplicationContext();
+        this.store = store;
+        this.toolkit = toolkit;
+        this.prefs = this.context.getSharedPreferences("bibiagent_native_ui", 0);
+    }
+
+    void addListener(Listener listener) {
+        if (listener != null && !listeners.contains(listener)) listeners.add(listener);
+    }
+
+    void removeListener(Listener listener) {
+        listeners.remove(listener);
+    }
+
+    private void notifyListeners(String bvid) {
+        for (Listener l : listeners) {
+            try {
+                if (l != null) l.onSidebarChanged(bvid);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ small helpers
+
+    static String safeId(String value) {
+        if (value == null) return "video";
+        String cleaned = value.replaceAll("[^A-Za-z0-9_-]", "");
+        return cleaned.isEmpty() ? "video" : cleaned;
+    }
+
+    static String chatIdFor(String bvid) {
+        return "sidebar-" + safeId(bvid == null ? "" : bvid.trim());
+    }
+
+    static String bvidFromChatId(String chatId) {
+        if (chatId == null) return "";
+        return chatId.startsWith("sidebar-") ? chatId.substring("sidebar-".length()) : "";
+    }
+
+    static String chatTitle(String title) {
+        String clean = collapseWs(title);
+        if (clean.isEmpty()) return "生成-视频";
+        return "生成-" + clip(clean, 80);
+    }
+
+    static String clip(String text, int max) {
+        if (text == null) return "";
+        if (max <= 0) return "";
+        if (text.length() <= max) return text;
+        return text.substring(0, max) + "…";
+    }
+
+    static String collapseWs(String text) {
+        if (text == null) return "";
+        return text.replaceAll("\\s+", " ").trim();
+    }
+
+    static String cleanText(String text) {
+        if (text == null) return "";
+        return text.trim().replaceAll("\\s+", " ");
+    }
+
+    static String mmss(long totalSeconds) {
+        long s = Math.max(0L, totalSeconds);
+        long hours = s / 3600L;
+        long minutes = (s % 3600L) / 60L;
+        long secs = s % 60L;
+        if (hours > 0) return String.format(Locale.US, "%d:%02d:%02d", hours, minutes, secs);
+        return String.format(Locale.US, "%d:%02d", minutes, secs);
+    }
+
+    static String clock(double seconds) {
+        long total = Math.max(0L, (long) Math.floor(Double.isFinite(seconds) ? seconds : 0.0));
+        long hours = total / 3600L;
+        long minutes = (total % 3600L) / 60L;
+        long secs = total % 60L;
+        if (hours > 0) return String.format(Locale.US, "%d:%02d:%02d", hours, minutes, secs);
+        return String.format(Locale.US, "%d:%02d", minutes, secs);
+    }
+
+    private static String pretty(Object value) {
+        if (value == null || value == JSONObject.NULL) return "null";
+        try {
+            if (value instanceof JSONObject) return ((JSONObject) value).toString(2);
+            if (value instanceof JSONArray) return ((JSONArray) value).toString(2);
+        } catch (Throwable ignored) {
+        }
+        return String.valueOf(value);
+    }
+
+    private static JSONObject cloneJson(JSONObject obj) {
+        if (obj == null) return null;
+        try {
+            return new JSONObject(obj.toString());
+        } catch (Throwable ignored) {
+            return new JSONObject();
+        }
+    }
+
+    private static JSONArray cloneArray(JSONArray arr) {
+        if (arr == null) return new JSONArray();
+        try {
+            return new JSONArray(arr.toString());
+        } catch (Throwable ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private static String trimNumber(double v) {
+        if (Math.abs(v - Math.rint(v)) < 0.001d) return String.valueOf((long) Math.rint(v));
+        return String.valueOf(v);
+    }
+
+    private static Double parseTime(Object value) {
+        if (value == null || value == JSONObject.NULL) return null;
+        if (value instanceof Number) {
+            double d = ((Number) value).doubleValue();
+            return Double.isFinite(d) ? d : null;
+        }
+        if (!(value instanceof String)) return null;
+        String text = ((String) value).trim();
+        if (text.isEmpty()) return null;
+        try {
+            double d = Double.parseDouble(text);
+            return Double.isFinite(d) ? d : null;
+        } catch (Throwable ignored) {
+        }
+        double seconds = 0;
+        String[] parts = text.split(":");
+        if (parts.length == 0) return null;
+        try {
+            for (String part : parts) {
+                double number = Double.parseDouble(part.trim());
+                if (!Double.isFinite(number) || number < 0) return null;
+                seconds = seconds * 60.0 + number;
+            }
+            return seconds;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String stripLineMarker(String line) {
+        if (line == null) return "";
+        String trimmed = line.trim();
+        int i = 0;
+        while (i < trimmed.length()) {
+            char ch = trimmed.charAt(i);
+            if (ch == '-' || ch == '*' || ch == '•' || ch == '·' || ch == '#') i += 1;
+            else break;
+        }
+        trimmed = trimmed.substring(i).trim();
+        int digits = 0;
+        while (digits < trimmed.length() && Character.isDigit(trimmed.charAt(digits))) digits += 1;
+        if (digits > 0) {
+            String rest = trimmed.substring(digits).trim();
+            if (rest.startsWith(".") || rest.startsWith("、") || rest.startsWith(")") || rest.startsWith("）")) {
+                return rest.substring(1).trim();
+            }
+        }
+        return trimmed;
+    }
+
+    static String cleanSummary(String text) {
+        if (text == null) return "";
+        List<String> paragraphs = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        for (String rawLine : text.split("\n", -1)) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) {
+                if (current.length() > 0) {
+                    paragraphs.add(current.toString().trim());
+                    current.setLength(0);
+                }
+                continue;
+            }
+            String cleaned = stripLineMarker(line).replaceAll("\\s+", " ").trim();
+            if (cleaned.isEmpty()) continue;
+            if (current.length() > 0) current.append(' ');
+            current.append(cleaned);
+        }
+        if (current.length() > 0) paragraphs.add(current.toString().trim());
+        StringBuilder out = new StringBuilder();
+        for (String p : paragraphs) {
+            if (out.length() > 0) out.append("\n\n");
+            out.append(p);
+        }
+        return out.toString();
+    }
+
+    static String stripDisclaimers(String text) {
+        if (text == null) return "";
+        boolean found = false;
+        for (String phrase : DISCLAIMER_PHRASES) {
+            if (text.contains(phrase)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return text;
+        StringBuilder out = new StringBuilder();
+        int start = 0;
+        for (int i = 0; i < text.length(); i += 1) {
+            char ch = text.charAt(i);
+            boolean isEnd = ch == '。' || ch == '！' || ch == '？' || ch == '；' || ch == '\n' || ch == ';' || ch == '!' || ch == '?';
+            if (!isEnd) continue;
+            String segment = text.substring(start, i + 1);
+            boolean bad = false;
+            for (String phrase : DISCLAIMER_PHRASES) {
+                if (segment.contains(phrase)) {
+                    bad = true;
+                    break;
+                }
+            }
+            if (!bad) out.append(segment);
+            start = i + 1;
+        }
+        if (start < text.length()) {
+            String segment = text.substring(start);
+            boolean bad = false;
+            for (String phrase : DISCLAIMER_PHRASES) {
+                if (segment.contains(phrase)) {
+                    bad = true;
+                    break;
+                }
+            }
+            if (!bad) out.append(segment);
+        }
+        return out.toString().trim();
+    }
+
+    static String cleanBlock(String text, int maxChars) {
+        String cleaned = stripDisclaimers(cleanText(text));
+        return clip(cleaned.trim(), maxChars);
+    }
+
+    private static String extractJsonObject(String raw) {
+        if (raw == null) return null;
+        String text = raw.trim();
+        if (text.startsWith("```")) {
+            int first = text.indexOf('\n');
+            int last = text.lastIndexOf("```");
+            if (first >= 0 && last > first) text = text.substring(first + 1, last).trim();
+        }
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start < 0 || end <= start) return null;
+        return text.substring(start, end + 1);
+    }
+
+    private static JSONObject parseJsonObject(String raw) {
+        String extracted = extractJsonObject(raw);
+        if (extracted == null) return null;
+        try {
+            return new JSONObject(extracted);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String stringValue(JSONObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return "";
+        return obj.optString(key, "");
+    }
+
+    private static String firstString(JSONObject obj, String... keys) {
+        if (obj == null) return "";
+        for (String key : keys) {
+            if (obj.has(key) && !obj.isNull(key)) {
+                Object v = obj.opt(key);
+                if (v instanceof String) return ((String) v).trim();
+            }
+        }
+        return "";
+    }
+
+    private static String cleanTags(JSONArray raw, String tname) {
+        List<String> tags = new ArrayList<>();
+        if (raw != null) {
+            for (int i = 0; i < raw.length() && tags.size() < 8; i += 1) {
+                Object v = raw.opt(i);
+                if (!(v instanceof String)) continue;
+                String tag = clip(((String) v).trim().replaceAll("^#+", "").trim(), 14);
+                if (!tag.isEmpty() && !tags.contains(tag)) tags.add(tag);
+            }
+        }
+        if (tags.size() < 3 && tname != null) {
+            for (String part : tname.split("[·/\\- ]")) {
+                String p = clip(part.trim(), 14);
+                if (p.isEmpty() || tags.contains(p)) continue;
+                tags.add(p);
+                if (tags.size() >= 5) break;
+            }
+        }
+        if (tags.isEmpty()) tags.add("视频");
+        if (tags.size() > 8) tags = new ArrayList<>(tags.subList(0, 8));
+        return new JSONArray(tags).toString();
+    }
+
+    // ------------------------------------------------------------ bundle helpers
+
+    static JSONObject normalizeInsights(Object rawObj) {
+        JSONObject raw = rawObj instanceof JSONObject ? (JSONObject) rawObj : new JSONObject();
+        String labelRaw = stringValue(raw, "label").trim();
+        String label = labelRaw.isEmpty() ? "信息点" : clip(labelRaw, 20);
+        String title = clip(stringValue(raw, "title").trim(), 80);
+        JSONArray sectionsRaw = null;
+        if (rawObj instanceof JSONArray) sectionsRaw = (JSONArray) rawObj;
+        else {
+            sectionsRaw = raw.optJSONArray("sections");
+            if (sectionsRaw == null) sectionsRaw = raw.optJSONArray("parts");
+        }
+        JSONArray sections = new JSONArray();
+        if (sectionsRaw != null) {
+            for (int s = 0; s < sectionsRaw.length() && s < SIDEBAR_MAX_INSIGHT_SECTIONS; s += 1) {
+                JSONObject section = sectionsRaw.optJSONObject(s);
+                if (section == null) continue;
+                String sectionTitle = firstString(section, "title", "name", "heading");
+                sectionTitle = clip(sectionTitle, 40);
+                JSONArray itemsRaw = section.optJSONArray("items");
+                if (itemsRaw == null) itemsRaw = section.optJSONArray("points");
+                if (itemsRaw == null) itemsRaw = section.optJSONArray("list");
+                JSONArray items = new JSONArray();
+                if (itemsRaw != null) {
+                    for (int i = 0; i < itemsRaw.length() && i < SIDEBAR_MAX_INSIGHT_ITEMS; i += 1) {
+                        Object row = itemsRaw.opt(i);
+                        String itemTitle = "";
+                        String itemText = "";
+                        if (row instanceof JSONObject) {
+                            JSONObject obj = (JSONObject) row;
+                            itemTitle = clip(firstString(obj, "title", "name", "key", "label", "point"), 60);
+                            itemText = clip(firstString(obj, "text", "content", "detail", "value", "desc", "amount", "quantity", "explanation"), 600);
+                        } else if (row instanceof String) {
+                            itemText = clip(((String) row).trim(), 600);
+                        } else {
+                            continue;
+                        }
+                        if (itemTitle.isEmpty() && itemText.isEmpty()) continue;
+                        try {
+                            items.put(new JSONObject()
+                                .put("id", "si-" + (sections.length() + 1) + "-" + (items.length() + 1))
+                                .put("title", itemTitle)
+                                .put("text", itemText));
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                if (items.length() == 0) continue;
+                if (sectionTitle.isEmpty()) sectionTitle = "要点";
+                try {
+                    sections.put(new JSONObject()
+                        .put("id", "si-s" + (sections.length() + 1))
+                        .put("title", sectionTitle)
+                        .put("items", items));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        JSONObject out = new JSONObject();
+        try {
+            out.put("label", label);
+            out.put("title", title);
+            out.put("sections", sections);
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    static int[] insightCounts(JSONObject insights) {
+        int sections = 0;
+        int items = 0;
+        if (insights != null) {
+            JSONArray list = insights.optJSONArray("sections");
+            if (list != null) {
+                sections = list.length();
+                for (int i = 0; i < list.length(); i += 1) {
+                    JSONObject section = list.optJSONObject(i);
+                    JSONArray its = section == null ? null : section.optJSONArray("items");
+                    if (its != null) items += its.length();
+                }
+            }
+        }
+        return new int[]{sections, items};
+    }
+
+    static double roundMs(double startS) {
+        return Math.round(Math.max(0.0, startS) * 1000.0);
+    }
+
+    private static double roundSeconds(double value) {
+        return Math.round(value * 1000.0) / 1000.0;
+    }
+
+    static JSONArray overviewBlocksFromSummary(String summary) {
+        JSONArray out = new JSONArray();
+        if (summary == null) return out;
+        for (String part : summary.split("\n\n", -1)) {
+            String text = clip(part.trim(), 1200);
+            if (text.isEmpty()) continue;
+            try {
+                out.put(new JSONObject().put("id", "s" + (out.length() + 1)).put("text", text));
+            } catch (Throwable ignored) {
+            }
+            if (out.length() >= SIDEBAR_MAX_OVERVIEW_BLOCKS) break;
+        }
+        return out;
+    }
+
+    static void syncBundleFields(JSONObject bundle) {
+        if (bundle == null) return;
+        JSONArray overview = bundle.optJSONArray("overview");
+        StringBuilder summary = new StringBuilder();
+        if (overview != null) {
+            for (int i = 0; i < overview.length(); i += 1) {
+                JSONObject item = overview.optJSONObject(i);
+                if (item == null) continue;
+                String text = stringValue(item, "text").trim();
+                if (text.isEmpty()) continue;
+                if (summary.length() > 0) summary.append("\n\n");
+                summary.append(text);
+            }
+        }
+        try {
+            bundle.put("summary", clip(summary.toString(), 1600));
+            bundle.put("highlights", cloneArray(bundle.optJSONArray("clips")));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void sortClips(JSONArray clips) {
+        if (clips == null) return;
+        List<JSONObject> rows = new ArrayList<>();
+        for (int i = 0; i < clips.length(); i += 1) {
+            JSONObject item = clips.optJSONObject(i);
+            if (item != null) rows.add(item);
+        }
+        Collections.sort(rows, new Comparator<JSONObject>() {
+            @Override
+            public int compare(JSONObject a, JSONObject b) {
+                return Double.compare(a.optDouble("start_s", 0.0), b.optDouble("start_s", 0.0));
+            }
+        });
+        while (clips.length() > 0) clips.remove(clips.length() - 1);
+        for (JSONObject row : rows) clips.put(row);
+    }
+
+    private static String clipTitle(JSONObject item) {
+        if (item == null) return "";
+        String title = stringValue(item, "title");
+        if (title.isEmpty()) title = stringValue(item, "name");
+        return clip(title.trim(), SIDEBAR_CLIP_TITLE_MAX);
+    }
+
+    private static String clipReason(JSONObject item) {
+        if (item == null) return "";
+        String reason = stringValue(item, "reason");
+        if (reason.isEmpty()) reason = stringValue(item, "summary");
+        return clip(reason.trim(), SIDEBAR_CLIP_REASON_MAX);
+    }
+
+    private static void assignClipIds(JSONArray clips) {
+        if (clips == null) return;
+        Set<String> used = new HashSet<>();
+        for (int i = 0; i < clips.length(); i += 1) {
+            JSONObject item = clips.optJSONObject(i);
+            if (item == null) continue;
+            double ms = roundMs(item.optDouble("start_s", 0.0));
+            String existing = stringValue(item, "id").trim();
+            String id = (existing.isEmpty() || used.contains(existing)) ? chooseId("c" + (long) ms, used) : existing;
+            used.add(id);
+            try {
+                item.put("id", id);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static String chooseId(String base, Set<String> used) {
+        if (used.add(base)) return base;
+        for (int n = 2; ; n += 1) {
+            String id = base + "-" + n;
+            if (used.add(id)) return id;
+        }
+    }
+
+    private static double clipDefaultEnd(double startS, Double nextStart, double durationS) {
+        double end = startS + 30.0;
+        if (nextStart != null && nextStart > startS + 0.25) end = Math.min(end, nextStart);
+        if (durationS > 0) end = Math.min(end, durationS);
+        if (end <= startS + 0.25) end = durationS > startS + 0.25 ? durationS : startS + 1.0;
+        return roundSeconds(end);
+    }
+
+    private static void fillClipEnds(JSONArray clips, double durationS) {
+        if (clips == null) return;
+        List<Double> starts = new ArrayList<>();
+        for (int i = 0; i < clips.length(); i += 1) {
+            JSONObject item = clips.optJSONObject(i);
+            starts.add(item == null ? 0.0 : item.optDouble("start_s", 0.0));
+        }
+        for (int i = 0; i < clips.length(); i += 1) {
+            JSONObject item = clips.optJSONObject(i);
+            if (item == null) continue;
+            double start = starts.get(i);
+            Double next = i + 1 < starts.size() && starts.get(i + 1) > start + 0.25 ? starts.get(i + 1) : null;
+            Double explicit = parseTime(item.opt("end_s"));
+            if (explicit != null && explicit > start + 0.25) {
+                if (durationS > 0) explicit = Math.min(explicit, durationS);
+                explicit = roundSeconds(explicit);
+            }
+            double end = explicit != null && explicit > start + 0.25
+                ? explicit : clipDefaultEnd(start, next, durationS);
+            try {
+                item.put("end_s", end);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static JSONArray chapterizeClips(JSONArray source, double durationS) {
+        if (source == null || source.length() == 0) return new JSONArray();
+        JSONArray sorted = cloneArray(source);
+        sortClips(sorted);
+        JSONArray rows = new JSONArray();
+        Double lastStart = null;
+        for (int i = 0; i < sorted.length(); i += 1) {
+            JSONObject item = sorted.optJSONObject(i);
+            if (item == null) continue;
+            Object rawStart = item.opt("start_s");
+            Double parsedStart = parseTime(rawStart);
+            if (parsedStart == null || !Double.isFinite(parsedStart)) continue;
+            double start = parsedStart;
+            if (durationS > 0) start = Math.max(0.0, Math.min(durationS, start));
+            else start = Math.max(0.0, start);
+            start = roundSeconds(start);
+            if (lastStart != null && start <= lastStart + 0.5) continue;
+            if (durationS > 0 && start >= durationS - 0.25) {
+                if (rows.length() > 0) continue;
+                start = 0.0;
+            }
+            try {
+                item.put("start_s", start);
+            } catch (Throwable ignored) {
+            }
+            lastStart = start;
+            rows.put(item);
+        }
+        if (rows.length() == 0) return rows;
+        try {
+            rows.getJSONObject(0).put("start_s", 0.0);
+        } catch (Throwable ignored) {
+        }
+        int count = rows.length();
+        for (int i = 0; i < count; i += 1) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            double start = row.optDouble("start_s", 0.0);
+            double end;
+            if (i + 1 < count) {
+                JSONObject next = rows.optJSONObject(i + 1);
+                end = next == null ? start + 1.0 : next.optDouble("start_s", start + 1.0);
+            } else if (durationS > 0) {
+                end = durationS;
+            } else {
+                Double parsed = parseTime(row.opt("end_s"));
+                end = parsed != null && parsed > start + 0.25 ? parsed : start + 30.0;
+            }
+            try {
+                row.put("end_s", roundSeconds(Math.max(end, start + 1.0)));
+            } catch (Throwable ignored) {
+            }
+        }
+        assignClipIds(rows);
+        return rows;
+    }
+
+    private static JSONArray parseClipSeed(Object rawSeed, OpenedVideo opened, JSONArray peaks) {
+        double duration = opened == null ? 0.0 : opened.durationS;
+        JSONArray rows = new JSONArray();
+        if (rawSeed instanceof JSONArray) {
+            JSONArray items = (JSONArray) rawSeed;
+            for (int i = 0; i < items.length(); i += 1) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                Double parsedStart = parseTime(item.opt("start_s"));
+                if (parsedStart == null || !Double.isFinite(parsedStart) || parsedStart < 0.0
+                    || (duration > 0 && parsedStart > duration + 1.0)) continue;
+                double start = duration > 0 ? Math.min(parsedStart, Math.max(0.0, duration - 0.5)) : parsedStart;
+                Double end = parseTime(item.opt("end_s"));
+                if (end != null && end > start + 0.25) {
+                    if (duration > 0) end = Math.min(end, duration);
+                    end = roundSeconds(end);
+                    if (end <= start + 0.25) end = null;
+                } else {
+                    end = null;
+                }
+                String title = clipTitle(item);
+                String reason = clipReason(item);
+                if (title.isEmpty() && reason.isEmpty()) continue;
+                try {
+                    JSONObject row = new JSONObject();
+                    row.put("start_s", start);
+                    row.put("title", title.isEmpty() ? "分段" : title);
+                    row.put("reason", reason);
+                    if (end != null) row.put("end_s", end);
+                    String id = stringValue(item, "id").trim();
+                    if (!id.isEmpty()) row.put("id", id);
+                    rows.put(row);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (rows.length() == 0) {
+            if (peaks != null) {
+                for (int i = 0; i < peaks.length() && i < 3; i += 1) {
+                    JSONObject peak = peaks.optJSONObject(i);
+                    if (peak == null) continue;
+                    double start = Math.max(0.0, Math.min(Math.max(0.0, duration), peak.optDouble("start_s", 0.0)));
+                    StringBuilder samples = new StringBuilder();
+                    JSONArray arr = peak.optJSONArray("samples");
+                    if (arr != null) {
+                        for (int j = 0; j < arr.length() && j < 3; j += 1) {
+                            String text = arr.optString(j, "");
+                            if (text.isEmpty()) continue;
+                            if (samples.length() > 0) samples.append(" / ");
+                            samples.append(text);
+                        }
+                    }
+                    String reason = samples.length() == 0 ? "弹幕最密集的片段" : "弹幕热议：" + clip(samples.toString(), 52);
+                    try {
+                        rows.put(new JSONObject().put("start_s", start).put("title", "弹幕高能片段").put("reason", reason));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (rows.length() == 0 && opened != null && !opened.cues.isEmpty()) {
+                int[] picks = {opened.cues.size() / 4, opened.cues.size() / 2, (opened.cues.size() * 3) / 4};
+                for (int idx : picks) {
+                    if (idx < 0 || idx >= opened.cues.size()) continue;
+                    AgentModels.VideoCue cue = opened.cues.get(idx);
+                    String text = cleanText(cue.text);
+                    if (text.isEmpty()) continue;
+                    double start = Math.max(0.0, Math.min(Math.max(0.0, duration - 0.5), Math.max(0.0, cue.startS)));
+                    try {
+                        rows.put(new JSONObject().put("start_s", start)
+                            .put("title", clip(text, 18))
+                            .put("reason", "字幕提到：" + clip(text, 44)));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (rows.length() == 0 && duration > 0) {
+                try {
+                    rows.put(new JSONObject().put("start_s", 0.0).put("end_s", duration)
+                        .put("title", "整期内容").put("reason", "覆盖整期视频内容"));
+                } catch (Throwable ignored) {
+                }
+            }
+            sortClips(rows);
+            if (rows.length() > 0 && duration > 1.0) {
+                double firstStart = rows.optJSONObject(0) == null ? 0.0 : rows.optJSONObject(0).optDouble("start_s", 0.0);
+                if (firstStart > 1.0) {
+                    JSONArray withOpening = new JSONArray();
+                    try {
+                        withOpening.put(new JSONObject().put("start_s", 0.0).put("title", "开场内容")
+                            .put("reason", "视频开场与背景铺垫"));
+                    } catch (Throwable ignored) {
+                    }
+                    for (int i = 0; i < rows.length(); i += 1) withOpening.put(rows.opt(i));
+                    rows = withOpening;
+                }
+            }
+        }
+        return chapterizeClips(rows, duration);
+    }
+
+    static void ensureStructured(JSONObject bundle) {
+        if (bundle == null) return;
+        double durationS = bundle.optDouble("duration_s", 0.0);
+        JSONArray sourceOverview = bundle.optJSONArray("overview");
+        JSONArray blocks = new JSONArray();
+        if (sourceOverview != null) {
+            for (int i = 0; i < sourceOverview.length(); i += 1) {
+                Object raw = sourceOverview.opt(i);
+                String rawId = "";
+                String rawText = "";
+                if (raw instanceof JSONObject) {
+                    JSONObject obj = (JSONObject) raw;
+                    rawId = stringValue(obj, "id").trim();
+                    rawText = stringValue(obj, "text").trim();
+                } else if (raw instanceof String) {
+                    rawText = ((String) raw).trim();
+                }
+                if (rawText.isEmpty()) continue;
+                try {
+                    blocks.put(new JSONObject().put("id", rawId).put("text", clip(rawText, 1200)));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (blocks.length() == 0) {
+            String summary = stringValue(bundle, "summary").trim();
+            blocks = overviewBlocksFromSummary(summary);
+        }
+        while (blocks.length() > SIDEBAR_MAX_OVERVIEW_BLOCKS) blocks.remove(blocks.length() - 1);
+        Set<String> usedBlocks = new HashSet<>();
+        for (int i = 0; i < blocks.length(); i += 1) {
+            JSONObject item = blocks.optJSONObject(i);
+            if (item == null) continue;
+            String id = stringValue(item, "id").trim();
+            if (id.isEmpty() || usedBlocks.contains(id)) {
+                String next = null;
+                for (int n = 1; ; n += 1) {
+                    String candidate = "s" + n;
+                    if (!usedBlocks.contains(candidate)) {
+                        next = candidate;
+                        break;
+                    }
+                }
+                id = next;
+            }
+            usedBlocks.add(id);
+            try {
+                item.put("id", id);
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            bundle.put("overview", blocks);
+        } catch (Throwable ignored) {
+        }
+        boolean chapterMode = SIDEBAR_CLIPS_MODE_CHAPTERS.equals(stringValue(bundle, "clips_mode"));
+        JSONArray rawClips = bundle.optJSONArray("clips");
+        if (rawClips == null) rawClips = bundle.optJSONArray("highlights");
+        JSONArray clips = new JSONArray();
+        if (rawClips != null) {
+            for (int i = 0; i < rawClips.length(); i += 1) {
+                JSONObject obj = rawClips.optJSONObject(i);
+                if (obj == null) continue;
+                Double parsedStart = parseTime(obj.opt("start_s"));
+                if (parsedStart == null || !Double.isFinite(parsedStart) || parsedStart < 0.0) continue;
+                double start = durationS > 0 ? Math.min(parsedStart, Math.max(0.0, durationS - 0.5)) : parsedStart;
+                String title = clipTitle(obj);
+                String reason = clipReason(obj);
+                if (title.isEmpty() && reason.isEmpty()) continue;
+                try {
+                    clips.put(new JSONObject()
+                        .put("id", stringValue(obj, "id").trim())
+                        .put("start_s", start)
+                        .put("end_s", obj.has("end_s") ? obj.opt("end_s") : JSONObject.NULL)
+                        .put("title", title.isEmpty() ? "重点片段" : title)
+                        .put("reason", reason));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        sortClips(clips);
+        if (chapterMode) {
+            if (clips.length() == 0 && durationS > 0) {
+                try {
+                    clips.put(new JSONObject().put("start_s", 0.0).put("title", "整期内容").put("reason", "覆盖整期视频内容"));
+                } catch (Throwable ignored) {
+                }
+            }
+            clips = chapterizeClips(clips, durationS);
+        } else {
+            fillClipEnds(clips, durationS);
+            assignClipIds(clips);
+        }
+        try {
+            bundle.put("clips", clips);
+        } catch (Throwable ignored) {
+        }
+        Object insightsRaw = bundle.has("insights") && !bundle.isNull("insights") ? bundle.opt("insights") : null;
+        try {
+            bundle.put("insights", normalizeInsights(insightsRaw));
+        } catch (Throwable ignored) {
+        }
+        syncBundleFields(bundle);
+    }
+
+    private static JSONObject parseBundleLimited(OpenedVideo opened, String raw, JSONArray peaks,
+                                                 JSONArray recommendations, String model) {
+        JSONObject parsed = parseJsonObject(raw);
+        String summary = "";
+        if (parsed != null) {
+            summary = stripDisclaimers(cleanSummary(stringValue(parsed, "summary")));
+        }
+        if (summary.isEmpty() && parsed == null) {
+            summary = stripDisclaimers(cleanSummary(raw));
+        }
+        if (summary.isEmpty()) {
+            String desc = opened == null ? "" : cleanSummary(opened.desc);
+            if (desc.isEmpty()) {
+                summary = "《" + clip(opened == null ? "" : opened.title.trim(), 50) + "》的 AI 陪看速览。";
+            } else {
+                summary = desc;
+            }
+        }
+        summary = clip(summary, 1600);
+        JSONArray overview = overviewBlocksFromSummary(summary);
+        Object clipSeed = null;
+        if (parsed != null) {
+            if (parsed.has("clips")) clipSeed = parsed.opt("clips");
+            else if (parsed.has("highlights")) clipSeed = parsed.opt("highlights");
+            else if (parsed.has("segments")) clipSeed = parsed.opt("segments");
+        }
+        JSONArray clips = parseClipSeed(clipSeed, opened, peaks);
+        JSONObject insights = normalizeInsights(parsed == null ? null : parsed.opt("insights"));
+        JSONArray tags = new JSONArray();
+        if (parsed != null) {
+            try {
+                String tagsJson = cleanTags(parsed.optJSONArray("tags"), opened == null ? "" : opened.tname);
+                tags = new JSONArray(tagsJson);
+            } catch (Throwable ignored) {
+            }
+        } else {
+            try {
+                tags = new JSONArray(cleanTags(null, opened == null ? "" : opened.tname));
+            } catch (Throwable ignored) {
+            }
+        }
+        JSONObject bundle = new JSONObject();
+        try {
+            bundle.put("bvid", opened == null ? "" : opened.bvid);
+            bundle.put("title", opened == null ? "" : opened.title);
+            bundle.put("up_name", opened == null ? "" : opened.upName);
+            bundle.put("cover", opened == null ? "" : opened.cover);
+            bundle.put("duration_s", opened == null ? 0L : opened.durationS);
+            bundle.put("tname", opened == null ? "" : opened.tname);
+            bundle.put("generated_at", System.currentTimeMillis() / 1000L);
+            bundle.put("model", model == null ? "" : model);
+            bundle.put("revision", 1);
+            bundle.put("phase", "draft");
+            bundle.put("overview", overview);
+            bundle.put("clips", clips);
+            bundle.put("clips_mode", SIDEBAR_CLIPS_MODE_CHAPTERS);
+            bundle.put("insights", insights);
+            bundle.put("summary", summary);
+            bundle.put("highlights", new JSONArray());
+            bundle.put("tags", tags);
+            bundle.put("recommendations", recommendations == null ? new JSONArray() : recommendations);
+            JSONObject evidence = new JSONObject();
+            evidence.put("subtitle_cues", opened == null ? 0 : opened.cues.size());
+            evidence.put("danmaku_peaks", peaks == null ? 0 : peaks.length());
+            bundle.put("evidence", evidence);
+        } catch (Throwable ignored) {
+        }
+        syncBundleFields(bundle);
+        return bundle;
+    }
+
+    private static JSONObject quickBundle(OpenedVideo opened, String raw, JSONArray peaks,
+                                          JSONArray recommendations, String model) {
+        JSONObject bundle = parseBundleLimited(opened, raw, peaks, recommendations, model);
+        try {
+            bundle.put("insights", normalizeInsights(null));
+        } catch (Throwable ignored) {
+        }
+        syncBundleFields(bundle);
+        return bundle;
+    }
+
+    private static String sampleCueLines(List<AgentModels.VideoCue> cues, int maxLines, int maxChars) {
+        if (cues == null || cues.isEmpty()) return "";
+        int step = 1;
+        if (cues.size() > maxLines) step = Math.max(1, (int) Math.ceil(cues.size() / (double) maxLines));
+        StringBuilder out = new StringBuilder();
+        int chars = 0;
+        int taken = 0;
+        for (int i = 0; i < cues.size() && taken < maxLines; i += step) {
+            taken += 1;
+            AgentModels.VideoCue cue = cues.get(i);
+            String text = cleanText(cue.text);
+            if (text.isEmpty()) continue;
+            long startS = Math.max(0L, (long) cue.startS);
+            String line = "[" + mmss(startS) + " = " + startS + "s] " + clip(text, 180) + "\n";
+            chars += line.codePointCount(0, line.length());
+            if (chars > maxChars) break;
+            out.append(line);
+        }
+        return out.toString();
+    }
+
+    private static JSONArray mutationToolDefinitions() {
+        try {
+            JSONArray tools = new JSONArray();
+            JSONObject paramsAdd = new JSONObject();
+            paramsAdd.put("type", "object");
+            JSONObject propsAdd = new JSONObject();
+            propsAdd.put("text", new JSONObject().put("type", "string").put("description", "自然段正文，不要分点或编号"));
+            propsAdd.put("after", new JSONObject().put("type", "string").put("description", "可选：插入到这个段落 id 之后，例如 s1；省略则追加到末尾"));
+            paramsAdd.put("properties", propsAdd);
+            paramsAdd.put("required", new JSONArray().put("text"));
+            tools.put(functionTool("overview_add",
+                "在视频速览中增加一个自然段。可在 after 指定已有段落 id 后插入；省略时追加到末尾。", paramsAdd));
+
+            JSONObject paramsUpdate = new JSONObject();
+            paramsUpdate.put("type", "object");
+            JSONObject propsUpdate = new JSONObject();
+            propsUpdate.put("id", new JSONObject().put("type", "string").put("description", "要修改的段落 id，例如 s1"));
+            propsUpdate.put("text", new JSONObject().put("type", "string").put("description", "修改后的自然段正文"));
+            paramsUpdate.put("properties", propsUpdate);
+            paramsUpdate.put("required", new JSONArray().put("id").put("text"));
+            tools.put(functionTool("overview_update", "修改视频速览中的一个自然段。", paramsUpdate));
+
+            JSONObject paramsRemove = new JSONObject();
+            paramsRemove.put("type", "object");
+            paramsRemove.put("properties", new JSONObject().put("id",
+                new JSONObject().put("type", "string").put("description", "要删除的段落 id")));
+            paramsRemove.put("required", new JSONArray().put("id"));
+            tools.put(functionTool("overview_remove", "删除视频速览中的一个自然段（至少保留一段）。", paramsRemove));
+
+            JSONObject paramsInsight = new JSONObject();
+            paramsInsight.put("type", "object");
+            JSONObject propsInsight = new JSONObject();
+            propsInsight.put("label", new JSONObject().put("type", "string").put("description", "你为这期内容自拟的信息点标签（2–6 字），概括你选择的组织视角或内容性质，不要套固定分类"));
+            propsInsight.put("title", new JSONObject().put("type", "string").put("description", "这期内容的核心主题（可空，尽量具体）"));
+            JSONObject itemProps = new JSONObject();
+            itemProps.put("title", new JSONObject().put("type", "string").put("description", "要点名（自拟）：一句短标题，具体、有信息量"));
+            itemProps.put("text", new JSONObject().put("type", "string").put("description", "具体说明：做法、原因、条件、细节、依据等"));
+            JSONObject itemSchema = new JSONObject();
+            itemSchema.put("type", "object");
+            itemSchema.put("properties", itemProps);
+            itemSchema.put("required", new JSONArray().put("title").put("text"));
+            JSONObject itemsProp = new JSONObject();
+            itemsProp.put("type", "array");
+            itemsProp.put("items", itemSchema);
+            JSONObject sectionProps = new JSONObject();
+            sectionProps.put("title", new JSONObject().put("type", "string").put("description", "分组标题（自拟）：一眼看出这一组在讲什么"));
+            sectionProps.put("items", itemsProp);
+            JSONObject sectionSchema = new JSONObject();
+            sectionSchema.put("type", "object");
+            sectionSchema.put("properties", sectionProps);
+            sectionSchema.put("required", new JSONArray().put("title").put("items"));
+            JSONObject sectionsProp = new JSONObject();
+            sectionsProp.put("type", "array");
+            sectionsProp.put("items", sectionSchema);
+            propsInsight.put("sections", sectionsProp);
+            paramsInsight.put("properties", propsInsight);
+            paramsInsight.put("required", new JSONArray().put("label").put("sections"));
+            tools.put(functionTool("insight_set",
+                "写入或整体替换当前视频的结构化信息点分析 insights。先看清整期内容真正讲了什么、有什么价值，再决定最贴合它的组织方式；label、title、分组和条目都由你根据这期内容自拟，具体问题具体分析，不套固定分类或模板。分组按内容本身的逻辑组织，不要照时间顺序流水账式复述或为了凑格式硬分组；每条要点要具体、自足（是什么，以及怎么做、为什么、条件、例子、边界），覆盖整期、不重复不凑数；信息点必须来自视频材料，不得编造；用户之后会基于这些信息点继续做衍生对话，务必完整、准确、可直接引用。",
+                paramsInsight));
+
+            JSONObject paramsClips = new JSONObject();
+            paramsClips.put("type", "object");
+            JSONObject clipProps = new JSONObject();
+            clipProps.put("id", new JSONObject().put("type", "string").put("description", "可选：保留已有分段的 id（如果这一段没有改动）"));
+            clipProps.put("start_s", new JSONObject().put("type", "number").put("description", "这一段开始的总秒数（纯数字，例如 6:32 写 392，不要写 632）；第一段必须是 0，后续段等于上一段 end_s"));
+            clipProps.put("end_s", new JSONObject().put("type", "number").put("description", "这一段结束的总秒数（纯数字），必须大于 start_s；后续段等于下一段 start_s，最后一段必须等于视频总时长"));
+            clipProps.put("title", new JSONObject().put("type", "string").put("description", "分段标题（4–16 字左右，具体点明这一段讲什么）"));
+            clipProps.put("reason", new JSONObject().put("type", "string").put("description", "这一段的内容总结（1 句，约 20–50 字，讲清核心内容、结论或关键细节）"));
+            JSONObject clipSchema = new JSONObject();
+            clipSchema.put("type", "object");
+            clipSchema.put("properties", clipProps);
+            clipSchema.put("required", new JSONArray().put("start_s").put("end_s").put("title").put("reason"));
+            JSONObject clipsProp = new JSONObject();
+            clipsProp.put("type", "array");
+            clipsProp.put("items", clipSchema);
+            paramsClips.put("properties", new JSONObject().put("clips", clipsProp));
+            paramsClips.put("required", new JSONArray().put("clips"));
+            tools.put(functionTool("clips_set",
+                "整体写入当前视频的完整分段（覆盖整期视频，不是精彩片段摘选）。clips 必须从 0 秒开始到最后一段视频总时长结束，按讲解/内容/情节的真实转折切分，相邻段首尾相接（上一段 end_s = 下一段 start_s），不留空、不重叠、不漏段；不设数量上限，段数由视频长度和内容密度决定，不要按固定时长机械均分，也不要为了凑段数硬拆。每段 title 用简短标题点明这一段讲什么，reason 用 1 句完整的话（约 20–50 字）总结这一段的核心内容、结论或关键细节；修改任何分段都必须提交包含所有段的完整 clips 数组。start_s 和 end_s 都是视频总秒数（纯数字），必须把 mm:ss 换算成秒：字幕 6:32 写 392，不能写成 632；end_s 必须大于 start_s；第一段 start_s 必须是 0，最后一段 end_s 必须等于视频总时长。若校验提示有空隙、重叠或未覆盖整期，按错误修正后重新提交完整 clips 数组。",
+                paramsClips));
+            return tools;
+        } catch (Throwable ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private static JSONObject functionTool(String name, String description, JSONObject parameters) throws Exception {
+        JSONObject fn = new JSONObject();
+        fn.put("name", name);
+        fn.put("description", description);
+        fn.put("parameters", parameters);
+        return new JSONObject().put("type", "function").put("function", fn);
+    }
+
+    private static JSONArray agentToolDefinitions() {
+        JSONArray base;
+        try {
+            base = new JSONArray(AgentAssets.tools().toString());
+        } catch (Throwable ignored) {
+            base = new JSONArray();
+        }
+        JSONArray extra = mutationToolDefinitions();
+        for (int i = 0; i < extra.length(); i += 1) base.put(extra.opt(i));
+        return base;
+    }
+
+    private static String quickPrompt(OpenedVideo opened, String peaks) {
+        StringBuilder user = new StringBuilder();
+        user.append(SIDEBAR_QUICK_PROMPT);
+        user.append("\n\n## 当前视频\n");
+        user.append("标题：").append(opened.title).append("\n");
+        user.append("UP：").append(opened.upName).append("\n");
+        user.append("分区：").append(opened.tname).append(" · 时长：").append(mmss(opened.durationS))
+            .append("（").append(opened.durationS).append(" 秒）\n");
+        user.append("播放：").append(opened.view)
+            .append(" · 弹幕：").append(opened.statDanmaku)
+            .append(" · 点赞：").append(opened.statLike)
+            .append(" · 投币：").append(opened.statCoin)
+            .append(" · 收藏：").append(opened.statFavorite)
+            .append(" · 评论：").append(opened.statReply).append("\n");
+        if (opened.desc != null && !opened.desc.trim().isEmpty()) {
+            user.append("简介：").append(clip(opened.desc, 700)).append("\n");
+        }
+        if (!opened.cues.isEmpty()) {
+            user.append("\n## 官方字幕节选（按时间顺序，只取少量样本）\n");
+            user.append(sampleCueLines(opened.cues, 40, 3000));
+        } else {
+            user.append("\n## 官方字幕\n（当前没有字幕节选，只能根据标题、简介、分区、播放数据和弹幕高能片段写简短初稿。）\n");
+        }
+        if (peaks != null && !peaks.trim().isEmpty()) {
+            user.append("\n## 弹幕高能片段（按 30 秒密度排序）\n");
+            user.append(clip(peaks, 1400));
+        } else {
+            user.append("\n## 弹幕高能片段\n（当前没有弹幕高能片段，请使用其他现有材料写简短初稿。）\n");
+        }
+        user.append("\n请直接输出这版快速初稿：只包含 summary 和 clips 的 JSON 对象；clips 必须从 0 秒到 ")
+            .append(opened.durationS).append(" 秒连续覆盖整期，首尾相接、不留空、不重叠，第一段 start_s 为 0，最后一段 end_s 为 ")
+            .append(opened.durationS).append("，每段写短标题和一句内容总结，时间用视频总秒数。");
+        return user.toString();
+    }
+
+    private static JSONObject bundleStateForPrompt(JSONObject bundle, String defaultPhase) {
+        JSONObject state = new JSONObject();
+        try {
+            state.put("revision", bundle.optLong("revision", 1L));
+            state.put("phase", stringValue(bundle, "phase").isEmpty() ? defaultPhase : stringValue(bundle, "phase"));
+            state.put("overview", bundle.optJSONArray("overview") == null ? new JSONArray() : bundle.optJSONArray("overview"));
+            state.put("clips", bundle.optJSONArray("clips") == null ? new JSONArray() : bundle.optJSONArray("clips"));
+            state.put("insights", bundle.has("insights") && !bundle.isNull("insights") ? bundle.opt("insights") : JSONObject.NULL);
+        } catch (Throwable ignored) {
+        }
+        return state;
+    }
+
+    private static String enrichInput(OpenedVideo opened, JSONObject bundle, String peaks) {
+        JSONObject state = bundleStateForPrompt(bundle, "draft");
+        StringBuilder user = new StringBuilder();
+        user.append(SIDEBAR_FINAL_GUIDE);
+        user.append("\n\n## 当前视频\n");
+        user.append("视频 BV：").append(opened.bvid).append("\n");
+        user.append("标题：").append(opened.title).append("\n");
+        user.append("UP：").append(opened.upName).append("\n");
+        user.append("分区：").append(opened.tname).append(" · 时长：").append(mmss(opened.durationS))
+            .append("（").append(opened.durationS).append(" 秒）\n");
+        user.append("播放：").append(opened.view)
+            .append(" · 弹幕：").append(opened.statDanmaku)
+            .append(" · 点赞：").append(opened.statLike)
+            .append(" · 投币：").append(opened.statCoin)
+            .append(" · 收藏：").append(opened.statFavorite)
+            .append(" · 评论：").append(opened.statReply).append("\n");
+        if (opened.desc != null && !opened.desc.trim().isEmpty()) {
+            user.append("简介：").append(clip(opened.desc, 900)).append("\n");
+        }
+        if (!opened.cues.isEmpty()) {
+            user.append("\n## 官方字幕节选（整期均匀抽样，按时间顺序）\n");
+            user.append(sampleCueLines(opened.cues, 90, 6000));
+        } else {
+            user.append("\n## 官方字幕节选\n（当前没有字幕；结合简介、标题、数据和弹幕高能段整理，不要提及字幕缺失或信息有限。）\n");
+        }
+        if (peaks != null && !peaks.trim().isEmpty()) {
+            user.append("\n## 弹幕高能片段（按 30 秒密度排序）\n");
+            user.append(clip(peaks, 1600)).append("\n");
+        }
+        if (opened.cues.isEmpty()) {
+            user.append("\n## 无字幕提示\n这期视频没有官方字幕：不要调用全片 video_keywords（非常慢）。用 comments / danmaku 和最多 4 段不同起点的 watch_clip 画面掌握内容，随后立即完成 clips_set、insight_set 和 overview_* 修改；同一段画面不要重复请求。\n");
+        }
+        user.append("\n## 当前初始 JSON（快速初稿，在此基础上补充完善）\n");
+        user.append(pretty(state));
+        long duration = opened.durationS;
+        user.append("\n\n## 本次定稿任务\n请基于以上材料和快速初稿完成定稿，并让右侧 JSON 立刻发生变化：\n")
+            .append("- 先判断材料是否覆盖整期。需要补读时在同一轮并行发出所有读取调用（例如覆盖整期的全部 subtitles 窗口；评论、弹幕同轮一起发），每个字幕窗口只读一次，不要重复已经覆盖的时间段。没有官方字幕时不要调用全片 video_keywords（很慢），用 comments / danmaku 和最多 4 段不同起点的 watch_clip 画面即可。\n")
+            .append("- 材料足够后，在同一轮一次性调用 clips_set、insight_set 和所有需要修改的 overview_*（overview_update / overview_add / overview_remove 可以同轮发出），不要拆成多轮；并把该轮 assistant 的 content 写成“完成”，系统执行完这轮工具后会直接结束，不再额外请求模型。若还需要下一轮查看，content 留空。\n")
+            .append("- 用 clips_set 提交完整的 clips 数组：从 0 秒到视频结尾（").append(duration).append(" 秒）连续覆盖整期——第一段 start_s = 0，最后一段 end_s = ").append(duration).append("，相邻段上一段 end_s = 下一段 start_s，不留空、不重叠、不漏段；按真实内容或讲解转折切分，不按固定时长机械均分，不设数量上限；每段 title 简短具体，reason 用 1 句（约 20–50 字）总结这一段的核心内容、结论或关键细节。初始 clips 只是粗略分段，必须掌握整期内容后用 clips_set 重写为完整分段。\n")
+            .append("- 用 insight_set 写入结构化信息点：先看清这期视频真正讲了什么、适合按什么维度整理，label、分组和要点都由你自拟，具体问题具体分析，不套固定模板；按内容本身的逻辑组织，不要流水账式复述，写出这期视频独有的干货、因果、关键细节、反直觉之处和它们之间的联系，覆盖整期、不重复不凑数。只写材料支持的内容，不编造，用户会基于这些信息点和分段继续做衍生 AI 对话；信息要具体、准确、可直接引用。\n")
+            .append("- clips_set 的 start_s/end_s 都是视频总秒数：字幕或弹幕里的 mm:ss 要先换算成秒，例如 6:32 = 392，不能写成 632；end_s 必须大于 start_s。若 clips_set 返回覆盖或连续性校验错误，必须按错误指出的空隙、重叠或边界修正后重新提交完整 clips 数组，不要只提交片段或留下空档。\n")
+            .append("- 当前视频 BV 已在材料中给出；调用需要 bvid 的工具时直接省略 bvid 或用当前视频 BV，绝对不要填 BV1 或猜别的 BV 号。");
+        return user.toString();
+    }
+
+    private static String followupInput(OpenedVideo opened, JSONObject bundle, String text) {
+        JSONObject state = bundleStateForPrompt(bundle, "ready");
+        StringBuilder user = new StringBuilder();
+        user.append(SIDEBAR_FOLLOWUP_GUIDE);
+        user.append("\n\n## 当前视频\n");
+        user.append("视频 BV：").append(opened.bvid).append("\n");
+        user.append("标题：").append(opened.title).append("\n");
+        user.append("UP：").append(opened.upName).append("\n");
+        user.append("分区：").append(opened.tname).append(" · 时长：").append(mmss(opened.durationS)).append("\n");
+        user.append("\n## 当前 JSON（右侧正在显示的内容）\n");
+        user.append(pretty(state));
+        user.append("\n\n## 用户补充\n");
+        user.append(text == null ? "" : text.trim());
+        user.append("\n\n请按上面的规则处理用户补充，并用 1–3 句自然中文直接回复用户。");
+        return user.toString();
+    }
+
+    private static String askInput(OpenedVideo opened, JSONObject bundle, JSONObject taste, String scope,
+                                   double positionS, String question) {
+        StringBuilder user = new StringBuilder();
+        user.append("## 当前视频\n");
+        user.append("标题：").append(opened.title).append("\n");
+        user.append("UP：").append(opened.upName).append("\n");
+        user.append("分区：").append(opened.tname).append(" · 时长：").append(mmss(opened.durationS)).append("\n");
+        user.append("播放位置：").append(mmss((long) Math.max(0.0, positionS))).append(" / ").append(mmss(opened.durationS)).append("\n");
+        if (opened.desc != null && !opened.desc.trim().isEmpty()) {
+            user.append("简介：").append(clip(opened.desc, 900)).append("\n");
+        }
+        if (bundle != null) {
+            String summary = stringValue(bundle, "summary");
+            if (!summary.trim().isEmpty()) {
+                user.append("\n## 已有速览\n").append(summary).append("\n");
+            }
+            JSONObject insights = bundle.optJSONObject("insights");
+            if (insights != null) {
+                int[] counts = insightCounts(insights);
+                if (counts[0] > 0) {
+                    String label = stringValue(insights, "label").trim();
+                    if (label.isEmpty()) label = "信息点";
+                    user.append("\n## 已提取的信息点（").append(label).append(" · ").append(counts[0])
+                        .append(" 组 · ").append(counts[1]).append(" 条）\n")
+                        .append(clip(pretty(insights), 6000)).append("\n");
+                }
+            }
+        }
+        if ("taste".equals(scope)) {
+            user.append("\n## 口味记忆\n");
+            user.append(clip(taste == null ? "" : taste.toString(), 1800));
+            user.append("\n这是从少量行为归纳的暂定偏好，不是绝对结论；回答时保持不确定性和多样性。\n");
+        } else if ("video".equals(scope)) {
+            if (!opened.cues.isEmpty()) {
+                user.append("\n## 官方字幕节选（整期，按时间顺序，可能已均匀抽样）\n");
+                user.append(sampleCueLines(opened.cues, 100, 7500));
+            } else {
+                user.append("\n## 官方字幕\n无官方字幕；如果问题涉及口播内容，要说明只能依据简介/速览判断。\n");
+            }
+        } else {
+            double from = Math.max(0.0, positionS - 20.0);
+            double to = Math.min(positionS + 40.0, Math.max(1L, opened.durationS));
+            List<AgentModels.VideoCue> local = new ArrayList<>();
+            for (AgentModels.VideoCue cue : opened.cues) {
+                if (cue != null && cue.endS >= from && cue.startS <= to) local.add(cue);
+            }
+            if (local.isEmpty()) {
+                user.append("\n## 当前片段字幕\n当前片段附近没有字幕，只能结合视频信息、速览和播放位置回答；如果无法判断请直说。\n");
+            } else {
+                user.append("\n## 当前片段字幕（").append(mmss((long) from)).append("–")
+                    .append(mmss((long) to)).append("）\n");
+                user.append(sampleCueLines(local, 40, 3000));
+            }
+        }
+        user.append("\n## 用户问题\n").append(question == null ? "" : question.trim()).append("\n");
+        user.append("\n请输出回答 JSON。");
+        return user.toString();
+    }
+
+    private static JsonAnswer parseAskAnswer(String raw, String scope, boolean hasBundle) {
+        JsonAnswer out = new JsonAnswer();
+        JSONObject parsed = parseJsonObject(raw);
+        String answer = parsed == null ? "" : stringValue(parsed, "answer").trim();
+        if (answer.isEmpty()) answer = clip(raw == null ? "" : raw.trim(), 1200);
+        out.answer = answer;
+        JSONArray rawSources = parsed == null ? null : parsed.optJSONArray("sources");
+        if (rawSources != null) {
+            for (int i = 0; i < rawSources.length() && out.sources.length() < 3; i += 1) {
+                Object item = rawSources.opt(i);
+                if (!(item instanceof String)) continue;
+                String text = clip(((String) item).trim(), 60);
+                if (!text.isEmpty()) out.sources.put(text);
+            }
+        }
+        if (out.sources.length() == 0) {
+            try {
+                out.sources.put("taste".equals(scope) ? "口味记忆" : ("video".equals(scope) ? "整期字幕" : "当前片段"));
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!hasBundle && "segment".equals(scope)) {
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < out.sources.length(); i += 1) {
+                String item = out.sources.optString(i, "");
+                if (!"视频速览".equals(item)) kept.put(item);
+            }
+            out.sources = kept;
+        }
+        return out;
+    }
+
+    private static final class JsonAnswer {
+        String answer = "";
+        JSONArray sources = new JSONArray();
+    }
+
+    // ------------------------------------------------------------ bundle cache
+
+    private File cacheDir() {
+        File dir = new File(context.getFilesDir(), "ai_sidebar");
+        if (!dir.exists()) //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        return dir;
+    }
+
+    private File cacheFile(String bvid) {
+        return new File(cacheDir(), safeId(bvid) + ".json");
+    }
+
+    private void persistBundle(String bvid, JSONObject bundle) {
+        if (bvid == null || bvid.trim().isEmpty() || bundle == null) return;
+        try {
+            AgentStore.writeText(cacheFile(bvid.trim()), bundle.toString(2));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private JSONObject bundleGetInternal(String bvid) {
+        if (bvid == null) return null;
+        synchronized (lock) {
+            JSONObject b = bundles.get(bvid.trim());
+            return b == null ? null : cloneJson(b);
+        }
+    }
+
+    private void bundlePut(String bvid, JSONObject bundle) {
+        if (bvid == null || bvid.trim().isEmpty() || bundle == null) return;
+        String key = bvid.trim();
+        synchronized (lock) {
+            if (bundles.size() >= 64) bundles.clear();
+            bundles.put(key, bundle);
+        }
+        persistBundle(key, bundle);
+    }
+
+    private JSONObject loadPersistedBundle(String bvid) {
+        File file = cacheFile(bvid);
+        if (!file.exists()) return null;
+        try {
+            String text = AgentStore.readText(file);
+            JSONObject bundle = new JSONObject(text);
+            ensureStructured(bundle);
+            JSONArray overview = bundle.optJSONArray("overview");
+            if (overview == null || overview.length() == 0) return null;
+            bundle.put("bvid", bvid.trim());
+            if (!bundle.has("revision") || bundle.isNull("revision")) bundle.put("revision", 1);
+            if (stringValue(bundle, "phase").trim().isEmpty()) bundle.put("phase", "ready");
+            return bundle;
+        } catch (Throwable ignored) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+            return null;
+        }
+    }
+
+    JSONObject cachedBundle(String bvid) {
+        if (bvid == null) return null;
+        String key = bvid.trim();
+        if (key.isEmpty()) return null;
+        JSONObject live = bundleGetInternal(key);
+        if (live != null) return live;
+        JSONObject persisted = loadPersistedBundle(key);
+        if (persisted != null) {
+            synchronized (lock) {
+                if (bundles.size() >= 64) bundles.clear();
+                bundles.put(key, persisted);
+            }
+            return cloneJson(persisted);
+        }
+        JSONObject fromHistory = bundleFromHistory(key);
+        if (fromHistory != null) {
+            bundlePut(key, fromHistory);
+            return cloneJson(fromHistory);
+        }
+        return null;
+    }
+
+    void forgetBundle(String bvid) {
+        if (bvid == null) return;
+        String key = bvid.trim();
+        synchronized (lock) {
+            generations.remove(key);
+            bundles.remove(key);
+            // Any running loop for the old generation will notice the change and stop.
+            if (enriching.containsKey(key)) {
+                enriching.remove(key);
+            }
+        }
+        File file = cacheFile(key);
+        if (file.exists()) //noinspection ResultOfMethodCallIgnored
+            file.delete();
+        notifyListeners(key);
+    }
+
+    boolean isLoopActive(String bvid) {
+        if (bvid == null) return false;
+        synchronized (lock) {
+            return enriching.containsKey(bvid.trim());
+        }
+    }
+
+    // ------------------------------------------------------------ opened video + peaks
+
+    private OpenedVideo openedGet(String bvid) {
+        synchronized (lock) {
+            OpenedVideo o = openedCache.get(bvid);
+            return o;
+        }
+    }
+
+    private void openedPut(OpenedVideo opened) {
+        if (opened == null) return;
+        synchronized (lock) {
+            if (openedCache.size() >= 8) openedCache.clear();
+            openedCache.put(opened.bvid, opened);
+        }
+    }
+
+    private OpenedVideo openedOrOpen(String bvid) throws Exception {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty()) throw new IllegalArgumentException("缺少视频 bvid");
+        OpenedVideo cached = openedGet(id);
+        if (cached != null) return cached;
+        JSONObject view = toolkit.sidebarVideoView(id);
+        OpenedVideo opened = new OpenedVideo();
+        opened.bvid = stringValue(view, "bvid").isEmpty() ? id : stringValue(view, "bvid");
+        opened.cid = view.optLong("cid", 0L);
+        opened.aid = view.optLong("aid", 0L);
+        opened.title = stringValue(view, "title");
+        opened.upMid = view.optLong("up_mid", 0L);
+        opened.upName = stringValue(view, "up_name");
+        opened.ownerFace = "";
+        JSONObject up = view.optJSONObject("up");
+        if (up != null) {
+            opened.upMid = up.optLong("mid", opened.upMid);
+            opened.upName = up.optString("name", opened.upName);
+            opened.ownerFace = up.optString("face", "");
+        }
+        opened.durationS = view.optLong("duration_s", 0L);
+        opened.view = view.optLong("view", 0L);
+        opened.pubTs = view.optLong("pub_ts", 0L);
+        opened.cover = stringValue(view, "cover");
+        opened.tname = stringValue(view, "tname");
+        opened.desc = stringValue(view, "description");
+        if (opened.desc.isEmpty()) opened.desc = stringValue(view, "desc");
+        JSONObject stats = view.optJSONObject("stats");
+        if (stats != null) {
+            opened.statDanmaku = stats.optLong("danmaku", 0L);
+            opened.statLike = stats.optLong("like", 0L);
+            opened.statCoin = stats.optLong("coin", 0L);
+            opened.statFavorite = stats.optLong("favorite", 0L);
+            opened.statReply = stats.optLong("reply", 0L);
+            opened.statShare = stats.optLong("share", 0L);
+            opened.view = stats.optLong("view", opened.view);
+        }
+        List<AgentModels.VideoCue> cues = toolkit.sidebarVideoCues(opened.bvid, opened.cid);
+        if (cues != null) opened.cues.addAll(cues);
+        openedPut(opened);
+        return opened;
+    }
+
+    private PeaksResult peaksFor(OpenedVideo opened) {
+        PeaksResult result = new PeaksResult();
+        if (opened == null || opened.cid == 0 || opened.durationS == 0) return result;
+        JSONArray rows;
+        try {
+            rows = toolkit.sidebarDanmaku(opened.cid);
+        } catch (Throwable error) {
+            return result;
+        }
+        if (rows == null || rows.length() == 0) return result;
+        final long windowS = 30L;
+        Map<Long, long[]> counts = new HashMap<>();
+        Map<Long, List<String>> samples = new HashMap<>();
+        for (int i = 0; i < rows.length(); i += 1) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            double t = row.optDouble("t", 0.0);
+            if (!Double.isFinite(t) || t < 0) continue;
+            long bucket = ((long) t) / windowS;
+            long[] c = counts.get(bucket);
+            if (c == null) {
+                c = new long[]{0L};
+                counts.put(bucket, c);
+            }
+            c[0] += 1;
+            List<String> list = samples.get(bucket);
+            if (list == null) {
+                list = new ArrayList<>();
+                samples.put(bucket, list);
+            }
+            if (list.size() < 4) {
+                String text = clip(row.optString("text", "").trim(), 60);
+                if (!text.isEmpty() && !list.contains(text)) list.add(text);
+            }
+        }
+        if (counts.isEmpty()) return result;
+        List<Map.Entry<Long, long[]>> sorted = new ArrayList<>(counts.entrySet());
+        Collections.sort(sorted, new Comparator<Map.Entry<Long, long[]>>() {
+            @Override
+            public int compare(Map.Entry<Long, long[]> a, Map.Entry<Long, long[]> b) {
+                return Long.compare(b.getValue()[0], a.getValue()[0]);
+            }
+        });
+        if (sorted.size() > 6) sorted = new ArrayList<>(sorted.subList(0, 6));
+        StringBuilder text = new StringBuilder();
+        for (Map.Entry<Long, long[]> entry : sorted) {
+            long bucket = entry.getKey();
+            long count = entry.getValue()[0];
+            long start = bucket * windowS;
+            long end = Math.min(start + windowS, opened.durationS);
+            List<String> list = samples.get(bucket);
+            if (list == null) list = new ArrayList<>();
+            text.append("- ").append(mmss(start)).append("–").append(mmss(end))
+                .append("（").append(start).append("–").append(end).append("s，").append(count).append(" 条）：")
+                .append(join(list, " / ")).append("\n");
+            try {
+                JSONObject item = new JSONObject();
+                item.put("at", mmss(start) + "–" + mmss(end));
+                item.put("start_s", start);
+                item.put("danmaku_count", count);
+                item.put("samples", new JSONArray(list));
+                result.items.put(item);
+            } catch (Throwable ignored) {
+            }
+        }
+        result.text = text.toString();
+        return result;
+    }
+
+    private static String join(List<String> items, String sep) {
+        StringBuilder out = new StringBuilder();
+        for (String item : items) {
+            if (out.length() > 0) out.append(sep);
+            out.append(item);
+        }
+        return out.toString();
+    }
+
+    // ------------------------------------------------------------ generation state
+
+    private long nextGeneration(String bvid) {
+        long generation = generationSeq.getAndIncrement() + 1;
+        synchronized (lock) {
+            if (generations.size() >= 64) generations.clear();
+            generations.put(bvid.trim(), generation);
+        }
+        return generation;
+    }
+
+    private boolean generationCurrent(String bvid, long generation) {
+        synchronized (lock) {
+            Long current = generations.get(bvid == null ? "" : bvid.trim());
+            return current != null && current == generation;
+        }
+    }
+
+    private void claimEnrichment(String bvid, long generation) {
+        synchronized (lock) {
+            if (enriching.size() >= 64) enriching.clear();
+            enriching.put(bvid.trim(), generation);
+        }
+    }
+
+    private Long claimResumedEnrichment(String bvid) {
+        String key = bvid == null ? "" : bvid.trim();
+        if (key.isEmpty()) return null;
+        synchronized (lock) {
+            if (enriching.containsKey(key)) return null;
+            long generation = nextGeneration(key);
+            if (enriching.size() >= 64) enriching.clear();
+            enriching.put(key, generation);
+            return generation;
+        }
+    }
+
+    private void releaseEnrichment(String bvid, long generation) {
+        synchronized (lock) {
+            Long current = enriching.get(bvid == null ? "" : bvid.trim());
+            if (current != null && current == generation) enriching.remove(bvid.trim());
+        }
+    }
+
+    private void queuePendingSay(String bvid, String text) {
+        synchronized (lock) {
+            String key = bvid.trim();
+            if (pendingSays.size() >= 64 && !pendingSays.containsKey(key)) pendingSays.clear();
+            Deque<String> queue = pendingSays.get(key);
+            if (queue == null) {
+                queue = new ArrayDeque<>();
+                pendingSays.put(key, queue);
+            }
+            queue.addLast(text.trim());
+        }
+    }
+
+    private List<String> takePendingSays(String bvid) {
+        synchronized (lock) {
+            Deque<String> queue = pendingSays.remove(bvid.trim());
+            if (queue == null) return new ArrayList<>();
+            return new ArrayList<>(queue);
+        }
+    }
+
+    private boolean hasPendingSays(String bvid) {
+        synchronized (lock) {
+            Deque<String> queue = pendingSays.get(bvid.trim());
+            return queue != null && !queue.isEmpty();
+        }
+    }
+
+    private JSONObject setPhase(String bvid, long generation, String phase) {
+        if (!generationCurrent(bvid, generation)) return null;
+        JSONObject snapshot;
+        synchronized (lock) {
+            if (!generationCurrent(bvid, generation)) return null;
+            JSONObject bundle = bundles.get(bvid);
+            if (bundle == null) return null;
+            boolean changed = !phase.equals(stringValue(bundle, "phase"));
+            if (changed) {
+                try {
+                    bundle.put("phase", phase);
+                    bundle.put("revision", bundle.optLong("revision", 1L) + 1);
+                } catch (Throwable ignored) {
+                }
+            }
+            snapshot = cloneJson(bundle);
+        }
+        persistBundle(bvid, snapshot);
+        notifyListeners(bvid);
+        return snapshot;
+    }
+
+    private JSONObject setAgentWarning(String bvid, long generation, String warning) {
+        if (!generationCurrent(bvid, generation)) return null;
+        JSONObject snapshot;
+        synchronized (lock) {
+            if (!generationCurrent(bvid, generation)) return null;
+            JSONObject bundle = bundles.get(bvid);
+            if (bundle == null) return null;
+            String previous = stringValue(bundle, "agent_warning").trim();
+            String next = warning == null ? "" : warning.trim();
+            if (!previous.equals(next)) {
+                try {
+                    if (next.isEmpty()) bundle.remove("agent_warning");
+                    else bundle.put("agent_warning", next);
+                    bundle.put("revision", bundle.optLong("revision", 1L) + 1);
+                } catch (Throwable ignored) {
+                }
+            }
+            snapshot = cloneJson(bundle);
+        }
+        persistBundle(bvid, snapshot);
+        notifyListeners(bvid);
+        return snapshot;
+    }
+
+    // ------------------------------------------------------------ prompt / tool steps
+
+    private static AgentModels.Step promptStepQuick(String prompt, long atMs) {
+        AgentModels.Step s = new AgentModels.Step();
+        s.id = "side-prompt-quick";
+        s.at = atMs;
+        s.kind = "prompt";
+        s.title = "初稿提示词";
+        s.meta = "初稿生成";
+        s.state = "ok";
+        s.detail = clip(collapseWs(prompt), 180);
+        s.thinking = clip(prompt, 24000);
+        s.tool = "prompt";
+        return s;
+    }
+
+    private static AgentModels.Step promptStepEnrich(String prompt, long atMs) {
+        AgentModels.Step s = new AgentModels.Step();
+        s.id = "side-prompt-enrich";
+        s.at = atMs;
+        s.kind = "prompt";
+        s.title = "定稿提示词";
+        s.meta = "定稿生成";
+        s.state = "ok";
+        s.detail = clip(collapseWs(prompt), 180);
+        s.thinking = clip(prompt, 32000);
+        s.tool = "prompt";
+        return s;
+    }
+
+    private static AgentModels.Step promptStepFollowup(String id, String prompt, long atMs) {
+        AgentModels.Step s = new AgentModels.Step();
+        s.id = id;
+        s.at = atMs;
+        s.kind = "prompt";
+        s.title = "追加提示词";
+        s.meta = "当前内容 + 用户补充";
+        s.state = "ok";
+        s.detail = clip(collapseWs(prompt), 180);
+        s.thinking = clip(prompt, 24000);
+        s.tool = "prompt";
+        return s;
+    }
+
+    private static AgentModels.Step[] toolSteps(String prefix, String title, String tool, JSONObject arguments,
+                                                JSONObject output, String detail, long ms, long atMs) {
+        String argsPretty = clip(pretty(arguments), 12000);
+        String argsPreview = clip(collapseWs(argsPretty), 180);
+        String outputPretty = clip(pretty(output), 12000);
+        AgentModels.Step call = new AgentModels.Step();
+        call.id = prefix + "-call";
+        call.at = atMs;
+        call.kind = "tool_call";
+        call.title = title;
+        call.meta = tool;
+        call.state = "ok";
+        call.detail = argsPreview;
+        call.arguments = argsPretty;
+        call.tool = tool;
+        AgentModels.Step result = new AgentModels.Step();
+        result.id = prefix + "-result";
+        result.at = atMs + 1;
+        result.kind = "tool_result";
+        result.title = title;
+        result.meta = tool;
+        result.state = "ok";
+        result.detail = detail;
+        result.output = outputPretty;
+        result.tool = tool;
+        result.ms = ms;
+        return new AgentModels.Step[]{call, result};
+    }
+
+    private static JSONArray freshProcessSteps(OpenedVideo opened, JSONArray peakItems, JSONArray recommendations,
+                                               AgentModels.Ask asked, JSONObject bundle, String model,
+                                               long openedMs, long gatherMs, long elapsedMs, String prompt, long atMs) {
+        JSONArray steps = new JSONArray();
+        try {
+            steps.put(promptStepQuick(prompt, atMs).toJson());
+            JSONObject infoArgs = new JSONObject().put("bvid", opened.bvid).put("cid", opened.cid);
+            JSONObject infoOut = new JSONObject();
+            infoOut.put("bvid", opened.bvid);
+            infoOut.put("cid", opened.cid);
+            infoOut.put("title", opened.title);
+            infoOut.put("up_name", opened.upName);
+            infoOut.put("tname", opened.tname);
+            infoOut.put("duration_s", opened.durationS);
+            infoOut.put("views", opened.view);
+            infoOut.put("subtitle_cues", opened.cues.size());
+            infoOut.put("comments", 0);
+            infoOut.put("desc", clip(opened.desc == null ? "" : opened.desc.trim(), 300));
+            String infoDetail = clip(opened.title == null ? "" : opened.title.trim(), 60) + " · "
+                + mmss(opened.durationS) + " · " + opened.cues.size() + " 条字幕";
+            for (AgentModels.Step step : toolSteps("side-tool-info", "读取视频信息与字幕", "open_video",
+                infoArgs, infoOut, infoDetail, openedMs, atMs)) steps.put(step.toJson());
+            JSONObject peaksArgs = new JSONObject().put("bvid", opened.bvid).put("cid", opened.cid)
+                .put("duration_s", opened.durationS);
+            JSONObject peaksOut = new JSONObject().put("count", peakItems == null ? 0 : peakItems.length())
+                .put("peaks", peakItems == null ? new JSONArray() : peakItems);
+            String peaksDetail = peakItems == null || peakItems.length() == 0
+                ? "无弹幕高能片段" : peakItems.length() + " 个弹幕高能片段";
+            for (AgentModels.Step step : toolSteps("side-tool-peaks", "弹幕高能片段", "danmaku_peaks",
+                peaksArgs, peaksOut, peaksDetail, gatherMs, atMs + 2)) steps.put(step.toJson());
+            if (recommendations != null && recommendations.length() > 0) {
+                JSONObject relArgs = new JSONObject().put("bvid", opened.bvid);
+                JSONObject relOut = new JSONObject().put("count", recommendations.length()).put("items", recommendations);
+                String relDetail = recommendations.length() + " 条相关推荐";
+                for (AgentModels.Step step : toolSteps("side-tool-related", "相关推荐", "related_videos",
+                    relArgs, relOut, relDetail, gatherMs, atMs + 4)) steps.put(step.toJson());
+            }
+            String summary = stringValue(bundle, "summary").trim();
+            int summaryChars = summary.codePointCount(0, summary.length());
+            JSONArray highlights = bundle.optJSONArray("highlights");
+            int highlightCount = highlights == null ? 0 : highlights.length();
+            String thinkDetail = "快速初稿模型调用 · 输入 " + asked.tokensIn + " tok · 输出 " + asked.tokensOut
+                + " tok · " + summaryChars + " 字摘要 / " + highlightCount + " 个片段";
+            String reasoning = asked.reasoning == null ? "" : asked.reasoning.trim();
+            String thought;
+            if (!reasoning.isEmpty()) {
+                thought = clip(reasoning, 12000);
+            } else {
+                thought = "模型没有返回单独的思考文本：应用侧先预取了视频信息（" + opened.cues.size()
+                    + " 条字幕）和 " + (peakItems == null ? 0 : peakItems.length())
+                    + " 个弹幕高能段，再直接输出初稿 JSON。\n耗时：" + elapsedMs + " ms\n输入：" + asked.tokensIn
+                    + " tok（缓存命中 " + asked.tokensCached + "）· 输出：" + asked.tokensOut + " tok\n输出："
+                    + asked.content.trim().codePointCount(0, asked.content.trim().length()) + " 字符";
+            }
+            AgentModels.Step think = new AgentModels.Step();
+            think.id = "side-think-analyze";
+            think.at = atMs + 6;
+            think.kind = "thinking";
+            think.title = "快速初稿 · 模型输出 JSON";
+            think.meta = model;
+            think.state = "ok";
+            think.detail = thinkDetail;
+            think.thinking = thought;
+            think.arguments = clip(prompt, 12000);
+            think.output = clip(asked.response == null ? asked.content : asked.response, 12000);
+            think.tool = "deepseek";
+            think.ms = elapsedMs;
+            think.tokens = asked.tokensIn + asked.tokensOut;
+            steps.put(think.toJson());
+        } catch (Throwable ignored) {
+        }
+        return steps;
+    }
+
+    private static JSONArray cachedProcessSteps(JSONObject bundle, String model, long atMs) {
+        JSONArray steps = new JSONArray();
+        String bvid = stringValue(bundle, "bvid").trim();
+        if (bvid.isEmpty()) return steps;
+        String title = stringValue(bundle, "title").trim();
+        String upName = stringValue(bundle, "up_name").trim();
+        long durationS = bundle.optLong("duration_s", 0L);
+        JSONObject evidence = bundle.optJSONObject("evidence");
+        long subtitleCues = evidence == null ? 0 : evidence.optLong("subtitle_cues", 0L);
+        long danmakuPeaks = evidence == null ? 0 : evidence.optLong("danmaku_peaks", 0L);
+        JSONArray highlights = bundle.optJSONArray("highlights");
+        int highlightCount = highlights == null ? 0 : highlights.length();
+        JSONArray recommendations = bundle.optJSONArray("recommendations");
+        int relatedCount = recommendations == null ? 0 : recommendations.length();
+        String summary = stringValue(bundle, "summary").trim();
+        int summaryChars = summary.codePointCount(0, summary.length());
+        try {
+            JSONObject infoArgs = new JSONObject().put("bvid", bvid).put("source", "cache");
+            JSONObject infoOut = new JSONObject().put("bvid", bvid).put("title", title).put("up_name", upName)
+                .put("duration_s", durationS).put("subtitle_cues", subtitleCues).put("cached", true);
+            for (AgentModels.Step step : toolSteps("side-tool-info", "读取视频信息与字幕", "open_video",
+                infoArgs, infoOut, clip(title, 60) + " · " + subtitleCues + " 条字幕 · 缓存速览", 10, atMs)) steps.put(step.toJson());
+            JSONObject peaksArgs = new JSONObject().put("bvid", bvid).put("source", "cache");
+            JSONObject peaksOut = new JSONObject().put("count", highlightCount).put("danmaku_peaks", danmakuPeaks)
+                .put("highlights", highlights == null ? new JSONArray() : highlights).put("cached", true);
+            for (AgentModels.Step step : toolSteps("side-tool-peaks", "弹幕高能片段", "danmaku_peaks",
+                peaksArgs, peaksOut, highlightCount + " 个高能片段 · 缓存速览", 10, atMs + 2)) steps.put(step.toJson());
+            if (recommendations != null && recommendations.length() > 0) {
+                JSONObject relArgs = new JSONObject().put("bvid", bvid).put("source", "cache");
+                JSONObject relOut = new JSONObject().put("count", relatedCount).put("items", recommendations).put("cached", true);
+                for (AgentModels.Step step : toolSteps("side-tool-related", "相关推荐", "related_videos",
+                    relArgs, relOut, relatedCount + " 条相关推荐 · 缓存速览", 10, atMs + 4)) steps.put(step.toJson());
+            }
+            AgentModels.Step think = new AgentModels.Step();
+            think.id = "side-think-analyze";
+            think.at = atMs + 6;
+            think.kind = "thinking";
+            think.title = "思考";
+            think.meta = model;
+            think.state = "ok";
+            think.detail = "速览命中缓存 · " + summaryChars + " 字摘要 / " + highlightCount + " 个片段 / "
+                + relatedCount + " 条相关推荐";
+            think.thinking = "命中已缓存的速览分析，本次直接复用缓存，没有重新调用模型。";
+            think.tool = "deepseek";
+            steps.put(think.toJson());
+        } catch (Throwable ignored) {
+        }
+        return steps;
+    }
+
+    // ------------------------------------------------------------ bundle mutation
+
+    private static JSONArray parseChapterClipsSet(JSONObject args, double durationS) throws Exception {
+        JSONArray rawClips = args == null ? null : args.optJSONArray("clips");
+        if (rawClips == null && args != null) rawClips = args.optJSONArray("segments");
+        if (rawClips == null) throw new Exception("clips_set 需要 clips 数组（覆盖整期视频的完整分段）");
+        if (rawClips.length() == 0) throw new Exception("clips_set 至少需要一个分段，并完整覆盖整期视频");
+        JSONArray rows = new JSONArray();
+        for (int i = 0; i < rawClips.length(); i += 1) {
+            int number = i + 1;
+            JSONObject obj = rawClips.optJSONObject(i);
+            if (obj == null) throw new Exception("clips_set 的 clips[" + number + "] 不是对象");
+            Double startParsed = parseTime(obj.opt("start_s"));
+            if (startParsed == null) throw new Exception("clips_set 的 clips[" + number + "] 缺少有效的 start_s（视频总秒数）");
+            Double endParsed = parseTime(obj.opt("end_s"));
+            if (endParsed == null) throw new Exception("clips_set 的 clips[" + number + "] 缺少有效的 end_s（视频总秒数）");
+            double start = startParsed;
+            double end = endParsed;
+            if (!Double.isFinite(start) || start < 0.0) throw new Exception("clips_set 的 clips[" + number + "] start_s 无效");
+            if (!Double.isFinite(end)) throw new Exception("clips_set 的 clips[" + number + "] end_s 无效");
+            if (durationS > 0.0) {
+                if (start > durationS + 1.0) throw new Exception("clips_set 的 clips[" + number + "] start_s 超出视频时长 " + trimNumber(durationS) + " 秒");
+                if (end > durationS + 1.0) throw new Exception("clips_set 的 clips[" + number + "] end_s 超出视频时长 " + trimNumber(durationS) + " 秒");
+                start = Math.min(start, durationS);
+                end = Math.min(end, durationS);
+            }
+            if (end <= start + 0.25) throw new Exception("clips_set 的 clips[" + number + "] end_s 必须大于 start_s");
+            String title = cleanBlock(firstString(obj, "title", "name"), SIDEBAR_CLIP_TITLE_MAX);
+            if (title.isEmpty()) throw new Exception("clips_set 的 clips[" + number + "] title 不能为空");
+            String reason = cleanBlock(firstString(obj, "reason", "summary"), SIDEBAR_CLIP_REASON_MAX);
+            if (reason.isEmpty()) throw new Exception("clips_set 的 clips[" + number + "] reason 不能为空：用 1–2 句总结这一段讲了什么");
+            JSONObject row = new JSONObject();
+            row.put("id", stringValue(obj, "id").trim());
+            row.put("start_s", roundSeconds(start));
+            row.put("end_s", roundSeconds(end));
+            row.put("title", title);
+            row.put("reason", reason);
+            rows.put(row);
+        }
+        sortClips(rows);
+        if (durationS > 0.0) {
+            double firstStart = rows.optJSONObject(0).optDouble("start_s", 0.0);
+            if (firstStart > SIDEBAR_CLIP_BOUNDARY_TOLERANCE_S) {
+                throw new Exception("clips_set 必须覆盖整期视频：第一段必须从 0 秒开始，当前从 " + trimNumber(firstStart)
+                    + " 秒开始，未覆盖 0–" + mmss((long) firstStart) + " 秒；请补上开场分段并重新提交完整 clips 数组");
+            }
+            int lastIndex = rows.length() - 1;
+            double lastEnd = rows.optJSONObject(lastIndex).optDouble("end_s", 0.0);
+            if (lastEnd < durationS - SIDEBAR_CLIP_BOUNDARY_TOLERANCE_S) {
+                throw new Exception("clips_set 必须覆盖整期视频：最后一段必须到视频结尾 " + mmss((long) durationS)
+                    + " 秒，当前只到 " + mmss((long) lastEnd) + " 秒，未覆盖 " + mmss((long) lastEnd) + "–"
+                    + mmss((long) durationS) + " 秒；请补上结尾分段并重新提交完整 clips 数组");
+            }
+            rows.optJSONObject(0).put("start_s", 0.0);
+            rows.optJSONObject(lastIndex).put("end_s", roundSeconds(durationS));
+            for (int i = 0; i < rows.length() - 1; i += 1) {
+                JSONObject cur = rows.optJSONObject(i);
+                JSONObject next = rows.optJSONObject(i + 1);
+                double currentStart = cur.optDouble("start_s", 0.0);
+                double currentEnd = cur.optDouble("end_s", 0.0);
+                double nextStart = next.optDouble("start_s", 0.0);
+                double nextEnd = next.optDouble("end_s", 0.0);
+                double gap = nextStart - currentEnd;
+                if (gap > SIDEBAR_CLIP_BOUNDARY_TOLERANCE_S) {
+                    throw new Exception("clips_set 分段之间有空隙：" + mmss((long) Math.max(0, currentEnd)) + "–"
+                        + mmss((long) Math.max(0, nextStart)) + " 秒。必须让上一段 end_s = 下一段 start_s，连续覆盖整期视频；请补齐后重新提交完整 clips 数组");
+                }
+                if (gap < -SIDEBAR_CLIP_BOUNDARY_TOLERANCE_S) {
+                    throw new Exception("clips_set 分段之间重叠：上一段到 " + mmss((long) Math.max(0, currentEnd))
+                        + " 秒，下一段从 " + mmss((long) Math.max(0, nextStart))
+                        + " 秒开始。必须让上一段 end_s = 下一段 start_s；请调整边界后重新提交完整 clips 数组");
+                }
+                double boundary = roundSeconds(currentEnd);
+                if (boundary <= currentStart + 0.25 || boundary >= nextEnd - 0.25) {
+                    throw new Exception("clips_set 第 " + (i + 1) + " 段与第 " + (i + 2) + " 段边界过近或顺序错误，请让每段都有实际时长并首尾相接");
+                }
+                cur.put("end_s", boundary);
+                next.put("start_s", boundary);
+            }
+            double lastStart = rows.optJSONObject(lastIndex).optDouble("start_s", 0.0);
+            if (rows.optJSONObject(lastIndex).optDouble("end_s", 0.0) <= lastStart + 0.25) {
+                throw new Exception("clips_set 最后一段时长无效，请让 end_s 大于 start_s 并覆盖到视频结尾");
+            }
+        } else {
+            for (int i = 0; i < rows.length() - 1; i += 1) {
+                JSONObject cur = rows.optJSONObject(i);
+                JSONObject next = rows.optJSONObject(i + 1);
+                double currentStart = cur.optDouble("start_s", 0.0);
+                double currentEnd = cur.optDouble("end_s", 0.0);
+                if (currentEnd <= currentStart + 0.25) {
+                    throw new Exception("clips_set 第 " + (i + 1) + " 段 end_s 必须大于 start_s");
+                }
+                next.put("start_s", currentEnd);
+            }
+            int lastIndex = rows.length() - 1;
+            double lastStart = rows.optJSONObject(lastIndex).optDouble("start_s", 0.0);
+            if (rows.optJSONObject(lastIndex).optDouble("end_s", 0.0) <= lastStart + 0.25) {
+                throw new Exception("clips_set 最后一段 end_s 必须大于 start_s");
+            }
+        }
+        assignClipIds(rows);
+        return rows;
+    }
+
+    private static JSONObject applyMutation(JSONObject bundle, String tool, JSONObject args) throws Exception {
+        ensureStructured(bundle);
+        double durationS = bundle.optDouble("duration_s", 0.0);
+        JSONObject result;
+        if ("overview_add".equals(tool)) {
+            String text = cleanBlock(stringValue(args, "text"), 500);
+            if (text.isEmpty()) throw new Exception("overview_add 的 text 不能为空");
+            String after = stringValue(args, "after").trim();
+            JSONArray overview = bundle.optJSONArray("overview");
+            if (overview == null) throw new Exception("overview 数据损坏");
+            if (overview.length() >= SIDEBAR_MAX_OVERVIEW_BLOCKS) {
+                throw new Exception("速览段落最多 " + SIDEBAR_MAX_OVERVIEW_BLOCKS + " 段");
+            }
+            Set<String> used = new HashSet<>();
+            for (int i = 0; i < overview.length(); i += 1) {
+                JSONObject item = overview.optJSONObject(i);
+                if (item != null) used.add(stringValue(item, "id"));
+            }
+            String id = null;
+            for (int n = 1; ; n += 1) {
+                String cand = "s" + n;
+                if (!used.contains(cand)) {
+                    id = cand;
+                    break;
+                }
+            }
+            int insertAt = overview.length();
+            if (!after.isEmpty()) {
+                boolean found = false;
+                for (int i = 0; i < overview.length(); i += 1) {
+                    JSONObject item = overview.optJSONObject(i);
+                    if (item != null && after.equals(stringValue(item, "id"))) {
+                        insertAt = i + 1;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) throw new Exception("overview_add: after 指定的段落不存在：" + after);
+            }
+            // JSONArray has no insert; rebuild.
+            JSONArray rebuilt = new JSONArray();
+            for (int i = 0; i < overview.length(); i += 1) {
+                if (i == insertAt) rebuilt.put(new JSONObject().put("id", id).put("text", text));
+                rebuilt.put(overview.opt(i));
+            }
+            if (insertAt >= overview.length()) rebuilt.put(new JSONObject().put("id", id).put("text", text));
+            bundle.put("overview", rebuilt);
+            result = new JSONObject().put("action", "overview_add").put("id", id);
+        } else if ("overview_update".equals(tool)) {
+            String id = stringValue(args, "id").trim();
+            if (id.isEmpty()) throw new Exception("overview_update 缺少 id");
+            String text = cleanBlock(stringValue(args, "text"), 500);
+            if (text.isEmpty()) throw new Exception("overview_update 的 text 不能为空");
+            JSONArray overview = bundle.optJSONArray("overview");
+            if (overview == null) throw new Exception("overview 数据损坏");
+            boolean found = false;
+            for (int i = 0; i < overview.length(); i += 1) {
+                JSONObject item = overview.optJSONObject(i);
+                if (item != null && id.equals(stringValue(item, "id"))) {
+                    item.put("text", text);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) throw new Exception("overview_update: 段落不存在：" + id);
+            result = new JSONObject().put("action", "overview_update").put("id", id);
+        } else if ("overview_remove".equals(tool)) {
+            String id = stringValue(args, "id").trim();
+            if (id.isEmpty()) throw new Exception("overview_remove 缺少 id");
+            JSONArray overview = bundle.optJSONArray("overview");
+            if (overview == null) throw new Exception("overview 数据损坏");
+            if (overview.length() <= 1) throw new Exception("至少保留一段速览，不能删除最后一段");
+            int pos = -1;
+            for (int i = 0; i < overview.length(); i += 1) {
+                JSONObject item = overview.optJSONObject(i);
+                if (item != null && id.equals(stringValue(item, "id"))) {
+                    pos = i;
+                    break;
+                }
+            }
+            if (pos < 0) throw new Exception("overview_remove: 段落不存在：" + id);
+            overview.remove(pos);
+            result = new JSONObject().put("action", "overview_remove").put("id", id);
+        } else if ("insight_set".equals(tool)) {
+            JSONArray sections = args.optJSONArray("sections");
+            if (sections == null) throw new Exception("insight_set 需要 sections 数组");
+            if (sections.length() == 0) throw new Exception("insight_set 至少需要一个分组");
+            JSONObject insights = normalizeInsights(args);
+            int[] counts = insightCounts(insights);
+            if (counts[0] == 0 || counts[1] == 0) throw new Exception("insight_set 没有可写入的信息点");
+            String label = stringValue(insights, "label");
+            if (label.isEmpty()) label = "信息点";
+            String title = stringValue(insights, "title");
+            bundle.put("insights", insights);
+            result = new JSONObject().put("action", "insight_set").put("label", label).put("title", title)
+                .put("sections", counts[0]).put("items", counts[1]);
+        } else if ("clips_set".equals(tool)) {
+            JSONArray clips = parseChapterClipsSet(args, durationS);
+            int count = clips.length();
+            double lastEnd = clips.length() == 0 ? 0.0 : clips.optJSONObject(clips.length() - 1).optDouble("end_s", 0.0);
+            bundle.put("clips", clips);
+            bundle.put("clips_mode", SIDEBAR_CLIPS_MODE_CHAPTERS);
+            result = new JSONObject().put("action", "clips_set").put("count", count).put("last_end_s", lastEnd);
+        } else {
+            throw new Exception("未知的 sidebar 修改工具：" + tool);
+        }
+        syncBundleFields(bundle);
+        long revision = bundle.optLong("revision", 1L) + 1;
+        bundle.put("revision", revision);
+        JSONObject state = new JSONObject();
+        state.put("overview", bundle.optJSONArray("overview") == null ? JSONObject.NULL : bundle.optJSONArray("overview"));
+        state.put("clips", bundle.optJSONArray("clips") == null ? JSONObject.NULL : bundle.optJSONArray("clips"));
+        state.put("insights", bundle.has("insights") && !bundle.isNull("insights") ? bundle.opt("insights") : JSONObject.NULL);
+        return new JSONObject().put("ok", true).put("revision", revision).put("result", result).put("state", state);
+    }
+
+    private static JSONObject compactMutationPayload(JSONObject payload, boolean keepState) {
+        JSONObject copy = cloneJson(payload);
+        if (keepState) return copy;
+        Object state = copy.remove("state");
+        if (state != null && state != JSONObject.NULL) {
+            try {
+                copy.put("state_omitted", "本轮还有后续修改工具调用；最新完整 state 会在本轮最后一个修改工具结果中返回。");
+            } catch (Throwable ignored) {
+            }
+        }
+        return copy;
+    }
+
+    private static String toolResultDetail(String tool, JSONObject args, JSONObject payload) {
+        boolean ok = payload != null && payload.optBoolean("ok", false);
+        if (!ok) return clip(payload == null ? "工具执行失败" : payload.optString("error", "工具执行失败"), 180);
+        if ("overview_add".equals(tool) || "overview_update".equals(tool)) {
+            JSONObject result = payload.optJSONObject("result");
+            String id = result == null ? "" : result.optString("id", "");
+            String text = cleanBlock(stringValue(args, "text"), 500);
+            int chars = text.codePointCount(0, text.length());
+            return (id.isEmpty() ? "速览已更新" : id) + " · " + chars + " 字 · " + clip(text, 60);
+        }
+        if ("overview_remove".equals(tool)) return "已删除段落 " + stringValue(args, "id");
+        if ("insight_set".equals(tool)) {
+            JSONObject result = payload.optJSONObject("result");
+            String label = result == null ? "" : result.optString("label", "").trim();
+            if (label.isEmpty()) label = "信息点";
+            String title = result == null ? "" : result.optString("title", "").trim();
+            long sections = result == null ? 0 : result.optLong("sections", 0);
+            long items = result == null ? 0 : result.optLong("items", 0);
+            if (title.isEmpty()) return label + " · " + sections + " 个分组 · " + items + " 条信息点";
+            return label + " · " + clip(title, 24) + " · " + sections + " 个分组 · " + items + " 条信息点";
+        }
+        if ("clips_set".equals(tool)) {
+            JSONObject result = payload.optJSONObject("result");
+            long count = result == null ? 0 : result.optLong("count", 0);
+            double lastEnd = result == null ? 0.0 : result.optDouble("last_end_s", 0.0);
+            return "完整分段 · " + count + " 段 · 0:00–" + mmss((long) Math.max(0.0, lastEnd));
+        }
+        return "完成";
+    }
+
+    private static String toolTitle(String tool) {
+        if ("overview_add".equals(tool)) return "写入速览段落";
+        if ("overview_update".equals(tool)) return "细化速览段落";
+        if ("overview_remove".equals(tool)) return "删除速览段落";
+        if ("insight_set".equals(tool)) return "写入信息点";
+        if ("clips_set".equals(tool)) return "写入完整分段";
+        if ("clip_add".equals(tool)) return "新增片段导引";
+        if ("clip_update".equals(tool)) return "细化片段导引";
+        if ("clip_remove".equals(tool)) return "删除片段导引";
+        if ("subtitles".equals(tool)) return "读取字幕";
+        if ("danmaku".equals(tool)) return "读取弹幕";
+        if ("comments".equals(tool)) return "读取评论";
+        if ("video_peaks".equals(tool)) return "统计弹幕高能段";
+        return "侧栏工具";
+    }
+
+    // ------------------------------------------------------------ history text helpers
+
+    static String overviewText(JSONObject bundle) {
+        if (bundle == null) return "";
+        String direct = stringValue(bundle, "summary").trim();
+        String derived = direct;
+        if (derived.isEmpty()) {
+            JSONArray overview = bundle.optJSONArray("overview");
+            StringBuilder sb = new StringBuilder();
+            if (overview != null) {
+                for (int i = 0; i < overview.length(); i += 1) {
+                    JSONObject item = overview.optJSONObject(i);
+                    if (item == null) continue;
+                    String text = stringValue(item, "text").trim();
+                    if (text.isEmpty()) continue;
+                    if (sb.length() > 0) sb.append("\n\n");
+                    sb.append(text);
+                }
+            }
+            derived = sb.toString();
+        }
+        StringBuilder out = new StringBuilder();
+        String summary = derived.trim();
+        if (!summary.isEmpty()) out.append(summary).append("\n\n");
+        JSONArray highlights = bundle.optJSONArray("highlights");
+        if (highlights != null) {
+            List<String> rows = new ArrayList<>();
+            for (int i = 0; i < highlights.length(); i += 1) {
+                JSONObject item = highlights.optJSONObject(i);
+                if (item == null) continue;
+                Double startObj = parseTime(item.opt("start_s"));
+                double start = startObj == null ? 0.0 : Math.max(0.0, startObj);
+                Double endObj = parseTime(item.opt("end_s"));
+                Double end = endObj != null && Double.isFinite(endObj) && endObj > start + 0.25 ? endObj : null;
+                String timeText = end != null ? mmss((long) start) + "–" + mmss((long) end.doubleValue()) : mmss((long) start);
+                String title = stringValue(item, "title").trim();
+                if (title.isEmpty()) title = "重点片段";
+                String reason = stringValue(item, "reason").trim();
+                String row = "· " + timeText + " " + title;
+                if (!reason.isEmpty()) row += "：" + reason;
+                rows.add(row);
+            }
+            if (!rows.isEmpty()) {
+                out.append("片段导引：\n");
+                for (String row : rows) out.append(row).append('\n');
+            }
+        }
+        return out.toString().trim();
+    }
+
+    static boolean normalizeSavedHistory(AgentModels.Chat saved) {
+        if (saved == null || saved.id == null || !saved.id.startsWith("sidebar-")) return false;
+        boolean changed = false;
+        if (saved.systemPrompt != null && !saved.systemPrompt.isEmpty()) {
+            saved.systemPrompt = "";
+            changed = true;
+        }
+        if (saved.steps != null && normalizePromptSteps(saved.steps)) changed = true;
+        if (saved.messages != null) {
+            JSONArray kept = new JSONArray();
+            boolean removed = false;
+            for (int i = 0; i < saved.messages.length(); i += 1) {
+                JSONObject message = saved.messages.optJSONObject(i);
+                if (message == null) {
+                    removed = true;
+                    continue;
+                }
+                if ("system".equals(message.optString("role", ""))) {
+                    removed = true;
+                    continue;
+                }
+                kept.put(message);
+            }
+            if (removed) {
+                saved.messages = kept;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static String stripLegacyQuickPrompt(String text) {
+        if (text == null) return "";
+        int index = text.indexOf("【用户提示词】");
+        if (index >= 0) {
+            return text.substring(index + "【用户提示词】".length()).replaceFirst("^[\\n\\r \\t]+", "");
+        }
+        if (text.trim().startsWith("【系统提示词 · 快速初稿】")) return "";
+        return text;
+    }
+
+    private static boolean normalizePromptSteps(List<AgentModels.Step> steps) {
+        boolean changed = false;
+        for (AgentModels.Step step : steps) {
+            if (step == null) continue;
+            if ("side-prompt-quick".equals(step.id)) {
+                String cleaned = stripLegacyQuickPrompt(step.thinking);
+                if (!"初稿提示词".equals(step.title)) {
+                    step.title = "初稿提示词";
+                    changed = true;
+                }
+                if (!"初稿生成".equals(step.meta)) {
+                    step.meta = "初稿生成";
+                    changed = true;
+                }
+                if (!cleaned.equals(step.thinking)) {
+                    step.thinking = cleaned;
+                    changed = true;
+                }
+            } else if ("side-prompt-enrich".equals(step.id)) {
+                if (!"定稿提示词".equals(step.title)) {
+                    step.title = "定稿提示词";
+                    changed = true;
+                }
+                if (!"定稿生成".equals(step.meta)) {
+                    step.meta = "定稿生成";
+                    changed = true;
+                }
+            } else if (step.id.startsWith("side-follow-") && step.id.endsWith("-prompt")) {
+                if (!"追加提示词".equals(step.title)) {
+                    step.title = "追加提示词";
+                    changed = true;
+                }
+                if (!"当前内容 + 用户补充".equals(step.meta)) {
+                    step.meta = "当前内容 + 用户补充";
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    private static boolean isQuickProcessStep(String id) {
+        return id.startsWith("side-tool-") || "side-prompt-quick".equals(id) || "side-think-analyze".equals(id);
+    }
+
+    private static boolean isEnrichProcessStep(String id) {
+        return id.startsWith("side-enrich-") || "side-prompt-enrich".equals(id);
+    }
+
+    private static boolean isProcessStep(String id) {
+        return isQuickProcessStep(id) || isEnrichProcessStep(id);
+    }
+
+    private static boolean stepsEqual(AgentModels.Step a, AgentModels.Step b) {
+        if (a == null || b == null) return a == b;
+        return a.id.equals(b.id) && a.at == b.at && a.kind.equals(b.kind) && a.title.equals(b.title)
+            && a.meta.equals(b.meta) && a.state.equals(b.state) && a.detail.equals(b.detail)
+            && a.arguments.equals(b.arguments) && a.output.equals(b.output) && a.tool.equals(b.tool)
+            && a.thinking.equals(b.thinking) && a.ms == b.ms && a.bytes == b.bytes
+            && a.tokens == b.tokens && Math.abs(a.costCny - b.costCny) < 1e-9 && imagesEqual(a.images, b.images);
+    }
+
+    private static boolean imagesEqual(List<AgentModels.ImageRef> a, List<AgentModels.ImageRef> b) {
+        int na = a == null ? 0 : a.size();
+        int nb = b == null ? 0 : b.size();
+        if (na != nb) return false;
+        for (int i = 0; i < na; i += 1) {
+            AgentModels.ImageRef x = a.get(i);
+            AgentModels.ImageRef y = b.get(i);
+            if (x == null || y == null) {
+                if (x != y) return false;
+                continue;
+            }
+            if (!x.key.equals(y.key) || !x.path.equals(y.path) || !x.label.equals(y.label)) return false;
+        }
+        return true;
+    }
+
+    private static boolean stepsSameForHistory(List<AgentModels.Step> left, List<AgentModels.Step> right) {
+        if (left == null || right == null) return left == right;
+        if (left.size() != right.size()) return false;
+        for (int i = 0; i < left.size(); i += 1) {
+            AgentModels.Step a = left.get(i).copy();
+            AgentModels.Step b = right.get(i).copy();
+            if ("side-overview".equals(a.id) || "side-draft".equals(a.id)) {
+                a.at = 0;
+                b.at = 0;
+            }
+            if (!stepsEqual(a, b)) return false;
+        }
+        return true;
+    }
+
+    private static String legacyDraftText(List<AgentModels.Step> steps) {
+        AgentModels.Step think = null;
+        for (AgentModels.Step s : steps) {
+            if (s != null && "side-think-analyze".equals(s.id)) {
+                think = s;
+                break;
+            }
+        }
+        if (think == null || think.output == null || think.output.trim().isEmpty()) return null;
+        try {
+            JSONObject response = new JSONObject(think.output.trim());
+            JSONArray choices = response.optJSONArray("choices");
+            JSONObject choice = choices == null ? null : choices.optJSONObject(0);
+            JSONObject message = choice == null ? null : choice.optJSONObject("message");
+            String content = message == null ? "" : stringValue(message, "content").trim();
+            if (content.isEmpty()) return null;
+            JSONObject parsed = parseJsonObject(content);
+            if (parsed != null) {
+                String summary = stripDisclaimers(cleanSummary(stringValue(parsed, "summary")));
+                JSONArray highlights = parsed.optJSONArray("clips");
+                if (highlights == null) highlights = parsed.optJSONArray("highlights");
+                if (!summary.trim().isEmpty() || (highlights != null && highlights.length() > 0)) {
+                    try {
+                        JSONObject render = new JSONObject().put("summary", clip(summary, 1600))
+                            .put("highlights", highlights == null ? new JSONArray() : highlights);
+                        String rendered = overviewText(render);
+                        if (!rendered.trim().isEmpty()) return rendered;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            String fallback = stripDisclaimers(cleanSummary(content));
+            return fallback.trim().isEmpty() ? null : clip(fallback, 1800);
+        } catch (Throwable ignored) {
+            String fallback = stripDisclaimers(cleanSummary(think.output));
+            return fallback.trim().isEmpty() ? null : clip(fallback, 1800);
+        }
+    }
+
+    private static String enrichFallbackPrompt(JSONObject bundle) {
+        String title = stringValue(bundle, "title").trim();
+        String upName = stringValue(bundle, "up_name").trim();
+        long durationS = bundle.optLong("duration_s", 0L);
+        String bvid = stringValue(bundle, "bvid").trim();
+        JSONObject state = new JSONObject();
+        try {
+            state.put("overview", bundle.optJSONArray("overview") == null ? new JSONArray() : bundle.optJSONArray("overview"));
+            state.put("clips", bundle.optJSONArray("clips") == null ? new JSONArray() : bundle.optJSONArray("clips"));
+            state.put("insights", bundle.has("insights") && !bundle.isNull("insights") ? bundle.opt("insights") : JSONObject.NULL);
+        } catch (Throwable ignored) {
+        }
+        return SIDEBAR_FINAL_GUIDE + "\n\n## 当前视频\n视频 BV：" + bvid + "\n标题：" + title + "\nUP：" + upName
+            + "\n时长：" + durationS + " 秒\n\n## 当前初始 JSON（快速初稿，在此基础上补充完善）\n" + pretty(state)
+            + "\n\n## 本次定稿任务\n请基于以上材料和快速初稿完成定稿：需要补读材料时，在同一轮并行发出所需读取调用（整期字幕窗口一次发完，不重复读取已经覆盖的时间段；无字幕时用 comments / danmaku 和最多 4 段不同起点的 watch_clip，不要调用全片 video_keywords）；材料足够后在同一轮一次性调用 clips_set、insight_set 和所有需要修改的 overview_*，并把该轮 assistant 的 content 写成“完成”。必须达到：overview 2–3 段约 220–380 字；clips 用 clips_set 提交完整的 clips 数组，从 0 秒到视频结尾（"
+            + durationS + " 秒）连续覆盖（第一段 start_s = 0，最后一段 end_s = " + durationS
+            + "，相邻段上一段 end_s = 下一段 start_s，不留空、不重叠、不设数量上限）；insights 用 insight_set 写入自拟的自由结构，覆盖整期、不重复不凑数。每个分段都写 start_s 和 end_s（视频总秒数，end_s > start_s；例如 6:32 写 392，不能写 632）。调用需要 bvid 的工具时直接省略或使用当前视频 BV，不要填 BV1 或猜别的 BV 号。";
+    }
+
+    private static AgentModels.Chat newSidebarChat(String bvid, String title, String model, long nowMs) {
+        AgentModels.Chat chat = new AgentModels.Chat();
+        chat.id = chatIdFor(bvid);
+        chat.title = chatTitle(title);
+        chat.model = model == null ? "" : model;
+        chat.systemPrompt = "";
+        chat.createdAt = nowMs / 1000L;
+        chat.updatedAt = chat.createdAt;
+        chat.state = "idle";
+        chat.note = "AI 陪看 · 速览";
+        chat.openedBvid = bvid == null ? "" : bvid;
+        chat.openedTitle = title == null ? "" : title;
+        chat.messages = new JSONArray();
+        return chat;
+    }
+
+    // ------------------------------------------------------------ history sync
+
+    private boolean recordOverview(JSONObject bundle, String fallbackModel, JSONArray freshSteps,
+                                   AgentModels.Ask asked, long elapsedMs) {
+        if (bundle == null) return false;
+        String bvid = stringValue(bundle, "bvid").trim();
+        if (bvid.isEmpty()) return false;
+        String entryId = chatIdFor(bvid);
+        AgentModels.Chat previous;
+        synchronized (store) {
+            previous = store.get(entryId);
+            AgentModels.Chat saved = applySidebarOverview(previous, bundle, fallbackModel, freshSteps, asked, elapsedMs, System.currentTimeMillis());
+            if (saved == null) return false;
+            store.saveFromSidebar(saved);
+        }
+        engine.notifySidebarHistoryChanged(entryId);
+        return true;
+    }
+
+    private AgentModels.Chat applySidebarOverview(AgentModels.Chat previous, JSONObject bundle, String fallbackModel,
+                                                  JSONArray freshSteps, AgentModels.Ask asked, long elapsedMs, long atMs) {
+        String bvid = stringValue(bundle, "bvid").trim();
+        if (bvid.isEmpty()) return null;
+        String overview = overviewText(bundle);
+        if (overview.isEmpty()) return null;
+        String finalText = clip(overview, 12000);
+        boolean fresh = freshSteps != null;
+
+        List<AgentModels.Step> prevSteps = previous == null ? new ArrayList<>() : new ArrayList<>(previous.steps);
+        AgentModels.Step oldDraftStep = null;
+        AgentModels.Step oldOverviewStep = null;
+        AgentModels.Step oldQuickThink = null;
+        List<AgentModels.Step> oldProcessAll = new ArrayList<>();
+        List<AgentModels.Step> restSteps = new ArrayList<>();
+        for (AgentModels.Step step : prevSteps) {
+            if (step == null) continue;
+            String sid = step.id == null ? "" : step.id;
+            if ("side-draft".equals(sid)) {
+                oldDraftStep = step.copy();
+                continue;
+            }
+            if ("side-overview".equals(sid)) {
+                oldOverviewStep = step.copy();
+                continue;
+            }
+            if ("side-think-analyze".equals(sid)) oldQuickThink = step.copy();
+            if (isProcessStep(sid)) {
+                oldProcessAll.add(step.copy());
+            } else {
+                restSteps.add(step.copy());
+            }
+        }
+
+        boolean wasOldDraftOnly = false;
+        List<AgentModels.Step> quickProcess = new ArrayList<>();
+        List<AgentModels.Step> enrichProcess = new ArrayList<>();
+        String draftText;
+        if (fresh) {
+            for (int i = 0; i < freshSteps.length(); i += 1) {
+                JSONObject row = freshSteps.optJSONObject(i);
+                if (row != null) {
+                    AgentModels.Step step = AgentModels.Step.fromJson(row);
+                    if (step != null) quickProcess.add(step);
+                }
+            }
+            draftText = finalText;
+        } else {
+            for (AgentModels.Step step : oldProcessAll) {
+                if (isQuickProcessStep(step.id)) quickProcess.add(step);
+                if (isEnrichProcessStep(step.id)) enrichProcess.add(step);
+            }
+            if (quickProcess.isEmpty()) {
+                JSONArray cached = cachedProcessSteps(bundle, fallbackModel, atMs);
+                for (int i = 0; i < cached.length(); i += 1) {
+                    JSONObject row = cached.optJSONObject(i);
+                    if (row != null) quickProcess.add(AgentModels.Step.fromJson(row));
+                }
+            }
+            String previousPhase = previous != null && previous.sidebarBundle != null
+                ? stringValue(previous.sidebarBundle, "phase") : "";
+            if (oldDraftStep != null) {
+                String text = oldDraftStep.thinking == null ? "" : oldDraftStep.thinking.trim();
+                draftText = text.isEmpty() ? null : oldDraftStep.thinking;
+            } else if (oldOverviewStep != null) {
+                String legacyDraft = legacyDraftText(prevSteps);
+                if ("draft".equals(previousPhase) && enrichProcess.isEmpty()) {
+                    wasOldDraftOnly = true;
+                    draftText = oldOverviewStep.thinking;
+                } else if (legacyDraft != null) {
+                    if (enrichProcess.isEmpty() && legacyDraft.trim().equals(finalText.trim())) wasOldDraftOnly = true;
+                    draftText = legacyDraft;
+                } else {
+                    draftText = null;
+                }
+            } else {
+                draftText = null;
+            }
+        }
+        if (draftText != null) {
+            draftText = clip(draftText, 12000);
+            if (draftText.trim().isEmpty()) draftText = null;
+        }
+        if (draftText != null && !fresh) {
+            boolean hasQuickPrompt = false;
+            for (AgentModels.Step s : quickProcess) if ("side-prompt-quick".equals(s.id)) hasQuickPrompt = true;
+            if (!hasQuickPrompt && oldQuickThink != null && oldQuickThink.arguments != null && !oldQuickThink.arguments.trim().isEmpty()) {
+                AgentModels.Step prompt = promptStepQuick(oldQuickThink.arguments.trim(), oldQuickThink.at);
+                quickProcess.add(0, prompt);
+            }
+            boolean hasEnrichPrompt = false;
+            for (AgentModels.Step s : enrichProcess) if ("side-prompt-enrich".equals(s.id)) hasEnrichPrompt = true;
+            if (oldOverviewStep != null && !wasOldDraftOnly && !enrichProcess.isEmpty() && !hasEnrichPrompt) {
+                String prompt = enrichFallbackPrompt(bundle);
+                long promptAt = oldOverviewStep.at > 0 ? oldOverviewStep.at + 1 : atMs;
+                enrichProcess.add(0, promptStepEnrich(prompt, promptAt));
+            }
+        }
+        boolean hasMutationStep = false;
+        for (AgentModels.Step s : enrichProcess) {
+            if ("tool_call".equals(s.kind) && ("overview_add".equals(s.tool) || "overview_update".equals(s.tool)
+                || "overview_remove".equals(s.tool) || "insight_set".equals(s.tool) || "clips_set".equals(s.tool)
+                || "clip_add".equals(s.tool) || "clip_update".equals(s.tool) || "clip_remove".equals(s.tool))) {
+                hasMutationStep = true;
+                break;
+            }
+        }
+        boolean includeFinal;
+        if (draftText == null) includeFinal = true;
+        else if (fresh) includeFinal = false;
+        else if (wasOldDraftOnly && enrichProcess.isEmpty()) includeFinal = false;
+        else includeFinal = oldOverviewStep != null || !draftText.trim().equals(finalText.trim()) || hasMutationStep;
+
+        AgentModels.Step draftStep = null;
+        if (draftText != null) {
+            if (!fresh && oldDraftStep != null) {
+                draftStep = oldDraftStep.copy();
+                draftStep.id = "side-draft";
+                draftStep.kind = "assistant";
+                draftStep.title = "Agent 初稿";
+                draftStep.state = "ok";
+                draftStep.detail = clip(collapseWs(draftText), 180);
+                draftStep.thinking = draftText;
+                draftStep.tool = "assistant";
+            } else {
+                long draftMs;
+                long draftTokens;
+                long draftAt;
+                if (fresh) {
+                    draftMs = elapsedMs;
+                    draftTokens = asked == null ? 0 : asked.tokensIn + asked.tokensOut;
+                    draftAt = atMs;
+                } else {
+                    draftMs = oldQuickThink == null ? 0 : oldQuickThink.ms;
+                    draftTokens = oldQuickThink == null ? 0 : oldQuickThink.tokens;
+                    draftAt = oldQuickThink == null ? atMs : oldQuickThink.at + 1;
+                }
+                draftStep = new AgentModels.Step();
+                draftStep.id = "side-draft";
+                draftStep.at = draftAt;
+                draftStep.kind = "assistant";
+                draftStep.title = "Agent 初稿";
+                draftStep.state = "ok";
+                draftStep.detail = clip(collapseWs(draftText), 180);
+                draftStep.thinking = draftText;
+                draftStep.tool = "assistant";
+                draftStep.ms = draftMs;
+                draftStep.tokens = draftTokens;
+            }
+        }
+        AgentModels.Step finalStep = null;
+        if (includeFinal) {
+            long enrichMs = 0;
+            long enrichTokens = 0;
+            for (AgentModels.Step s : enrichProcess) {
+                if ("thinking".equals(s.kind)) {
+                    enrichMs += s.ms;
+                    enrichTokens += s.tokens;
+                }
+            }
+            long fallbackMs = asked != null ? elapsedMs : (oldOverviewStep == null ? 0 : oldOverviewStep.ms);
+            long fallbackTokens = asked != null ? asked.tokensIn + asked.tokensOut : (oldOverviewStep == null ? 0 : oldOverviewStep.tokens);
+            long stepMs = (enrichMs > 0 || enrichTokens > 0) ? enrichMs : fallbackMs;
+            long stepTokens = (enrichMs > 0 || enrichTokens > 0) ? enrichTokens : fallbackTokens;
+            finalStep = new AgentModels.Step();
+            finalStep.id = "side-overview";
+            finalStep.at = atMs;
+            finalStep.kind = "assistant";
+            finalStep.title = draftText != null ? "Agent 定稿" : "Agent";
+            finalStep.state = "ok";
+            finalStep.detail = clip(collapseWs(overview), 180);
+            finalStep.thinking = finalText;
+            finalStep.tool = "assistant";
+            finalStep.ms = stepMs;
+            finalStep.tokens = stepTokens;
+        }
+        List<AgentModels.Step> newSteps = new ArrayList<>();
+        newSteps.addAll(quickProcess);
+        if (draftStep != null) newSteps.add(draftStep);
+        newSteps.addAll(enrichProcess);
+        if (finalStep != null) newSteps.add(finalStep);
+        newSteps.addAll(restSteps);
+        normalizePromptSteps(newSteps);
+
+        JSONArray qaMessages = new JSONArray();
+        if (previous != null && previous.messages != null) {
+            boolean seenUser = false;
+            for (int i = 0; i < previous.messages.length(); i += 1) {
+                Object raw = previous.messages.opt(i);
+                if (raw instanceof JSONObject) {
+                    JSONObject m = (JSONObject) raw;
+                    if (!seenUser && !"user".equals(m.optString("role", ""))) continue;
+                    seenUser = true;
+                    try {
+                        qaMessages.put(new JSONObject(m.toString()));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        JSONArray newMessages = new JSONArray();
+        try {
+            if (draftText != null) newMessages.put(new JSONObject().put("role", "assistant").put("content", draftText));
+            if (includeFinal) newMessages.put(new JSONObject().put("role", "assistant").put("content", overview));
+            for (int i = 0; i < qaMessages.length(); i += 1) newMessages.put(qaMessages.opt(i));
+        } catch (Throwable ignored) {
+        }
+        JSONObject snapshot = cloneJson(bundle);
+        ensureStructured(snapshot);
+        boolean stepsChanged = previous == null || !stepsSameForHistory(previous.steps, newSteps);
+        boolean messagesChanged = previous == null || !jsonArrayEquals(previous.messages, newMessages);
+        boolean bundleChanged = previous == null || previous.sidebarBundle == null
+            || !previous.sidebarBundle.toString().equals(snapshot.toString());
+        if (!stepsChanged && !messagesChanged && !bundleChanged && asked == null && previous != null) return null;
+
+        String bundleTitle = stringValue(bundle, "title").trim();
+        String upName = stringValue(bundle, "up_name").trim();
+        String cover = stringValue(bundle, "cover").trim();
+        long durationS = bundle.optLong("duration_s", 0L);
+        String model = stringValue(bundle, "model").trim();
+        if (model.isEmpty()) model = fallbackModel == null ? "" : fallbackModel.trim();
+        AgentModels.Chat saved = previous != null ? previous : newSidebarChat(bvid, bundleTitle, model, atMs);
+        saved.id = chatIdFor(bvid);
+        if (!bundleTitle.isEmpty()) saved.title = chatTitle(bundleTitle);
+        else if (saved.title == null || saved.title.trim().isEmpty()) saved.title = chatTitle(saved.openedTitle);
+        String videoTitle = bundleTitle.isEmpty() ? (saved.openedTitle == null ? "" : saved.openedTitle) : bundleTitle;
+        if (!model.isEmpty()) saved.model = model;
+        saved.openedBvid = bvid;
+        saved.openedTitle = videoTitle;
+        saved.systemPrompt = "";
+        saved.steps = newSteps;
+        saved.state = "idle";
+        int turns = 0;
+        for (AgentModels.Step step : newSteps) if ("user".equals(step.kind)) turns += 1;
+        if (turns > 0) saved.note = "AI 陪看 · 速览 + " + turns + " 轮问答";
+        else if (!includeFinal && draftText != null) saved.note = "AI 陪看 · 快速初稿";
+        else saved.note = "AI 陪看 · 速览";
+        if (asked != null) {
+            saved.tokensIn += asked.tokensIn;
+            saved.tokensOut += asked.tokensOut;
+            saved.tokensCached += Math.min(asked.tokensCached, asked.tokensIn);
+            saved.costCny += asked.costCny;
+            saved.modelMs += elapsedMs;
+        }
+        saved.updatedAt = System.currentTimeMillis() / 1000L;
+        saved.messages = newMessages;
+        saved.sidebarBundle = snapshot;
+        return saved;
+    }
+
+    private static boolean jsonArrayEquals(JSONArray a, JSONArray b) {
+        if (a == null || b == null) return a == b;
+        return a.toString().equals(b.toString());
+    }
+
+    private void appendProcessSteps(String bvid, List<AgentModels.Step> steps, double[] usage, boolean beforeOverview) {
+        if (steps == null || steps.isEmpty()) return;
+        upsertProcessSteps(bvid, steps, usage, beforeOverview);
+    }
+
+    private void upsertProcessSteps(String bvid, List<AgentModels.Step> steps, double[] usage, boolean beforeOverview) {
+        if ((steps == null || steps.isEmpty()) && usage == null) return;
+        String entryId = chatIdFor(bvid);
+        boolean changed = false;
+        synchronized (store) {
+            AgentModels.Chat chat = store.get(entryId);
+            if (chat == null) return;
+            List<AgentModels.Step> added = new ArrayList<>();
+            if (steps != null) {
+                for (AgentModels.Step step : steps) {
+                    if (step == null) continue;
+                    int position = -1;
+                    for (int i = 0; i < chat.steps.size(); i += 1) {
+                        AgentModels.Step existing = chat.steps.get(i);
+                        if (existing != null && step.id.equals(existing.id)) {
+                            position = i;
+                            break;
+                        }
+                    }
+                    if (position >= 0) {
+                        if (!stepsEqual(chat.steps.get(position), step)) {
+                            chat.steps.set(position, step);
+
+                            changed = true;
+                        }
+                    } else {
+                        added.add(step);
+                    }
+                }
+            }
+            if (!added.isEmpty()) {
+                if (beforeOverview) {
+                    int insertAt = chat.steps.size();
+                    for (int i = 0; i < chat.steps.size(); i += 1) {
+                        AgentModels.Step s = chat.steps.get(i);
+                        if (s != null && "side-overview".equals(s.id)) {
+                            insertAt = i;
+                            break;
+                        }
+                    }
+                    for (AgentModels.Step step : added) {
+                        chat.steps.add(insertAt, step);
+                        insertAt += 1;
+                    }
+                } else {
+                    chat.steps.addAll(added);
+                }
+                changed = true;
+            }
+            if (usage != null) {
+                chat.tokensIn += (long) usage[0];
+                chat.tokensOut += (long) usage[1];
+                chat.tokensCached += (long) Math.min(usage[2], usage[0]);
+                chat.costCny += usage[3];
+                chat.modelMs += (long) usage[4];
+                changed = true;
+            }
+            if (!changed) return;
+            chat.updatedAt = System.currentTimeMillis() / 1000L;
+            store.saveFromSidebar(chat);
+        }
+        engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    private void appendConversationMessage(String bvid, AgentModels.Step step, String role) {
+        String entryId = chatIdFor(bvid);
+        synchronized (store) {
+            AgentModels.Chat chat = store.get(entryId);
+            if (chat == null) return;
+            int pos = -1;
+            for (int i = 0; i < chat.steps.size(); i += 1) {
+                AgentModels.Step existing = chat.steps.get(i);
+                if (existing != null && step.id.equals(existing.id)) {
+                    pos = i;
+                    break;
+                }
+            }
+            if (pos >= 0) chat.steps.set(pos, step);
+            else chat.steps.add(step);
+            try {
+                chat.messages.put(new JSONObject().put("role", role).put("content", step.thinking));
+            } catch (Throwable ignored) {
+            }
+            chat.updatedAt = System.currentTimeMillis() / 1000L;
+            store.saveFromSidebar(chat);
+        }
+        engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    private AgentModels.Chat chatForSidebar(String bvid) {
+        synchronized (store) {
+            return store.get(chatIdFor(bvid));
+        }
+    }
+
+    /**
+     * Normalize and migrate one saved sidebar history entry on open, like the
+     * desktop select_chat path: strip legacy system prompts, normalize prompt
+     * rows, backfill evidence rows and recover the quick-draft round.
+     */
+    boolean prepareSavedHistory(AgentModels.Chat chat) {
+        if (chat == null || chat.id == null || !chat.id.startsWith("sidebar-")) return false;
+        String bvid = chat.openedBvid != null && !chat.openedBvid.trim().isEmpty()
+            ? chat.openedBvid.trim() : chat.id.substring("sidebar-".length());
+        synchronized (store) {
+            boolean changed = normalizeSavedHistory(chat);
+            if (isLoopActive(bvid)) return changed;
+            boolean hasProcess = false;
+            boolean hasDraft = false;
+            boolean hasOverview = false;
+            boolean hasQuickPrompt = false;
+            boolean hasEnrichPrompt = false;
+            boolean hasEnrichProcess = false;
+            for (AgentModels.Step step : chat.steps) {
+                if (step == null || step.id == null) continue;
+                String sid = step.id;
+                if (isProcessStep(sid)) hasProcess = true;
+                if ("side-draft".equals(sid)) hasDraft = true;
+                if ("side-overview".equals(sid)) hasOverview = true;
+                if ("side-prompt-quick".equals(sid)) hasQuickPrompt = true;
+                if ("side-prompt-enrich".equals(sid)) hasEnrichPrompt = true;
+                if (sid.startsWith("side-enrich-")) hasEnrichProcess = true;
+            }
+            boolean canRecoverDraft = !hasDraft && hasOverview && legacyDraftText(chat.steps) != null;
+            boolean needsPromptBackfill = !hasQuickPrompt || (hasEnrichProcess && !hasEnrichPrompt);
+            if (hasOverview && (!hasProcess || canRecoverDraft || needsPromptBackfill)) {
+                JSONObject bundle = bundleGetInternal(bvid);
+                if (bundle == null) bundle = bundleFromHistory(bvid);
+                if (bundle != null) {
+                    ensureStructured(bundle);
+                    String fallback = chat.model == null ? "" : chat.model;
+                    String model = stringValue(bundle, "model").trim();
+                    if (model.isEmpty()) model = fallback;
+                    AgentModels.Chat updated = applySidebarOverview(chat, bundle, model, null, null, 0L,
+                        System.currentTimeMillis());
+                    if (updated != null) changed = true;
+                }
+            }
+            return changed;
+        }
+    }
+
+    private JSONObject bundleFromHistory(String bvid) {
+        String entryId = chatIdFor(bvid);
+        AgentModels.Chat chat;
+        synchronized (store) {
+            chat = store.get(entryId);
+        }
+        if (chat == null) return null;
+        if (chat.sidebarBundle != null) {
+            try {
+                JSONObject bundle = cloneJson(chat.sidebarBundle);
+                ensureStructured(bundle);
+                JSONArray overview = bundle.optJSONArray("overview");
+                if (overview != null && overview.length() > 0) {
+                    bundle.put("bvid", bvid);
+                    if (stringValue(bundle, "title").trim().isEmpty()) bundle.put("title", chat.openedTitle == null ? "" : chat.openedTitle);
+                    if (stringValue(bundle, "up_name").trim().isEmpty()) bundle.put("up_name", "");
+                    if (stringValue(bundle, "cover").trim().isEmpty()) bundle.put("cover", "");
+                    if (bundle.optLong("duration_s", 0L) == 0) bundle.put("duration_s", 0L);
+                    if (stringValue(bundle, "model").trim().isEmpty()) bundle.put("model", chat.model == null ? "" : chat.model);
+                    if (stringValue(bundle, "phase").trim().isEmpty()) bundle.put("phase", "ready");
+                    if (!bundle.has("revision") || bundle.isNull("revision")) bundle.put("revision", 1);
+                    return bundle;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        // Legacy fallback: parse rendered overview text.
+        String rendered = "";
+        for (AgentModels.Step step : chat.steps) {
+            if (step != null && "side-overview".equals(step.id) && step.thinking != null && !step.thinking.trim().isEmpty()) {
+                rendered = step.thinking;
+                break;
+            }
+        }
+        if (rendered.isEmpty() && chat.messages != null && chat.messages.length() > 1) {
+            JSONObject m = chat.messages.optJSONObject(1);
+            if (m != null && "assistant".equals(m.optString("role", ""))) rendered = m.optString("content", "");
+        }
+        if (rendered.trim().isEmpty()) return null;
+        return legacyBundle(bvid, chat.openedTitle == null ? "" : chat.openedTitle, "", "", 0L,
+            chat.model == null ? "" : chat.model, rendered);
+    }
+
+    private static JSONObject legacyBundle(String bvid, String title, String upName, String cover,
+                                           long durationS, String model, String rendered) {
+        String marker = "片段导引：";
+        int splitAt = -1;
+        int search = 0;
+        while (true) {
+            int idx = rendered.indexOf(marker, search);
+            if (idx < 0) break;
+            if (idx == 0 || rendered.charAt(idx - 1) == '\n') {
+                splitAt = idx;
+                break;
+            }
+            search = idx + marker.length();
+        }
+        String prose = splitAt >= 0 ? rendered.substring(0, splitAt).trim() : rendered.trim();
+        String bullets = splitAt >= 0 ? rendered.substring(splitAt + marker.length()) : null;
+        JSONArray overview = overviewBlocksFromSummary(prose);
+        if (overview.length() == 0) return null;
+        JSONArray clips = new JSONArray();
+        Set<String> used = new HashSet<>();
+        if (bullets != null) {
+            for (String rawLine : bullets.split("\n")) {
+                String line = rawLine.trim().replaceAll("^[·•\\-*]+", "").trim();
+                if (line.isEmpty()) continue;
+                String[] parts = line.split("\\s+", 2);
+                if (parts.length == 0) continue;
+                String timeToken = parts[0];
+                String rest = parts.length > 1 ? parts[1].trim() : "";
+                Double start = null;
+                Double end = null;
+                for (String sep : new String[]{"–", "—", "~", "-"}) {
+                    int pos = timeToken.indexOf(sep);
+                    if (pos > 0) {
+                        Double s1 = parseClockSeconds(timeToken.substring(0, pos));
+                        Double s2 = parseClockSeconds(timeToken.substring(pos + sep.length()));
+                        if (s1 != null && s2 != null && s2 > s1) {
+                            start = s1;
+                            end = s2;
+                            break;
+                        }
+                    }
+                }
+                if (start == null) start = parseClockSeconds(timeToken);
+                if (start == null) continue;
+                int colon = rest.indexOf('：');
+                String clipT = colon >= 0 ? rest.substring(0, colon).trim() : rest;
+                String reason = colon >= 0 ? rest.substring(colon + 1).trim() : "";
+                if (clipT.isEmpty()) continue;
+                String id = chooseId("c" + (long) roundMs(start), used);
+                JSONObject item = new JSONObject();
+                try {
+                    item.put("id", id);
+                    item.put("start_s", start);
+                    if (end != null) item.put("end_s", end);
+                    item.put("title", clip(clipT, 40));
+                    item.put("reason", clip(reason, 80));
+                } catch (Throwable ignored) {
+                }
+                clips.put(item);
+            }
+        }
+        fillClipEnds(clips, durationS);
+        JSONObject bundle = new JSONObject();
+        try {
+            bundle.put("bvid", bvid);
+            bundle.put("title", title);
+            bundle.put("up_name", upName);
+            bundle.put("cover", cover);
+            bundle.put("duration_s", durationS);
+            bundle.put("tname", "");
+            bundle.put("generated_at", System.currentTimeMillis() / 1000L);
+            bundle.put("model", model);
+            bundle.put("revision", 1);
+            bundle.put("phase", "ready");
+            bundle.put("overview", overview);
+            bundle.put("clips", clips);
+            bundle.put("summary", "");
+            bundle.put("highlights", new JSONArray());
+            bundle.put("tags", new JSONArray());
+            bundle.put("recommendations", new JSONArray());
+            JSONObject evidence = new JSONObject();
+            evidence.put("subtitle_cues", 0);
+            evidence.put("danmaku_peaks", 0);
+            bundle.put("evidence", evidence);
+            bundle.put("from_history", true);
+        } catch (Throwable ignored) {
+        }
+        ensureStructured(bundle);
+        return bundle;
+    }
+
+    private static Double parseClockSeconds(String token) {
+        if (token == null) return null;
+        String[] parts = token.trim().split(":");
+        if (parts.length < 2 || parts.length > 3) return null;
+        double total = 0;
+        try {
+            for (String part : parts) {
+                double value = Double.parseDouble(part.trim());
+                if (!Double.isFinite(value) || value < 0) return null;
+                total = total * 60.0 + value;
+            }
+            return total;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------ mutation on live bundle
+
+    private JSONObject mutateBundle(String bvid, long generation, String tool, JSONObject args) throws Exception {
+        if (!generationCurrent(bvid, generation)) throw new Exception("AI 陪看分析已取消或切换了视频");
+        JSONObject updated;
+        JSONObject outcome;
+        synchronized (lock) {
+            if (!generationCurrent(bvid, generation)) throw new Exception("AI 陪看分析已取消或切换了视频");
+            JSONObject bundle = bundles.get(bvid);
+            if (bundle == null) throw new Exception("当前视频的 AI 陪看数据不存在");
+            outcome = applyMutation(bundle, tool, args);
+            updated = cloneJson(bundle);
+        }
+        persistBundle(bvid, updated);
+        notifyListeners(bvid);
+        recordOverview(updated, stringValue(updated, "model"), null, null, 0L);
+        return outcome;
+    }
+
+    // ------------------------------------------------------------ model access
+
+    private ProviderStore.Config requireConfig() throws Exception {
+        ProviderStore.Config config = ProviderStore.active(context);
+        if (config == null || !config.usable()) {
+            throw new Exception("还没有配置模型 API Key，先在 Agent 设置里填写");
+        }
+        return config;
+    }
+
+    private static String modelLabel(ProviderStore.Config config) {
+        if (config == null) return "";
+        if (config.modelId != null && !config.modelId.isEmpty()) return config.modelId;
+        return config.modelName == null ? "" : config.modelName;
+    }
+
+    private static boolean sidebarErrorRetryable(Throwable error) {
+        String text = (error == null || error.getMessage() == null ? "" : error.getMessage()).toLowerCase(Locale.ROOT);
+        if (text.contains("http 400") || text.contains("http 401") || text.contains("http 403")
+            || text.contains("http 404") || text.contains("解析失败") || text.contains("密钥")
+            || text.contains("api key")) return false;
+        return true;
+    }
+
+    private static boolean sidebarContentMarksDone(String content) {
+        if (content == null) return false;
+        String cleaned = content.trim();
+        while (cleaned.length() > 0) {
+            char ch = cleaned.charAt(cleaned.length() - 1);
+            if (Character.isWhitespace(ch) || ch == '。' || ch == '！' || ch == '!' || ch == '.' || ch == '～' || ch == '~') {
+                cleaned = cleaned.substring(0, cleaned.length() - 1).trim();
+            } else break;
+        }
+        return "完成".equals(cleaned) || "已完成".equals(cleaned);
+    }
+
+    private AgentModels.Ask askSidebarAgentWithRetry(ProviderStore.Config config, JSONArray messages, JSONArray tools) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt += 1) {
+            try {
+                return AgentLlm.get().askRaw(config, messages, tools, 16000, 0.3d);
+            } catch (Exception error) {
+                last = error;
+                if (attempt >= 2 || !sidebarErrorRetryable(error)) throw error;
+                Thread.sleep(800L * (attempt + 1));
+            }
+        }
+        throw last == null ? new Exception("模型调用失败") : last;
+    }
+
+    // ------------------------------------------------------------ agent runner
+
+    private static String sidebarToolLabel(AgentModels.ToolCall call) {
+        boolean mutation = "overview_add".equals(call.name) || "overview_update".equals(call.name)
+            || "overview_remove".equals(call.name) || "insight_set".equals(call.name) || "clips_set".equals(call.name);
+        if (mutation) return toolTitle(call.name);
+        return AgentAssets.label(call.name);
+    }
+
+    private static boolean isMutationTool(String name) {
+        return "overview_add".equals(name) || "overview_update".equals(name) || "overview_remove".equals(name)
+            || "insight_set".equals(name) || "clips_set".equals(name);
+    }
+
+    private static boolean validBvid(String value) {
+        if (value == null) return false;
+        String v = value.trim();
+        if (v.length() != 12 || !v.startsWith("BV")) return false;
+        for (int i = 2; i < v.length(); i += 1) {
+            char ch = v.charAt(i);
+            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return false;
+        }
+        return true;
+    }
+
+    private static boolean userMessagesMentionBvid(JSONArray messages, String bvid) {
+        String target = bvid == null ? "" : bvid.trim();
+        if (target.isEmpty() || messages == null) return false;
+        for (int i = 0; i < messages.length(); i += 1) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message == null || !"user".equals(message.optString("role", ""))) continue;
+            String text = contentText(message.opt("content"));
+            if (text.contains(target)) return true;
+        }
+        return false;
+    }
+
+    private static String contentText(Object content) {
+        if (content == null || content == JSONObject.NULL) return "";
+        if (content instanceof String) return (String) content;
+        if (content instanceof JSONArray) {
+            StringBuilder sb = new StringBuilder();
+            JSONArray arr = (JSONArray) content;
+            for (int i = 0; i < arr.length(); i += 1) {
+                JSONObject part = arr.optJSONObject(i);
+                if (part != null && part.has("text")) sb.append(part.optString("text", ""));
+            }
+            return sb.toString();
+        }
+        return String.valueOf(content);
+    }
+
+    private static void bindToolCallBvid(AgentModels.ToolCall call, String currentBvid, JSONArray messages) {
+        String current = currentBvid == null ? "" : currentBvid.trim();
+        if (current.isEmpty() || call == null) return;
+        JSONObject args;
+        String rawArgs = call.arguments == null ? "" : call.arguments.trim();
+        if (rawArgs.isEmpty()) {
+            args = new JSONObject();
+        } else {
+            try {
+                args = new JSONObject(rawArgs);
+            } catch (Throwable ignored) {
+                return;
+            }
+        }
+        if (!"watch_clip".equals(call.name) && !args.has("bvid")) return;
+        String raw = args.optString("bvid", "").trim();
+        boolean explicitOther = !raw.equals(current) && validBvid(raw) && userMessagesMentionBvid(messages, raw);
+        if (!raw.equals(current) && !explicitOther) {
+            try {
+                args.put("bvid", current);
+                call.arguments = args.toString();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static long toolLong(JSONObject obj, String key, long fallback) {
+        if (obj == null) return fallback;
+        Object v = obj.opt(key);
+        if (v instanceof Number) return ((Number) v).longValue();
+        return fallback;
+    }
+
+    private static final class ToolSkippedOutcome {
+        String summary;
+        JSONObject payload;
+    }
+
+    private static AgentModels.ToolOutcome skippedOutcome(String summary, JSONObject payload) {
+        AgentModels.ToolOutcome out = new AgentModels.ToolOutcome();
+        String text = pretty(payload);
+        out.content = text;
+        out.output = text;
+        out.summary = summary;
+        return out;
+    }
+
+    private AgentModels.ToolOutcome executeGeneralTool(AgentModels.Chat chat, AgentModels.ToolState state,
+                                                       AgentModels.ToolCall call) throws Exception {
+        int attempts = AgentToolkit.isRetryable(call.name) ? 3 : 1;
+        Exception last = null;
+        for (int attempt = 0; attempt < attempts; attempt += 1) {
+            try {
+                JSONObject args = AgentToolkit.parseArgs(call.arguments);
+                return toolkit.execute(call.name, args, state, chat);
+            } catch (Exception error) {
+                last = error;
+                if (attempt + 1 >= attempts) break;
+                try {
+                    Thread.sleep(450L * (attempt + 1));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new Exception("已取消");
+                }
+            }
+        }
+        throw last == null ? new Exception("工具调用失败") : last;
+    }
+
+    private AgentModels.ToolState sidebarAgentState(OpenedVideo opened, String runTag) {
+        AgentModels.ToolState state = new AgentModels.ToolState();
+        state.openedBvid = opened.bvid;
+        state.openedTitle = opened.title;
+        state.openedAid = opened.aid;
+        state.openedCid = opened.cid;
+        state.openedDurationS = opened.durationS;
+        state.openedUpName = opened.upName;
+        state.openedUpMid = opened.upMid;
+        state.openedCues = new ArrayList<>(opened.cues);
+        state.chat = true;
+        File chatDir = store.workDir(chatIdFor(opened.bvid));
+        File dir = new File(new File(chatDir, "tools"), runTag == null ? "run" : runTag);
+        if (!dir.exists()) //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        state.workDir = dir.getAbsolutePath();
+        return state;
+    }
+
+    private void compactImageMessages(JSONArray messages) {
+        if (messages == null) return;
+        for (int i = 0; i < messages.length(); i += 1) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message == null) continue;
+            if (!"user".equals(message.optString("role", ""))) continue;
+            Object content = message.opt("content");
+            if (content instanceof JSONArray) {
+                try {
+                    message.put("content", "[之前看过的画面拼图已从上下文移除；需要时重新请求分段画面。]");
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private TurnResult runAgentTurns(ProviderStore.Config config, OpenedVideo opened, String bvid, long generation,
+                                     JSONArray messages, JSONArray tools, String stepPrefix, String runTag,
+                                     int turnOffset, int maxTurns, boolean beforeOverview,
+                                     AgentModels.ToolState[] stateHolder) {
+        TurnResult result = new TurnResult();
+        List<String[]> watchSeen = new ArrayList<>();
+        String model = modelLabel(config);
+        while (result.turns < maxTurns) {
+            if (!generationCurrent(bvid, generation)) return result;
+            int round = turnOffset + result.turns + 1;
+            String thinkId = stepPrefix + "-" + runTag + "-t" + round + "-think";
+            AgentModels.Step runningThink = new AgentModels.Step();
+            runningThink.id = thinkId;
+            runningThink.at = System.currentTimeMillis();
+            runningThink.kind = "thinking";
+            runningThink.title = "思考";
+            runningThink.meta = model;
+            runningThink.state = "running";
+            runningThink.detail = "Agent 编辑 · 第 " + round + " 轮 · 正在调用 " + model + " 等待回复…";
+            runningThink.thinking = "正在等待模型响应…";
+            runningThink.tool = "deepseek";
+            upsertProcessSteps(bvid, Collections.singletonList(runningThink), null, beforeOverview);
+            long callStarted = System.currentTimeMillis();
+            AgentModels.Ask asked;
+            try {
+                asked = askSidebarAgentWithRetry(config, messages, tools);
+            } catch (Throwable error) {
+                AgentModels.Step failed = new AgentModels.Step();
+                failed.id = thinkId;
+                failed.at = System.currentTimeMillis();
+                failed.kind = "thinking";
+                failed.title = "思考";
+                failed.meta = model;
+                failed.state = "failed";
+                String msg = "模型调用失败：" + AgentEngine.messageOf(error);
+                failed.detail = clip(msg, 180);
+                failed.thinking = msg;
+                failed.tool = "deepseek";
+                upsertProcessSteps(bvid, Collections.singletonList(failed), null, beforeOverview);
+                break;
+            }
+            long callMs = Math.max(0L, System.currentTimeMillis() - callStarted);
+            if (!generationCurrent(bvid, generation)) return result;
+            result.turns += 1;
+            List<AgentModels.ToolCall> toolCalls = new ArrayList<>();
+            for (AgentModels.ToolCall c : asked.toolCalls) {
+                if (c == null) continue;
+                AgentModels.ToolCall copy = new AgentModels.ToolCall();
+                copy.id = c.id == null ? "" : c.id;
+                copy.name = c.name == null ? "" : c.name;
+                copy.arguments = c.arguments == null ? "" : c.arguments;
+                toolCalls.add(copy);
+            }
+            for (AgentModels.ToolCall call : toolCalls) {
+                if (!isMutationTool(call.name)) bindToolCallBvid(call, bvid, messages);
+            }
+            StringBuilder names = new StringBuilder();
+            for (AgentModels.ToolCall call : toolCalls) {
+                if (names.length() > 0) names.append("、");
+                names.append(call.name);
+            }
+            String toolSummary = names.length() == 0 ? "未调用工具" : names.toString();
+            String reasoning = asked.reasoning == null ? "" : asked.reasoning.trim();
+            String thought;
+            if (!reasoning.isEmpty()) thought = clip(reasoning, 1200);
+            else if (toolCalls.isEmpty()) thought = "模型没有继续调用工具，结束编辑。";
+            else thought = "第 " + round + " 轮通过工具继续：" + toolSummary;
+            AgentModels.Step thinkStep = new AgentModels.Step();
+            thinkStep.id = thinkId;
+            thinkStep.at = System.currentTimeMillis();
+            thinkStep.kind = "thinking";
+            thinkStep.title = "思考";
+            thinkStep.meta = model;
+            thinkStep.state = "ok";
+            thinkStep.detail = "Agent 编辑 · 第 " + round + " 轮 · 输入 " + asked.tokensIn + " tok · 输出 "
+                + asked.tokensOut + " tok · " + (toolCalls.isEmpty() ? "结束编辑" : toolCalls.size() + " 个工具调用");
+            thinkStep.thinking = thought;
+            thinkStep.tool = "deepseek";
+            thinkStep.ms = callMs;
+            thinkStep.tokens = asked.tokensIn + asked.tokensOut;
+            upsertProcessSteps(bvid, Collections.singletonList(thinkStep),
+                new double[]{asked.tokensIn, asked.tokensOut, asked.tokensCached, asked.costCny, callMs},
+                beforeOverview);
+            result.turnLog.add(toolSummary);
+            if (toolCalls.isEmpty()) {
+                result.lastContent = asked.content == null ? "" : asked.content.trim();
+                result.stopped = true;
+                break;
+            }
+            try {
+                JSONObject assistant = new JSONObject();
+                assistant.put("role", "assistant");
+                assistant.put("content", asked.content == null ? "" : asked.content);
+                JSONArray calls = new JSONArray();
+                for (AgentModels.ToolCall call : toolCalls) {
+                    JSONObject fn = new JSONObject();
+                    fn.put("name", call.name);
+                    fn.put("arguments", call.arguments);
+                    calls.put(new JSONObject().put("id", call.id).put("type", "function").put("function", fn));
+                }
+                assistant.put("tool_calls", calls);
+                messages.put(assistant);
+            } catch (Throwable ignored) {
+            }
+            compactImageMessages(messages);
+            int lastMutationIndex = -1;
+            for (int i = 0; i < toolCalls.size(); i += 1) {
+                if (isMutationTool(toolCalls.get(i).name)) lastMutationIndex = i;
+            }
+            boolean roundAllOk = true;
+            List<JSONObject> imageMessages = new ArrayList<>();
+            AgentModels.Chat chatRef = chatForSidebar(bvid);
+            for (int index = 0; index < toolCalls.size(); index += 1) {
+                AgentModels.ToolCall call = toolCalls.get(index);
+                if (!generationCurrent(bvid, generation)) return result;
+                JSONObject argsValue;
+                try {
+                    argsValue = call.arguments == null || call.arguments.trim().isEmpty()
+                        ? new JSONObject() : new JSONObject(call.arguments);
+                } catch (Throwable ignored) {
+                    argsValue = new JSONObject();
+                    try {
+                        argsValue.put("raw", call.arguments);
+                    } catch (Throwable ignored2) {
+                    }
+                }
+                String prefix = stepPrefix + "-" + runTag + "-t" + round + "-c" + index;
+                String argsPretty = clip(pretty(argsValue), 12000);
+                boolean isMutation = isMutationTool(call.name);
+                String label = sidebarToolLabel(call);
+                AgentModels.Step runningCall = new AgentModels.Step();
+                runningCall.id = prefix + "-call";
+                runningCall.at = System.currentTimeMillis();
+                runningCall.kind = "tool_call";
+                runningCall.title = label;
+                runningCall.meta = call.name;
+                runningCall.state = "running";
+                runningCall.detail = clip(collapseWs(argsPretty), 180);
+                runningCall.arguments = argsPretty;
+                runningCall.tool = call.name;
+                upsertProcessSteps(bvid, Collections.singletonList(runningCall), null, beforeOverview);
+                try {
+                    Thread.sleep(SIDEBAR_STEP_PAUSE_MS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return result;
+                }
+                if (!generationCurrent(bvid, generation)) return result;
+                long toolStarted = System.currentTimeMillis();
+                if (isMutation) {
+                    JSONObject payload;
+                    try {
+                        payload = mutateBundle(bvid, generation, call.name, argsValue);
+                    } catch (Throwable error) {
+                        payload = new JSONObject();
+                        try {
+                            payload.put("ok", false);
+                            payload.put("error", AgentEngine.messageOf(error));
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (!generationCurrent(bvid, generation)) return result;
+                    boolean ok = payload.optBoolean("ok", false);
+                    if (ok) result.mutated = true;
+                    else roundAllOk = false;
+                    long toolMs = Math.max(0L, System.currentTimeMillis() - toolStarted);
+                    boolean keepState = index == lastMutationIndex;
+                    JSONObject modelPayload = compactMutationPayload(payload, keepState);
+                    String detail = toolResultDetail(call.name, argsValue, payload);
+                    AgentModels.Step[] steps = toolSteps(prefix, label, call.name, argsValue, modelPayload, detail, toolMs, System.currentTimeMillis());
+                    if (!payload.optBoolean("ok", false)) {
+                        steps[0].state = "failed";
+                        steps[1].state = "failed";
+                    }
+                    List<AgentModels.Step> stepList = new ArrayList<>();
+                    stepList.add(steps[0]);
+                    stepList.add(steps[1]);
+                    upsertProcessSteps(bvid, stepList, null, beforeOverview);
+                    try {
+                        messages.put(new JSONObject().put("role", "tool").put("tool_call_id", call.id)
+                            .put("content", clip(modelPayload.toString(), 16000)));
+                    } catch (Throwable ignored) {
+                    }
+                } else {
+                    AgentModels.ToolOutcome skipped = null;
+                    if ("watch_clip".equals(call.name)) {
+                        long startS = toolLong(argsValue, "start_s", 0L);
+                        String keyBvid = argsValue.optString("bvid", "").trim();
+                        if (keyBvid.isEmpty()) keyBvid = bvid.trim();
+                        String[] key = new String[]{keyBvid, String.valueOf(startS)};
+                        boolean duplicate = false;
+                        for (String[] seen : watchSeen) {
+                            if (seen[0].equals(key[0]) && seen[1].equals(key[1])) {
+                                duplicate = true;
+                                break;
+                            }
+                        }
+                        if (duplicate) {
+                            try {
+                                JSONObject p = new JSONObject().put("ok", true).put("skipped", true)
+                                    .put("duplicate", true).put("note",
+                                        "start_s = " + startS + " 的画面已经看过，不要重复请求同一段；请立即用 clips_set / insight_set / overview_* 完成修改，或结束本轮。");
+                                skipped = skippedOutcome("已看过该段画面 · 跳过重复抽帧", p);
+                            } catch (Throwable ignored) {
+                            }
+                        } else if (watchSeen.size() >= SIDEBAR_WATCH_CLIP_MAX_SEGMENTS) {
+                            try {
+                                JSONObject p = new JSONObject().put("ok", true).put("skipped", true)
+                                    .put("limit_reached", true).put("note",
+                                        "watch_clip 已达到上限（最多 " + SIDEBAR_WATCH_CLIP_MAX_SEGMENTS
+                                            + " 段不同起点）。不要继续抽帧；请基于已看过的画面、弹幕、评论和字幕立即调用 clips_set / insight_set / overview_*。");
+                                skipped = skippedOutcome("已达画面抽帧上限 · 请开始写入", p);
+                            } catch (Throwable ignored) {
+                            }
+                        } else {
+                            watchSeen.add(key);
+                        }
+                    }
+                    if (skipped == null && "video_keywords".equals(call.name) && beforeOverview
+                        && opened != null && opened.cues.isEmpty() && opened.durationS >= 600) {
+                        try {
+                            JSONObject p = new JSONObject().put("ok", true).put("skipped", true)
+                                .put("slow_scan_skipped", true).put("note",
+                                    "当前视频没有官方字幕且时长较长，初始整理阶段已跳过全片 video_keywords 视觉扫描（很慢）。请改用 comments / danmaku 和最多 4 段不同起点的 watch_clip，随后立即用 clips_set / insight_set / overview_* 完成修改。");
+                            skipped = skippedOutcome("无字幕长视频 · 跳过全片关键词扫描", p);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    AgentModels.ToolOutcome outcome;
+                    try {
+                        if (skipped != null) outcome = skipped;
+                        else {
+                            if (chatRef == null) chatRef = chatForSidebar(bvid);
+                            if (chatRef == null) throw new Exception("对话记录不存在");
+                            outcome = executeGeneralTool(chatRef, stateHolder[0], call);
+                        }
+                    } catch (Throwable error) {
+                        roundAllOk = false;
+                        outcome = null;
+                        String message = AgentEngine.messageOf(error);
+                        long toolMs = Math.max(0L, System.currentTimeMillis() - toolStarted);
+                        if (!generationCurrent(bvid, generation)) return result;
+                        JSONObject errorJson = new JSONObject();
+                        try {
+                            errorJson.put("ok", false);
+                            errorJson.put("error", message);
+                        } catch (Throwable ignored) {
+                        }
+                        String errorPretty = clip(pretty(errorJson), 8000);
+                        AgentModels.Step callStep = new AgentModels.Step();
+                        callStep.id = prefix + "-call";
+                        callStep.at = System.currentTimeMillis();
+                        callStep.kind = "tool_call";
+                        callStep.title = label;
+                        callStep.meta = call.name;
+                        callStep.state = "failed";
+                        callStep.detail = clip(collapseWs(argsPretty), 180);
+                        callStep.arguments = argsPretty;
+                        callStep.tool = call.name;
+                        AgentModels.Step resultStep = new AgentModels.Step();
+                        resultStep.id = prefix + "-result";
+                        resultStep.at = callStep.at + 1;
+                        resultStep.kind = "tool_result";
+                        resultStep.title = label;
+                        resultStep.meta = call.name;
+                        resultStep.state = "failed";
+                        resultStep.detail = clip(message, 240);
+                        resultStep.arguments = argsPretty;
+                        resultStep.output = errorPretty;
+                        resultStep.tool = call.name;
+                        resultStep.ms = toolMs;
+                        List<AgentModels.Step> stepList = new ArrayList<>();
+                        stepList.add(callStep);
+                        stepList.add(resultStep);
+                        upsertProcessSteps(bvid, stepList, null, beforeOverview);
+                        try {
+                            messages.put(new JSONObject().put("role", "tool").put("tool_call_id", call.id)
+                                .put("content", clip(errorPretty, 20000)));
+                        } catch (Throwable ignored) {
+                        }
+                        continue;
+                    }
+                    long toolMs = Math.max(0L, System.currentTimeMillis() - toolStarted);
+                    if (!generationCurrent(bvid, generation)) return result;
+                    AgentModels.Step callStep = new AgentModels.Step();
+                    callStep.id = prefix + "-call";
+                    callStep.at = System.currentTimeMillis();
+                    callStep.kind = "tool_call";
+                    callStep.title = label;
+                    callStep.meta = call.name;
+                    callStep.state = "ok";
+                    callStep.detail = clip(collapseWs(argsPretty), 180);
+                    callStep.arguments = argsPretty;
+                    callStep.tool = call.name;
+                    AgentModels.Step resultStep = new AgentModels.Step();
+                    resultStep.id = prefix + "-result";
+                    resultStep.at = callStep.at + 1;
+                    resultStep.kind = "tool_result";
+                    resultStep.title = label;
+                    resultStep.meta = call.name;
+                    resultStep.state = "ok";
+                    resultStep.detail = outcome.summary == null ? "" : outcome.summary;
+                    resultStep.arguments = argsPretty;
+                    resultStep.output = clip(outcome.output == null ? "" : outcome.output, 20000);
+                    resultStep.tool = call.name;
+                    resultStep.images = outcome.images == null ? new ArrayList<>() : new ArrayList<>(outcome.images);
+                    resultStep.ms = toolMs;
+                    resultStep.bytes = outcome.bytes;
+                    List<AgentModels.Step> stepList = new ArrayList<>();
+                    stepList.add(callStep);
+                    stepList.add(resultStep);
+                    upsertProcessSteps(bvid, stepList, null, beforeOverview);
+                    String toolContent = clip(outcome.content == null ? "" : outcome.content, 20000);
+                    try {
+                        messages.put(new JSONObject().put("role", "tool").put("tool_call_id", call.id).put("content", toolContent));
+                    } catch (Throwable ignored) {
+                    }
+                    if (outcome.images != null && !outcome.images.isEmpty()) {
+                        try {
+                            if (chatRef == null) chatRef = chatForSidebar(bvid);
+                            JSONArray parts = new JSONArray();
+                            parts.put(new JSONObject().put("type", "text").put("text",
+                                label + " 的画面拼图（" + outcome.images.size() + " 张，按时间顺序，左上角是时间戳）。"));
+                            for (AgentModels.ImageRef image : outcome.images) {
+                                if (image == null) continue;
+                                File file = chatRef == null ? null : store.imageFile(chatRef.id, image);
+                                if (file == null || !file.exists()) continue;
+                                try {
+                                    byte[] bytes = readBytes(file);
+                                    if (bytes == null || bytes.length == 0) continue;
+                                    String dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP);
+                                    parts.put(new JSONObject().put("type", "image_url").put("image_url",
+                                        new JSONObject().put("url", dataUrl).put("detail", "high")));
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                            if (parts.length() > 1) {
+                                imageMessages.add(new JSONObject().put("role", "user").put("content", parts));
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                try {
+                    Thread.sleep(70L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return result;
+                }
+            }
+            for (JSONObject imageMessage : imageMessages) {
+                try {
+                    messages.put(imageMessage);
+                } catch (Throwable ignored) {
+                }
+            }
+            boolean roundHasCoreMutations = false;
+            boolean hasClips = false;
+            boolean hasInsight = false;
+            boolean hasOverviewMutation = false;
+            for (AgentModels.ToolCall call : toolCalls) {
+                if ("clips_set".equals(call.name)) hasClips = true;
+                if ("insight_set".equals(call.name)) hasInsight = true;
+                if ("overview_add".equals(call.name) || "overview_update".equals(call.name) || "overview_remove".equals(call.name)) {
+                    hasOverviewMutation = true;
+                }
+            }
+            roundHasCoreMutations = hasClips && hasInsight && hasOverviewMutation;
+            if (beforeOverview && roundAllOk && (sidebarContentMarksDone(asked.content) || roundHasCoreMutations)) {
+                String content = asked.content == null ? "" : asked.content.trim();
+                result.lastContent = content.isEmpty() ? "完成" : content;
+                result.stopped = true;
+                break;
+            }
+        }
+        return result;
+    }
+
+    private static byte[] readBytes(File file) throws Exception {
+        try (InputStream in = new FileInputStream(file)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) >= 0) out.write(buffer, 0, read);
+            return out.toByteArray();
+        }
+    }
+
+    // ------------------------------------------------------------ background loops
+
+    private void startEnrichTask(String bvid, OpenedVideo opened, long generation, ProviderStore.Config config, String peaksText) {
+        try {
+            workers.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        enrichLoop(bvid, opened, generation, config, peaksText);
+                    } finally {
+                        releaseEnrichment(bvid, generation);
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            setPhase(bvid, generation, "ready");
+            releaseEnrichment(bvid, generation);
+        }
+    }
+
+    private void enrichLoop(String bvid, OpenedVideo opened, long generation, ProviderStore.Config config, String peaksText) {
+        JSONObject bundle = setPhase(bvid, generation, "enriching");
+        if (bundle == null) return;
+        if (peaksText == null) peaksText = peaksFor(opened).text;
+        JSONArray tools = agentToolDefinitions();
+        String enrichInput = enrichInput(opened, bundle, peaksText);
+        long now = System.currentTimeMillis();
+        AgentModels.Step prompt = promptStepEnrich(enrichInput, now);
+        upsertProcessSteps(bvid, Collections.singletonList(prompt), null, true);
+        JSONArray messages = new JSONArray();
+        try {
+            messages.put(new JSONObject().put("role", "user").put("content", enrichInput));
+        } catch (Throwable ignored) {
+        }
+        String runTag = generation + "-" + now;
+        AgentModels.ToolState[] stateHolder = new AgentModels.ToolState[]{sidebarAgentState(opened, "enrich-" + runTag)};
+        TurnResult result = runAgentTurns(config, opened, bvid, generation, messages, tools,
+            "side-enrich", runTag, 0, SIDEBAR_AGENT_MAX_TURNS, true, stateHolder);
+        if (!generationCurrent(bvid, generation)) return;
+        String warning = null;
+        if (!result.mutated) {
+            warning = "Agent Loop 没有完成任何修改，当前仍为快速初稿，结果不完整；请点「重新分析」重试。";
+        } else if (!result.stopped) {
+            warning = "Agent Loop 未正常完成（达到轮次上限或模型调用失败），结果可能不完整；请点「重新分析」重试。";
+        }
+        if (warning != null) {
+            AgentModels.Step warnStep = new AgentModels.Step();
+            warnStep.id = "side-enrich-warning-" + runTag;
+            warnStep.at = System.currentTimeMillis();
+            warnStep.kind = "thinking";
+            warnStep.title = "未完成";
+            warnStep.meta = "系统检查";
+            warnStep.state = "failed";
+            warnStep.detail = warning;
+            warnStep.thinking = warning;
+            warnStep.tool = "system";
+            upsertProcessSteps(bvid, Collections.singletonList(warnStep), null, true);
+        }
+        setAgentWarning(bvid, generation, warning);
+        JSONObject updated = setPhase(bvid, generation, "ready");
+        if (updated != null) {
+            persistBundle(bvid, updated);
+            recordOverview(updated, modelLabel(config), null, null, 0L);
+        }
+        drainPendingFollowups(opened, bvid, generation, config);
+    }
+
+    private void drainPendingFollowups(OpenedVideo opened, String bvid, long generation, ProviderStore.Config config) {
+        while (true) {
+            if (!generationCurrent(bvid, generation)) return;
+            List<String> pending = takePendingSays(bvid);
+            if (pending.isEmpty()) break;
+            for (String rawText : pending) {
+                if (!generationCurrent(bvid, generation)) return;
+                String text = rawText == null ? "" : rawText.trim();
+                if (text.isEmpty()) continue;
+                JSONObject bundle = setPhase(bvid, generation, "enriching");
+                if (bundle == null) return;
+                JSONArray tools = agentToolDefinitions();
+                String followInput = followupInput(opened, bundle, text);
+                long now = System.currentTimeMillis();
+                String followTag = generation + "-" + now;
+                AgentModels.Step prompt = promptStepFollowup("side-follow-" + followTag + "-prompt", followInput, now);
+                upsertProcessSteps(bvid, Collections.singletonList(prompt), null, false);
+                JSONArray messages = new JSONArray();
+                try {
+                    messages.put(new JSONObject().put("role", "user").put("content", followInput));
+                } catch (Throwable ignored) {
+                }
+                AgentModels.ToolState[] stateHolder = new AgentModels.ToolState[]{sidebarAgentState(opened, "follow-" + followTag)};
+                TurnResult result = runAgentTurns(config, opened, bvid, generation, messages, tools,
+                    "side-follow", followTag, 0, SIDEBAR_FOLLOWUP_MAX_TURNS, false, stateHolder);
+                if (!generationCurrent(bvid, generation)) return;
+                String trimmed = result.lastContent == null ? "" : result.lastContent.trim();
+                String replyText;
+                if (!trimmed.isEmpty() && !"完成".equals(trimmed)) replyText = trimmed;
+                else if (result.mutated) replyText = "已按你的补充更新速览。";
+                else replyText = "收到。";
+                AgentModels.Step reply = new AgentModels.Step();
+                reply.id = "side-reply-" + followTag + "-" + System.currentTimeMillis();
+                reply.at = System.currentTimeMillis();
+                reply.kind = "assistant";
+                reply.title = "Agent";
+                reply.state = "ok";
+                reply.detail = clip(collapseWs(replyText), 180);
+                reply.thinking = clip(replyText, 12000);
+                reply.tool = "assistant";
+                appendConversationMessage(bvid, reply, "assistant");
+                if (!result.stopped) {
+                    setAgentWarning(bvid, generation, "对话补充未正常完成（达到轮次上限或模型调用失败），结果可能未完全更新。");
+                } else if (result.mutated) {
+                    setAgentWarning(bvid, generation, null);
+                }
+                JSONObject updated = setPhase(bvid, generation, "ready");
+                if (updated != null) {
+                    persistBundle(bvid, updated);
+                    recordOverview(updated, modelLabel(config), null, null, 0L);
+                }
+            }
+        }
+    }
+
+    private void startFollowupTask(String bvid, long generation, ProviderStore.Config config) {
+        try {
+            workers.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        OpenedVideo opened;
+                        try {
+                            opened = openedOrOpen(bvid);
+                        } catch (Throwable error) {
+                            return;
+                        }
+                        drainPendingFollowups(opened, bvid, generation, config);
+                    } finally {
+                        releaseEnrichment(bvid, generation);
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            releaseEnrichment(bvid, generation);
+        }
+    }
+
+    private void schedulePendingWatch(String bvid, ProviderStore.Config config) {
+        try {
+            workers.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        for (int i = 0; i < 2400; i += 1) {
+                            Thread.sleep(250L);
+                            synchronized (lock) {
+                                if (enriching.containsKey(bvid)) continue;
+                            }
+                            if (!hasPendingSays(bvid)) return;
+                            Long generation = claimResumedEnrichment(bvid);
+                            if (generation != null) {
+                                // We already hold the worker thread; run the drain in a child task so
+                                // the guard releases exactly like startFollowupTask.
+                                startFollowupTask(bvid, generation, config);
+                            }
+                            return;
+                        }
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------ public API
+
+    void prewarm(String bvid) {
+        if (bvid == null || bvid.trim().isEmpty()) return;
+        if (!ProviderStore.hasUsableConfig(context)) return;
+        final String id = bvid.trim();
+        try {
+            workers.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        analyze(id, false);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    JSONObject analyze(String bvid, boolean force) throws Exception {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty()) throw new Exception("缺少视频 bvid");
+        ProviderStore.Config config = requireConfig();
+        boolean acquired = false;
+        while (true) {
+            synchronized (analyzeLock) {
+                if (!force && !analyzeInflight.contains(id)) {
+                    JSONObject cached = cachedBundle(id);
+                    if (cached != null) {
+                        String phase = stringValue(cached, "phase");
+                        if ("draft".equals(phase) || "enriching".equals(phase)) {
+                            Long generation = claimResumedEnrichment(id);
+                            if (generation != null) {
+                                resumeEnrichTask(id, generation, config, null);
+                            }
+                        }
+                        String model = stringValue(cached, "model");
+                        if (model.isEmpty()) model = modelLabel(config);
+                        recordOverview(cached, model, null, null, 0L);
+                        return cached;
+                    }
+                }
+                if (!analyzeInflight.contains(id)) {
+                    analyzeInflight.add(id);
+                    acquired = true;
+                    break;
+                }
+            }
+            Thread.sleep(150L);
+        }
+        try {
+            if (force) forgetBundle(id);
+            long generation = nextGeneration(id);
+            long openedStarted = System.currentTimeMillis();
+            OpenedVideo opened = openedOrOpen(id);
+            long openedMs = Math.max(0L, System.currentTimeMillis() - openedStarted);
+            if (!generationCurrent(id, generation)) throw new Exception("AI 陪看分析已取消");
+            long gatherStarted = System.currentTimeMillis();
+            PeaksResult peaks = peaksFor(opened);
+            long gatherMs = Math.max(0L, System.currentTimeMillis() - gatherStarted);
+            if (!generationCurrent(id, generation)) throw new Exception("AI 陪看分析已取消");
+            JSONArray recommendations = new JSONArray();
+            String draftPrompt = quickPrompt(opened, peaks.text);
+            JSONArray messages = new JSONArray();
+            messages.put(new JSONObject().put("role", "user").put("content", draftPrompt));
+            long started = System.currentTimeMillis();
+            AgentModels.Ask asked = AgentLlm.get().askRaw(config, messages, null, 4000, 0.3d, true);
+            if (asked.content == null || asked.content.trim().isEmpty()) throw new Exception("模型返回了空内容");
+            if (!generationCurrent(id, generation)) throw new Exception("AI 陪看分析已取消");
+            long elapsedMs = Math.max(0L, System.currentTimeMillis() - started);
+            JSONObject bundle = quickBundle(opened, asked.content, peaks.items, recommendations, modelLabel(config));
+            bundlePut(id, bundle);
+            long atMs = System.currentTimeMillis();
+            JSONArray processSteps = freshProcessSteps(opened, peaks.items, recommendations, asked, bundle,
+                modelLabel(config), openedMs, gatherMs, elapsedMs, draftPrompt, atMs);
+            recordOverview(bundle, modelLabel(config), processSteps, asked, elapsedMs);
+            claimEnrichment(id, generation);
+            startEnrichTask(id, opened, generation, config, peaks.text);
+            return cloneJson(bundle);
+        } finally {
+            if (acquired) {
+                synchronized (analyzeLock) {
+                    analyzeInflight.remove(id);
+                }
+            }
+        }
+    }
+
+    private void resumeEnrichTask(String bvid, long generation, ProviderStore.Config config, String peaksText) {
+        try {
+            workers.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        OpenedVideo opened;
+                        try {
+                            opened = openedOrOpen(bvid);
+                        } catch (Throwable error) {
+                            setPhase(bvid, generation, "ready");
+                            return;
+                        }
+                        enrichLoop(bvid, opened, generation, config, peaksText);
+                    } finally {
+                        releaseEnrichment(bvid, generation);
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            releaseEnrichment(bvid, generation);
+        }
+    }
+
+    JSONObject ask(String bvid, String questionRaw, String scopeRaw, double positionS) throws Exception {
+        String question = questionRaw == null ? "" : questionRaw.trim();
+        if (question.isEmpty()) throw new Exception("请输入问题");
+        ProviderStore.Config config = requireConfig();
+        String id = bvid == null ? "" : bvid.trim();
+        OpenedVideo opened = openedOrOpen(id);
+        String scopeTrim = scopeRaw == null ? "" : scopeRaw.trim();
+        String scope = "video".equals(scopeTrim) || "full".equals(scopeTrim) ? "video"
+            : (("taste".equals(scopeTrim) || "preference".equals(scopeTrim)) ? "taste" : "segment");
+        double position = Double.isFinite(positionS) ? Math.max(0.0, Math.min(positionS, opened.durationS)) : 0.0;
+        JSONObject bundle = cachedBundle(opened.bvid);
+        if (bundle != null) recordOverview(bundle, modelLabel(config), null, null, 0L);
+        JSONObject taste = loadTaste();
+        String user = askInput(opened, bundle, taste, scope, position, question);
+        JSONArray messages = new JSONArray();
+        messages.put(new JSONObject().put("role", "system").put("content", SIDEBAR_ASK_SYSTEM));
+        messages.put(new JSONObject().put("role", "user").put("content", user));
+        long started = System.currentTimeMillis();
+        AgentModels.Ask asked = AgentLlm.get().askRaw(config, messages, null, 1400, 0.3d, true);
+        if (asked.content == null || asked.content.trim().isEmpty()) throw new Exception("模型返回了空内容");
+        long elapsedMs = Math.max(0L, System.currentTimeMillis() - started);
+        JsonAnswer parsed = parseAskAnswer(asked.content, scope, bundle != null);
+        appendSidebarTurn(opened, modelLabel(config), question, parsed.answer, parsed.sources, asked, elapsedMs);
+        JSONObject out = new JSONObject();
+        out.put("bvid", opened.bvid);
+        out.put("scope", scope);
+        out.put("answer", parsed.answer);
+        out.put("sources", parsed.sources);
+        out.put("model", modelLabel(config));
+        return out;
+    }
+
+    private void appendSidebarTurn(OpenedVideo opened, String model, String question, String answer, JSONArray sources,
+                                   AgentModels.Ask asked, long elapsedMs) {
+        String entryId = chatIdFor(opened.bvid);
+        long atMs = System.currentTimeMillis();
+        synchronized (store) {
+            AgentModels.Chat chat = store.get(entryId);
+            if (chat == null) chat = newSidebarChat(opened.bvid, opened.title, model, atMs);
+            chat.id = entryId;
+            chat.title = chatTitle(opened.title);
+            chat.openedBvid = opened.bvid;
+            chat.openedTitle = opened.title == null ? "" : opened.title;
+            if (model != null && !model.isEmpty()) chat.model = model;
+            try {
+                JSONArray messages = new JSONArray();
+                boolean hasSystem = chat.messages != null && chat.messages.length() > 0
+                    && chat.messages.optJSONObject(0) != null
+                    && "system".equals(chat.messages.optJSONObject(0).optString("role", ""));
+                if (!hasSystem) {
+                    messages.put(new JSONObject().put("role", "system").put("content", SIDEBAR_ASK_SYSTEM));
+                }
+                if (chat.messages != null) {
+                    for (int i = 0; i < chat.messages.length(); i += 1) {
+                        Object raw = chat.messages.opt(i);
+                        if (raw instanceof JSONObject) messages.put(new JSONObject(raw.toString()));
+                    }
+                }
+                messages.put(new JSONObject().put("role", "user").put("content", question.trim()));
+                messages.put(new JSONObject().put("role", "assistant").put("content", answer.trim()));
+                chat.messages = messages;
+            } catch (Throwable ignored) {
+            }
+            if (chat.systemPrompt == null || chat.systemPrompt.trim().isEmpty()) {
+                chat.systemPrompt = SIDEBAR_ASK_SYSTEM;
+            }
+            int turn = 1;
+            for (AgentModels.Step step : chat.steps) {
+                if (step != null && "user".equals(step.kind)) turn += 1;
+            }
+            String transcript = answer == null ? "" : answer.trim();
+            if (sources != null && sources.length() > 0) {
+                List<String> items = new ArrayList<>();
+                for (int i = 0; i < sources.length(); i += 1) {
+                    String s = sources.optString(i, "");
+                    if (!s.isEmpty()) items.add(s);
+                }
+                if (!items.isEmpty()) transcript += "\n\n依据：" + join(items, " · ");
+            }
+            AgentModels.Step userStep = new AgentModels.Step();
+            userStep.id = "side-" + turn + "-user";
+            userStep.at = atMs;
+            userStep.kind = "user";
+            userStep.title = "";
+            userStep.state = "ok";
+            userStep.detail = clip(collapseWs(question.trim()), 180);
+            userStep.thinking = question.trim();
+            userStep.tool = "user";
+            chat.steps.add(userStep);
+
+            String reasoning = asked.reasoning == null ? "" : asked.reasoning.trim();
+            String qaThought;
+            if (!reasoning.isEmpty()) {
+                qaThought = clip(reasoning, 12000);
+            } else {
+                String srcText = "视频信息";
+                List<String> sourceItems = new ArrayList<>();
+                if (sources != null) {
+                    for (int i = 0; i < sources.length(); i += 1) {
+                        String s = sources.optString(i, "");
+                        if (!s.isEmpty()) sourceItems.add(s);
+                    }
+                }
+                if (!sourceItems.isEmpty()) srcText = join(sourceItems, "、");
+                String answerText = answer == null ? "" : answer.trim();
+                int answerChars = answerText.codePointCount(0, answerText.length());
+                qaThought = "模型结合视频速览、" + srcText + " 和提问生成了回答。\n耗时：" + elapsedMs + " ms · 输入 "
+                    + asked.tokensIn + " tok（缓存命中 " + asked.tokensCached + "）· 输出 " + asked.tokensOut
+                    + " tok\n输出：" + answerChars + " 字符";
+            }
+            AgentModels.Step thinkStep = new AgentModels.Step();
+            thinkStep.id = "side-" + turn + "-think";
+            thinkStep.at = atMs + 1;
+            thinkStep.kind = "thinking";
+            thinkStep.title = "思考";
+            thinkStep.meta = model == null ? "" : model;
+            thinkStep.state = "ok";
+            thinkStep.detail = "问答模型调用 · 输入 " + asked.tokensIn + " tok · 输出 " + asked.tokensOut + " tok · "
+                + (sources == null ? 0 : sources.length()) + " 条依据";
+            thinkStep.thinking = qaThought;
+            thinkStep.output = clip(asked.response == null ? "" : asked.response, 12000);
+            thinkStep.tool = "deepseek";
+            thinkStep.ms = elapsedMs;
+            thinkStep.tokens = asked.tokensIn + asked.tokensOut;
+            chat.steps.add(thinkStep);
+
+            AgentModels.Step replyStep = new AgentModels.Step();
+            replyStep.id = "side-" + turn + "-reply";
+            replyStep.at = atMs + 2;
+            replyStep.kind = "assistant";
+            replyStep.title = "Agent";
+            replyStep.state = "ok";
+            String answerText = answer == null ? "" : answer.trim();
+            replyStep.detail = clip(collapseWs(answerText), 180);
+            replyStep.thinking = clip(transcript, 12000);
+            replyStep.tool = "assistant";
+            replyStep.ms = elapsedMs;
+            replyStep.tokens = asked.tokensIn + asked.tokensOut;
+            chat.steps.add(replyStep);
+
+            chat.state = "idle";
+            chat.note = "AI 陪看问答 · 共 " + turn + " 轮";
+            chat.tokensIn += asked.tokensIn;
+            chat.tokensOut += asked.tokensOut;
+            chat.tokensCached += Math.min(asked.tokensCached, asked.tokensIn);
+            chat.costCny += asked.costCny;
+            chat.modelMs += elapsedMs;
+            chat.updatedAt = System.currentTimeMillis() / 1000L;
+            store.saveFromSidebar(chat);
+        }
+        engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    void say(String bvid, String text) throws Exception {
+        String id = bvid == null ? "" : bvid.trim();
+        String clean = text == null ? "" : text.trim();
+        if (id.isEmpty()) throw new Exception("缺少视频 bvid");
+        if (clean.isEmpty()) throw new Exception("请输入内容");
+        ProviderStore.Config config = requireConfig();
+        JSONObject cached = cachedBundle(id);
+        if (cached == null) throw new Exception("当前视频还没有 AI 陪看记录");
+        String entryId = chatIdFor(id);
+        if (chatForSidebar(id) == null) {
+            recordOverview(cached, modelLabel(config), null, null, 0L);
+        }
+        AgentModels.Step user = new AgentModels.Step();
+        user.id = "side-user-" + System.currentTimeMillis() + "-" + stepSeq.getAndIncrement();
+        user.at = System.currentTimeMillis();
+        user.kind = "user";
+        user.title = "你";
+        user.state = "ok";
+        user.detail = clip(collapseWs(clean), 180);
+        user.thinking = clean;
+        user.tool = "user";
+        appendConversationMessage(id, user, "user");
+        queuePendingSay(id, clean);
+        boolean active;
+        Long claimed = null;
+        synchronized (lock) {
+            active = enriching.containsKey(id);
+            if (!active) {
+                claimed = claimResumedEnrichment(id);
+            }
+        }
+        if (active || claimed == null) {
+            schedulePendingWatch(id, config);
+        } else {
+            startFollowupTask(id, claimed, config);
+        }
+    }
+
+    void rate(String bvid, String verdict, JSONArray tags) throws Exception {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty()) throw new Exception("缺少视频 bvid");
+        String v = verdict == null ? "" : verdict.trim();
+        if (!"like".equals(v) && !"dislike".equals(v) && !"meh".equals(v)) throw new Exception("未知评价");
+        List<String> clean = new ArrayList<>();
+        if (tags != null) {
+            for (int i = 0; i < tags.length() && clean.size() < 8; i += 1) {
+                Object raw = tags.opt(i);
+                if (!(raw instanceof String)) continue;
+                String tag = clip(((String) raw).trim().replaceAll("^#+", "").trim(), 16);
+                if (!tag.isEmpty() && !clean.contains(tag)) clean.add(tag);
+            }
+        }
+        JSONObject taste = loadTaste();
+        if ("like".equals(v) || "dislike".equals(v)) learnTagsTaste(taste, clean, "like".equals(v));
+        String existing = taste.optString("notes", "");
+        String marker = "[右栏评价:" + id + "]";
+        List<String> lines = new ArrayList<>();
+        for (String line : existing.split("\n", -1)) {
+            if (line.trim().startsWith(marker)) continue;
+            if (!line.isEmpty()) lines.add(line);
+        }
+        String label = "like".equals(v) ? "好看" : ("dislike".equals(v) ? "不想看" : "一般");
+        String line = clean.isEmpty() ? marker + " " + label : marker + " " + label + "（" + join(clean, "、") + "）";
+        lines.add(line);
+        while (lines.size() > 24) lines.remove(0);
+        String notes = join(lines, "\n");
+        if (notes.codePointCount(0, notes.length()) > 1800) {
+            int start = notes.offsetByCodePoints(notes.length(), -1800);
+            notes = notes.substring(start);
+        }
+        taste.put("notes", notes);
+        saveTaste(taste);
+    }
+
+    private JSONObject loadTaste() {
+        try {
+            String raw = prefs.getString("agent_taste_json", "");
+            JSONObject taste = raw == null || raw.trim().isEmpty() ? null : new JSONObject(raw);
+            if (taste == null) taste = new JSONObject();
+            if (taste.optJSONArray("likes") == null) taste.put("likes", new JSONArray());
+            if (taste.optJSONArray("dislikes") == null) taste.put("dislikes", new JSONArray());
+            if (!taste.has("notes")) taste.put("notes", "");
+            return taste;
+        } catch (Throwable ignored) {
+            try {
+                return new JSONObject().put("likes", new JSONArray()).put("dislikes", new JSONArray()).put("notes", "");
+            } catch (Throwable ignored2) {
+                return new JSONObject();
+            }
+        }
+    }
+
+    private void saveTaste(JSONObject taste) {
+        try {
+            prefs.edit().putString("agent_taste_json", taste.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void learnTagsTaste(JSONObject taste, List<String> tags, boolean liked) {
+        if (tags == null || tags.isEmpty()) return;
+        try {
+            String key = liked ? "likes" : "dislikes";
+            String opposite = liked ? "dislikes" : "likes";
+            List<String> oppositeItems = new ArrayList<>();
+            JSONArray opp = taste.optJSONArray(opposite);
+            if (opp != null) {
+                for (int i = 0; i < opp.length(); i += 1) {
+                    Object raw = opp.opt(i);
+                    if (!(raw instanceof String)) continue;
+                    String item = ((String) raw).trim();
+                    if (!item.isEmpty() && !tags.contains(item)) oppositeItems.add(item);
+                }
+            }
+            taste.put(opposite, new JSONArray(oppositeItems));
+            List<String> items = new ArrayList<>();
+            JSONArray cur = taste.optJSONArray(key);
+            if (cur != null) {
+                for (int i = 0; i < cur.length(); i += 1) {
+                    Object raw = cur.opt(i);
+                    if (!(raw instanceof String)) continue;
+                    String item = ((String) raw).trim();
+                    if (!item.isEmpty() && !items.contains(item)) items.add(item);
+                }
+            }
+            for (String tag : tags) {
+                if (!items.contains(tag)) items.add(tag);
+            }
+            while (items.size() > 40) items.remove(0);
+            taste.put(key, new JSONArray(items));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    JSONObject previewFrame(String bvid, long cid, double startS) throws Exception {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty()) throw new Exception("缺少视频信息");
+        long videoCid = cid;
+        if (videoCid <= 0) {
+            OpenedVideo opened = openedGet(id);
+            if (opened != null) videoCid = opened.cid;
+        }
+        if (videoCid <= 0) {
+            try {
+                JSONObject view = toolkit.sidebarVideoView(id);
+                if (view != null) videoCid = view.optLong("cid", 0L);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (videoCid <= 0) throw new Exception("缺少视频信息");
+        cid = videoCid;
+        double start = Double.isFinite(startS) ? Math.max(0.0, startS) : 0.0;
+        long atMs = Math.round(start * 1000.0);
+        File dir = new File(context.getCacheDir(), "ai_frames");
+        if (!dir.exists()) //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        File file = new File(dir, "v1-" + safeId(id) + "-" + cid + "-" + atMs + ".jpg");
+        byte[] bytes = null;
+        if (file.exists() && file.length() > 0) {
+            try {
+                FileInputStream in = new FileInputStream(file);
+                try {
+                    bytes = readAll(in, (int) file.length());
+                } finally {
+                    in.close();
+                }
+            } catch (Throwable ignored) {
+                bytes = null;
+            }
+        }
+        boolean cached = bytes != null && bytes.length > 0;
+        if (!cached) {
+            bytes = toolkit.sidebarPreviewFrameJpeg(id, cid, start, 480);
+            if (bytes == null || bytes.length < 100 || bytes[0] != (byte) 0xFF || bytes[1] != (byte) 0xD8) {
+                throw new Exception("创建的预览帧无效");
+            }
+            try {
+                File temp = new File(file.getAbsolutePath() + ".tmp-" + System.nanoTime());
+                FileOutputStream out = new FileOutputStream(temp);
+                try {
+                    out.write(bytes);
+                } finally {
+                    out.close();
+                }
+                if (!temp.renameTo(file)) {
+                    if (!file.exists()) {
+                        byte[] data = bytes;
+                        FileOutputStream failOut = new FileOutputStream(file);
+                        try {
+                            failOut.write(data);
+                        } finally {
+                            failOut.close();
+                        }
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    temp.delete();
+                }
+                pruneFrameCache(dir);
+            } catch (Throwable ignored) {
+            }
+        }
+        JSONObject out = new JSONObject();
+        out.put("data_url", "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP));
+        out.put("cached", cached);
+        out.put("source", cached ? "cache" : "480p");
+        out.put("start_s", start);
+        return out;
+    }
+
+    private static byte[] readAll(InputStream in, int expected) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(1024, Math.min(expected, 4 * 1024 * 1024)));
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+        return out.toByteArray();
+    }
+
+    private static void pruneFrameCache(File dir) {
+        try {
+            File[] files = dir.listFiles();
+            if (files == null || files.length <= SIDEBAR_FRAME_CACHE_MAX) return;
+            List<File> list = new ArrayList<>();
+            for (File f : files) {
+                if (f.isFile() && f.getName().endsWith(".jpg")) list.add(f);
+            }
+            if (list.size() <= SIDEBAR_FRAME_CACHE_MAX) return;
+            Collections.sort(list, new Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    return Long.compare(b.lastModified(), a.lastModified());
+                }
+            });
+            for (int i = SIDEBAR_FRAME_CACHE_MAX; i < list.size(); i += 1) {
+                //noinspection ResultOfMethodCallIgnored
+                list.get(i).delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+}

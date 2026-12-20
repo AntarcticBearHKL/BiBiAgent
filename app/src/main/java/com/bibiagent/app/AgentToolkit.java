@@ -564,6 +564,76 @@ final class AgentToolkit {
         return cues;
     }
 
+    /** Package-private helpers shared with the AI sidebar runtime. */
+    JSONObject sidebarVideoView(String bvid) throws Exception {
+        return fetchView(bvid);
+    }
+
+    List<AgentModels.VideoCue> sidebarVideoCues(String bvid, long cid) {
+        return fetchCues(bvid, cid);
+    }
+
+    JSONArray sidebarDanmaku(long cid) throws Exception {
+        return loadDanmaku(cid);
+    }
+
+    byte[] sidebarPreviewFrameJpeg(String bvid, long cid, double startS, int width) throws Exception {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty() || cid <= 0) throw new IllegalStateException("缺少视频信息");
+        double safeStart = Double.isFinite(startS) ? Math.max(0.0, startS) : 0.0;
+        long atMs = Math.round(safeStart * 1000.0);
+        String url = progressiveUrl(id, cid);
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        Bitmap frame = null;
+        try {
+            try {
+                Map<String, String> headers = new HashMap<>();
+                headers.put("User-Agent", UA);
+                headers.put("Referer", "https://www.bilibili.com/video/" + id);
+                String cookie = cookies.header();
+                if (cookie != null && !cookie.isEmpty()) headers.put("Cookie", cookie);
+                mmr.setDataSource(url, headers);
+            } catch (Throwable networkError) {
+                File media = ensureMediaFile(id, cid, url);
+                mmr.setDataSource(media.getAbsolutePath());
+            }
+            try {
+                frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            } catch (Throwable ignored) {
+            }
+            if (frame == null) {
+                try {
+                    frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (frame == null) throw new IllegalStateException("没有可用的视频流，无法生成预览图");
+            int targetW = Math.max(64, width);
+            int fw = Math.max(1, frame.getWidth());
+            int fh = Math.max(1, frame.getHeight());
+            Bitmap scaled = frame;
+            if (fw > targetW) {
+                int targetH = Math.max(1, Math.round(fh * (targetW / (float) fw)));
+                scaled = Bitmap.createScaledBitmap(frame, targetW, targetH, true);
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            scaled.compress(Bitmap.CompressFormat.JPEG, 78, out);
+            if (scaled != frame) scaled.recycle();
+            return out.toByteArray();
+        } finally {
+            if (frame != null) {
+                try {
+                    frame.recycle();
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private AgentModels.ToolOutcome openVideo(AgentModels.ToolState state, JSONObject args) throws Exception {
         String bvid = s(args, "bvid", "").trim();
         if (bvid.isEmpty()) throw new IllegalStateException("open_video 需要 bvid");

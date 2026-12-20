@@ -257,6 +257,7 @@ final class AgentModels {
         int clipCount;
         List<Step> steps = new ArrayList<>();
         JSONArray messages = new JSONArray();
+        JSONObject sidebarBundle;
         transient boolean busy;
 
         Chat copyMeta() {
@@ -270,7 +271,7 @@ final class AgentModels {
             row.tokensCached = tokensCached;
             row.costCny = costCny;
             row.modelMs = modelMs;
-            row.steps = steps;
+            row.steps = steps == null ? new ArrayList<>() : new ArrayList<>(steps);
             row.state = state;
             return row;
         }
