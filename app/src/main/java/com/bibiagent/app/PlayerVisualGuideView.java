@@ -1,22 +1,19 @@
 package com.bibiagent.app;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Simple player onboarding: neutral gray scrim with one plain tooltip card.
- * The edge guide keeps the edge-swipe switch and its 知道了 button.
+ * Visual player onboarding. Two guides:
+ *  - edge swipe toggle: full-screen setup page with the large animated
+ *    half-screen/full-screen edge swipe preview and bottom sheet (switch + 知道了);
+ *  - fullscreen fallback: neutral gray scrim with one plain tooltip card.
  */
 final class PlayerVisualGuideView extends FrameLayout {
     static final int TYPE_EDGE_SWIPE = 1;
@@ -30,15 +27,20 @@ final class PlayerVisualGuideView extends FrameLayout {
 
     private final int guideType;
     private final Listener listener;
+    private boolean landscape;
     private boolean dismissed;
     private int builtWidth;
     private int builtHeight;
-    private SettingsToggle edgeToggle;
+
+    private FrameLayout edgePreviewFrame;
+    private EdgeSwipeIllustrationView edgePreview;
     private TextView edgeHint;
+    private SettingsToggle edgeToggle;
 
     PlayerVisualGuideView(Context context, int type, boolean landscape, Listener listener) {
         super(context);
         this.guideType = type;
+        this.landscape = landscape;
         this.listener = listener;
         setClickable(true);
         setFocusable(true);
@@ -50,7 +52,7 @@ final class PlayerVisualGuideView extends FrameLayout {
     }
 
     boolean isLandscape() {
-        return getWidth() > getHeight();
+        return landscape;
     }
 
     void dismiss() {
@@ -64,6 +66,7 @@ final class PlayerVisualGuideView extends FrameLayout {
         super.onSizeChanged(w, h, oldw, oldh);
         if (w <= 0 || h <= 0) return;
         if (w == builtWidth && h == builtHeight) return;
+        landscape = w > h;
         post(new Runnable() {
             @Override
             public void run() {
@@ -78,8 +81,21 @@ final class PlayerVisualGuideView extends FrameLayout {
         builtHeight = getHeight();
         Context ctx = getContext();
         int screenW = builtWidth > 0 ? builtWidth : ctx.getResources().getDisplayMetrics().widthPixels;
-        setBackgroundColor(SCRIM_COLOR);
+        int screenH = builtHeight > 0 ? builtHeight : ctx.getResources().getDisplayMetrics().heightPixels;
+        landscape = screenW > screenH;
+        edgePreview = null;
+        edgeHint = null;
+        edgeToggle = null;
+        edgePreviewFrame = null;
 
+        if (guideType == TYPE_EDGE_SWIPE) {
+            setBackgroundColor(NativeTheme.background(ctx));
+            setOnClickListener(null);
+            buildEdgePage(ctx);
+            return;
+        }
+
+        setBackgroundColor(SCRIM_COLOR);
         int cardWidth = Math.min(screenW - dp(40), dp(360));
         if (cardWidth < dp(200)) cardWidth = Math.max(dp(180), screenW - dp(16));
         LinearLayout card = new LinearLayout(ctx);
@@ -93,52 +109,87 @@ final class PlayerVisualGuideView extends FrameLayout {
         FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(cardWidth, -2);
         cardParams.gravity = Gravity.CENTER;
         addView(card, cardParams);
-
-        if (guideType == TYPE_EDGE_SWIPE) {
-            buildEdgeCard(ctx, card);
-        } else {
-            buildFullscreenCard(ctx, card);
-        }
+        buildFullscreenCard(ctx, card);
     }
 
-    private void buildEdgeCard(Context ctx, LinearLayout card) {
-        TextView title = label("左右边缘上下滑动", 18f, NativeTheme.foreground(ctx), true);
-        card.addView(title, new LinearLayout.LayoutParams(-1, -2));
+    // -------------------------------------------------------------- edge swipe page
 
-        TextView desc = label("在视频左右边缘上下滑动，可切换半屏和全屏。", 13f, NativeTheme.secondary(ctx), false);
-        desc.setLineSpacing(dp(2), 1.25f);
-        LinearLayout.LayoutParams descParams = new LinearLayout.LayoutParams(-1, -2);
-        descParams.topMargin = dp(6);
-        card.addView(desc, descParams);
+    private void buildEdgePage(Context ctx) {
+        int statusInset = systemDimension("status_bar_height", 24);
+        int navigationInset = systemDimension("navigation_bar_height", 0);
 
-        EdgeSwipeDemoView preview = new EdgeSwipeDemoView(ctx);
-        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, dp(92));
-        previewParams.topMargin = dp(14);
-        card.addView(preview, previewParams);
+        LinearLayout content = new LinearLayout(ctx);
+        content.setOrientation(LinearLayout.VERTICAL);
+        addView(content, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setGravity(Gravity.CENTER_HORIZONTAL);
+        header.setPadding(dp(24), 0, dp(24), 0);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
+        hp.topMargin = statusInset + dp(28);
+        content.addView(header, hp);
+
+        TextView title = label("要开启左右边缘上下滑动吗？", 24f, NativeTheme.foreground(ctx), true);
+        title.setGravity(Gravity.CENTER);
+        header.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        PreviewArea previewArea = new PreviewArea(ctx);
+        content.addView(previewArea, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        edgePreviewFrame = new FrameLayout(ctx);
+        edgePreviewFrame.setBackground(NativeTheme.rounded(NativeTheme.card(ctx), dp(22)));
+        edgePreviewFrame.setClipToOutline(true);
+        edgePreviewFrame.setClipChildren(true);
+        edgePreviewFrame.setElevation(dp(12));
+        edgePreviewFrame.setContentDescription("左右边缘上下滑动动画预览");
+        previewArea.addView(edgePreviewFrame);
+
+        edgePreview = new EdgeSwipeIllustrationView(ctx);
+        edgePreviewFrame.addView(edgePreview, new FrameLayout.LayoutParams(-1, -1));
+
+        GradientDrawable borderBg = new GradientDrawable();
+        borderBg.setColor(0);
+        borderBg.setStroke(Math.max(1, dp(1f)), NativeTheme.hairline(ctx));
+        borderBg.setCornerRadius(dp(22));
+        View border = new View(ctx);
+        border.setBackground(borderBg);
+        border.setClickable(false);
+        edgePreviewFrame.addView(border, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout sheet = new LinearLayout(ctx);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(18), dp(18), dp(18), dp(18));
+        sheet.setBackground(roundedCard(ctx, dp(24)));
+        sheet.setElevation(dp(14));
+        LinearLayout.LayoutParams sheetParams = new LinearLayout.LayoutParams(-1, -2);
+        sheetParams.leftMargin = dp(14);
+        sheetParams.rightMargin = dp(14);
+        sheetParams.topMargin = dp(8);
+        sheetParams.bottomMargin = navigationInset + dp(14);
+        content.addView(sheet, sheetParams);
 
         LinearLayout toggleRow = new LinearLayout(ctx);
         toggleRow.setOrientation(LinearLayout.HORIZONTAL);
         toggleRow.setGravity(Gravity.CENTER_VERTICAL);
-        toggleRow.setPadding(dp(12), dp(10), dp(8), dp(10));
-        toggleRow.setBackground(NativeTheme.rounded(NativeTheme.isDark(ctx) ? 0x14FFFFFF : 0xFFF2F3F5, dp(14)));
+        toggleRow.setPadding(dp(12), dp(8), dp(8), dp(8));
+        toggleRow.setBackground(NativeTheme.rounded(NativeTheme.isDark(ctx) ? 0x14FFFFFF : 0x0B000000, dp(16)));
         toggleRow.setClickable(true);
         toggleRow.setFocusable(true);
-        LinearLayout.LayoutParams toggleParams = new LinearLayout.LayoutParams(-1, -2);
-        toggleParams.topMargin = dp(14);
-        card.addView(toggleRow, toggleParams);
+        sheet.addView(toggleRow, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout texts = new LinearLayout(ctx);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        toggleRow.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout toggleTexts = new LinearLayout(ctx);
+        toggleTexts.setOrientation(LinearLayout.VERTICAL);
+        toggleRow.addView(toggleTexts, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView toggleTitle = label("开启左右边缘上下滑动", 14.5f, NativeTheme.foreground(ctx), true);
-        texts.addView(toggleTitle, new LinearLayout.LayoutParams(-1, -2));
+        TextView toggleTitle = label("左右边缘上下滑动", 15f, NativeTheme.foreground(ctx), true);
+        toggleTexts.addView(toggleTitle, new LinearLayout.LayoutParams(-1, -2));
 
         edgeHint = label("", 11.5f, NativeTheme.secondary(ctx), false);
         edgeHint.setLineSpacing(dp(1.5f), 1.15f);
-        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
-        hintParams.topMargin = dp(2);
-        texts.addView(edgeHint, hintParams);
+        LinearLayout.LayoutParams thp = new LinearLayout.LayoutParams(-1, -2);
+        thp.topMargin = dp(2);
+        toggleTexts.addView(edgeHint, thp);
 
         final boolean initialEnabled = PlaybackSettings.modeSwipe(ctx);
         edgeToggle = new SettingsToggle(ctx);
@@ -158,18 +209,84 @@ final class PlayerVisualGuideView extends FrameLayout {
                 edgeToggle.toggle();
             }
         });
-        updateEdgeState(initialEnabled);
 
-        addDoneButton(ctx, card);
+        TextView doneButton = label("知道了", 15f, 0xFFFFFFFF, true);
+        doneButton.setGravity(Gravity.CENTER);
+        doneButton.setBackground(NativeTheme.rounded(NativeTheme.navBlue(ctx), dp(20)));
+        doneButton.setClickable(true);
+        doneButton.setFocusable(true);
+        doneButton.setContentDescription("关闭手势说明");
+        doneButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                dismiss();
+            }
+        });
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(50));
+        bp.topMargin = dp(14);
+        sheet.addView(doneButton, bp);
+
+        updateEdgeState(initialEnabled);
     }
 
     private void updateEdgeState(boolean enabled) {
-        if (edgeHint == null) return;
-        edgeHint.setText(enabled
-            ? "已开启：上下滑动切换半屏 / 全屏"
-            : "已关闭：可点击右下角按钮切换");
-        edgeHint.setTextColor(NativeTheme.secondary(getContext()));
+        if (edgePreview != null) edgePreview.setButtonMode(!enabled);
+        if (edgeHint != null) {
+            edgeHint.setText(enabled
+                ? "已开启：上下滑动切换半屏 / 全屏"
+                : "已关闭：可点击右下角按钮切换");
+            edgeHint.setTextColor(NativeTheme.secondary(getContext()));
+        }
     }
+
+    private final class PreviewArea extends FrameLayout {
+        PreviewArea(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            int height = MeasureSpec.getSize(heightMeasureSpec);
+            int frameWidth;
+            int frameHeight;
+            if (height <= 0) {
+                frameWidth = dp(144);
+                frameHeight = dp(240);
+            } else {
+                int maxWidth = Math.min(Math.max(1, width - dp(64)), dp(238));
+                int maxHeight = Math.max(dp(120), height - dp(12));
+                frameWidth = Math.min(maxWidth, Math.round(maxHeight * 0.60f));
+                frameHeight = Math.round(frameWidth / 0.60f);
+                if (frameHeight > maxHeight) {
+                    frameHeight = maxHeight;
+                    frameWidth = Math.round(frameHeight * 0.60f);
+                }
+                frameWidth = Math.max(dp(96), frameWidth);
+                frameHeight = Math.round(frameWidth / 0.60f);
+            }
+            if (edgePreviewFrame != null) {
+                edgePreviewFrame.measure(
+                    MeasureSpec.makeMeasureSpec(frameWidth, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(frameHeight, MeasureSpec.EXACTLY)
+                );
+            }
+            setMeasuredDimension(width, height);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            if (edgePreviewFrame == null) return;
+            int frameWidth = edgePreviewFrame.getMeasuredWidth();
+            int frameHeight = edgePreviewFrame.getMeasuredHeight();
+            int frameLeft = (getWidth() - frameWidth) / 2;
+            int frameTop = (getHeight() - frameHeight) / 2;
+            edgePreviewFrame.layout(frameLeft, frameTop, frameLeft + frameWidth, frameTop + frameHeight);
+        }
+    }
+
+    // -------------------------------------------------------------- fullscreen fallback
 
     private void buildFullscreenCard(Context ctx, LinearLayout card) {
         card.addView(label("全屏手势", 18f, NativeTheme.foreground(ctx), true),
@@ -209,6 +326,23 @@ final class PlayerVisualGuideView extends FrameLayout {
         card.addView(done, bp);
     }
 
+    private GradientDrawable roundedCard(Context ctx, float radius) {
+        GradientDrawable bg = NativeTheme.rounded(NativeTheme.card(ctx), radius);
+        bg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(ctx));
+        return bg;
+    }
+
+    private int systemDimension(String name, float fallbackDp) {
+        int id = getResources().getIdentifier(name, "dimen", "android");
+        if (id > 0) {
+            try {
+                return getResources().getDimensionPixelSize(id);
+            } catch (Throwable ignored) {
+            }
+        }
+        return dp(fallbackDp);
+    }
+
     private TextView label(String text, float sizeSp, int color, boolean bold) {
         TextView tv = new TextView(getContext());
         tv.setText(text);
@@ -221,92 +355,5 @@ final class PlayerVisualGuideView extends FrameLayout {
 
     private int dp(float value) {
         return NativeTheme.dp(getContext(), value);
-    }
-
-    /** Compact neutral preview showing the up/down edge swipe gesture. */
-    private static final class EdgeSwipeDemoView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-        private ValueAnimator animator;
-        private float phase;
-
-        EdgeSwipeDemoView(Context context) {
-            super(context);
-            setBackground(NativeTheme.rounded(
-                NativeTheme.isDark(context) ? 0x14FFFFFF : 0xFFF2F3F5,
-                NativeTheme.dp(context, 14.0f)));
-            this.animator = ValueAnimator.ofFloat(0f, 1f);
-            this.animator.setDuration(1700L);
-            this.animator.setRepeatCount(ValueAnimator.INFINITE);
-            this.animator.setInterpolator(new LinearInterpolator());
-            this.animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-                @Override
-                public void onAnimationUpdate(ValueAnimator animation) {
-                    phase = (Float) animation.getAnimatedValue();
-                    invalidate();
-                }
-            });
-            this.animator.start();
-        }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            if (this.animator != null) {
-                this.animator.cancel();
-                this.animator = null;
-            }
-            super.onDetachedFromWindow();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int width = getWidth();
-            int height = getHeight();
-            if (width <= 0 || height <= 0) return;
-            Context context = getContext();
-            boolean dark = NativeTheme.isDark(context);
-            float videoW = Math.min(width * 0.66f, NativeTheme.dp(context, 214f));
-            float videoH = height * 0.62f;
-            float left = (width - videoW) / 2f;
-            float top = (height - videoH) / 2f;
-            float corner = NativeTheme.dp(context, 10f);
-            this.rect.set(left, top, left + videoW, top + videoH);
-            this.paint.setStyle(Paint.Style.FILL);
-            this.paint.setColor(dark ? 0xFF2B2D31 : 0xFFE3E6EA);
-            canvas.drawRoundRect(this.rect, corner, corner, this.paint);
-            this.paint.setStyle(Paint.Style.STROKE);
-            this.paint.setStrokeWidth(Math.max(1f, NativeTheme.dp(context, 0.8f)));
-            this.paint.setColor(dark ? 0x33FFFFFF : 0x14000000);
-            canvas.drawRoundRect(this.rect, corner, corner, this.paint);
-
-            float wave = 0.5f - 0.5f * (float) Math.cos(phase * Math.PI * 2f);
-            float edgeInset = Math.max(NativeTheme.dp(context, 10f), videoW * 0.12f);
-            float trackTop = top + NativeTheme.dp(context, 8f);
-            float trackBottom = top + videoH - NativeTheme.dp(context, 8f);
-            drawLane(canvas, left + edgeInset, trackTop, trackBottom, wave, dark, context);
-            drawLane(canvas, left + videoW - edgeInset, trackTop, trackBottom, wave, dark, context);
-        }
-
-        private void drawLane(Canvas canvas, float x, float top, float bottom, float wave,
-                              boolean dark, Context context) {
-            float radius = NativeTheme.dp(context, 5f);
-            float centerY = (top + bottom) / 2f;
-            float travel = Math.max(0f, (bottom - top) / 2f - radius);
-            float dotY = centerY - travel + travel * 2f * wave;
-            this.paint.setStyle(Paint.Style.STROKE);
-            this.paint.setStrokeCap(Paint.Cap.ROUND);
-            this.paint.setStrokeWidth(NativeTheme.dp(context, 3f));
-            this.paint.setColor(dark ? 0x40FFFFFF : 0x294B5563);
-            canvas.drawLine(x, top, x, bottom, this.paint);
-            this.paint.setStyle(Paint.Style.FILL);
-            this.paint.setColor(dark ? 0xFFE5E7EB : 0xFF4B5563);
-            canvas.drawCircle(x, dotY, radius, this.paint);
-            this.paint.setStyle(Paint.Style.STROKE);
-            this.paint.setStrokeWidth(Math.max(1f, NativeTheme.dp(context, 1f)));
-            this.paint.setColor(dark ? 0x55000000 : 0x33FFFFFF);
-            canvas.drawCircle(x, dotY, radius, this.paint);
-            this.paint.setStrokeCap(Paint.Cap.BUTT);
-        }
     }
 }

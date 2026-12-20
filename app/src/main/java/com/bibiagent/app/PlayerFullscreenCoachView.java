@@ -182,10 +182,27 @@ final class PlayerFullscreenCoachView extends View {
 
         drawSwipeDot(canvas, leftX, dotY, dp(11f));
         drawSwipeDot(canvas, rightX, dotY, dp(11f));
-        drawBrightnessIcon(canvas, leftX + iconOffset, centerY, dp(16f), 0xE6D6D9DE);
-        drawVolumeIcon(canvas, rightX - iconOffset, centerY, dp(16f), 0xE6D6D9DE);
+        float leftIconX = leftX + iconOffset;
+        float rightIconX = rightX - iconOffset;
+        drawBrightnessIcon(canvas, leftIconX, centerY, dp(16f), 0xE6D6D9DE);
+        drawVolumeIcon(canvas, rightIconX, centerY, dp(16f), 0xE6D6D9DE);
+        drawSwipeSideLabel(canvas, leftIconX, centerY, "左侧上下滑", "调节亮度");
+        drawSwipeSideLabel(canvas, rightIconX, centerY, "右侧上下滑", "调节音量");
 
         drawButtonAt(canvas, width, height - dp(14f) - dp(40f), "知道了");
+    }
+
+    private void drawSwipeSideLabel(Canvas canvas, float centerX, float centerY,
+                                    String title, String subtitle) {
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTypeface(NativeTheme.titleTypeface());
+        textPaint.setTextSize(sp(13.5f));
+        textPaint.setColor(0xF2F3F4F6);
+        canvas.drawText(title, centerX, centerY + dp(42f), textPaint);
+        textPaint.setTypeface(NativeTheme.bodyTypeface());
+        textPaint.setTextSize(sp(11.5f));
+        textPaint.setColor(0xB8E5E7EB);
+        canvas.drawText(subtitle, centerX, centerY + dp(60f), textPaint);
     }
 
     private void drawSwipeDot(Canvas canvas, float x, float y, float radius) {

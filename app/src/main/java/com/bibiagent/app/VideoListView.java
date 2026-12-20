@@ -52,6 +52,7 @@ final class VideoListView extends FrameLayout {
     private boolean spaceFollowing;
     private String spaceFaceUrl = "";
     private OnMessage onMessage;
+    private final View spaceBackdrop;
     private final FrameLayout spaceHeader;
     private boolean spaceHeaderShown;
     private final TextView spaceName;
@@ -113,6 +114,12 @@ final class VideoListView extends FrameLayout {
         }
         if (mode == Mode.SPACE) {
             setClipChildren(false);
+            View backdrop = new View(context);
+            backdrop.setBackgroundColor(NativeTheme.background(context));
+            backdrop.setClickable(false);
+            backdrop.setFocusable(false);
+            backdrop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            this.spaceBackdrop = backdrop;
             this.spaceHeader = new FrameLayout(context);
             this.spaceHeader.setBackground(NativeTheme.ownerGradient(context, 0L, NativeTheme.dp(context, 18.0f)));
             this.spaceHeader.setElevation(NativeTheme.dp(context, 6.0f));
@@ -220,6 +227,7 @@ final class VideoListView extends FrameLayout {
             spaceActions.addView(this.spaceFollow, new LinearLayout.LayoutParams(-2, -1));
             updateSpaceFollowStyle();
         } else {
+            this.spaceBackdrop = null;
             this.spaceHeader = null;
             this.spaceRing = null;
             this.spaceAvatar = null;
@@ -255,6 +263,11 @@ final class VideoListView extends FrameLayout {
         // SPACE lets the list run under the floating UP card; the top gap lives in list padding.
         this.listParams.topMargin = mode == Mode.SPACE ? 0 : statusBar(context) + NativeTheme.dp(context, 76.0f);
         addView(this.list, this.listParams);
+        if (mode == Mode.SPACE && this.spaceBackdrop != null) {
+            FrameLayout.LayoutParams backdropParams = new FrameLayout.LayoutParams(
+                -1, statusBar(context) + NativeTheme.dp(context, 124.0f));
+            addView(this.spaceBackdrop, backdropParams);
+        }
         this.status = new TextView(context);
         this.status.setTextColor(NativeTheme.secondary(context));
         this.status.setTextSize(2, 11.0f);
@@ -272,7 +285,7 @@ final class VideoListView extends FrameLayout {
         addView(this.status, statusParams);
         if (mode == Mode.SPACE) {
             int side = NativeTheme.dp(context, 10.0f);
-            int topGap = statusBar(context) + NativeTheme.dp(context, 124.0f);
+            int topGap = statusBar(context) + NativeTheme.dp(context, 112.0f);
             this.list.setPadding(side, topGap, side, NativeTheme.dp(context, 96.0f) + navigationBar(context));
             buildSortDock();
             this.spaceHeader.bringToFront();
