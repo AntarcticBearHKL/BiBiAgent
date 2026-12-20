@@ -72,6 +72,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private final String[] themeLabels;
     private TextView themeValue;
     private final String[] themeValues;
+    private TextView providerValue;
     private TextView timeValue;
     private TextView sourceValue;
 
@@ -110,6 +111,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         this.storyLabels = HomeFeedLayout.storyLabels;
         this.context = context;
         this.host = host;
+        ProviderStore.init(context);
         SideLyingMode.addListener(this);
         setBackgroundColor(NativeTheme.background(context));
         this.scroll = new ScrollView(context);
@@ -477,6 +479,13 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addCategory("存储", 3);
         addCategory("播放列表", 4);
         addCategory("弹幕", 5);
+        LinearLayout providerRow = addRootNavigation("模型接入", ProviderStore.summary(this.context), new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                ProviderSettingsActivity.open(SettingsHomeView.this.context);
+            }
+        });
+        this.providerValue = (TextView) providerRow.getChildAt(1);
         addRootNavigation("重置教程", "重新开启", new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
@@ -485,6 +494,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         });
         addCategory("账号", 6);
         addCategory("更新", 7);
+    }
+
+    void refreshProviderSummary() {
+        if (this.providerValue != null) {
+            this.providerValue.setText(ProviderStore.summary(this.context));
+        }
     }
 
     private LinearLayout addRootNavigation(String title, String value, final Runnable action) {

@@ -68,6 +68,7 @@ final class AgentEngine {
     AgentEngine(Context context, CookieStore cookies, BiliApi api, BiliExtras extras) {
         AgentAssets.init(context);
         this.context = context.getApplicationContext();
+        ProviderStore.init(this.context);
         this.prefs = this.context.getSharedPreferences("bibiagent_native_ui", 0);
         this.store = new AgentStore(this.context);
         this.store.load();
@@ -137,12 +138,12 @@ final class AgentEngine {
     }
 
     private String configuredModel() {
-        String model = prefs.getString("ai_model", "").trim();
-        return model.isEmpty() ? AgentAssets.DEFAULT_MODEL : model;
+        return ProviderStore.modelId(context);
     }
 
     private String apiKey() {
-        return prefs.getString("ai_key", "").trim();
+        ProviderStore.Config config = ProviderStore.active(context);
+        return config == null || config.apiKey == null ? "" : config.apiKey.trim();
     }
 
     AgentModels.Snapshot snapshot() {
@@ -200,8 +201,8 @@ final class AgentEngine {
                 toast("AI 正在回复，等它说完", true);
                 return;
             }
-            if (apiKey().isEmpty()) {
-                toast("需要先填写 OpenCode Go API Key", true);
+            if (!ProviderStore.hasUsableConfig(context)) {
+                toast("需要先在 Agent 设置里配置模型服务", true);
                 return;
             }
             chat = current;
@@ -661,7 +662,9 @@ final class AgentEngine {
                 thinking.title = "思考";
                 thinking.meta = model;
                 thinking.state = "running";
-                thinking.detail = "第 " + turn + " 轮 · 等待 DeepSeek…";
+                String providerLabel = ProviderStore.providerName(context);
+                if (providerLabel.isEmpty()) providerLabel = model;
+                thinking.detail = "第 " + turn + " 轮 · 等待 " + providerLabel + "…";
                 thinking.tool = "deepseek";
                 String system = systemContent();
                 synchronized (lock) {

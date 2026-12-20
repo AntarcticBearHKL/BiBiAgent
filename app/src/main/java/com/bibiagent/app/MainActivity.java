@@ -126,6 +126,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         setRequestedOrientation(1);
         getWindow().addFlags(128);
         NativeTheme.init(this);
+        ProviderStore.init(getApplicationContext());
         NativeTheme.applySystemBars(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
         this.sideLyingGesture = new MultiFingerGesture(this, new MultiFingerGesture.Listener() {
@@ -2776,6 +2777,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         super.onResume();
         requestHighRefreshRate();
         updateTabBarStyle();
+        if (this.fourthView instanceof SettingsHomeView) {
+            ((SettingsHomeView) this.fourthView).refreshProviderSummary();
+        }
+        if (this.fish != null) {
+            this.fish.refreshProviderState();
+        }
         if (this.feed != null && this.overlay == null && !this.playerOpening && !isInPictureInPictureMode()
             && this.currentView == this.feed && this.homeGuide == null
             && this.tutorialView == null) {

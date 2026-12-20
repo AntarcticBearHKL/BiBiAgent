@@ -2228,71 +2228,38 @@ final class BiliExtras {
         return new JSONObject().put("key", key).put("label", label).put("done", done).put("reward", reward);
     }
 
-    /* ---------- AI (OpenAI-compatible) ---------- */
+    /* ---------- AI (via active Provider configuration) ---------- */
 
     JSONObject aiChat(String endpoint, String apiKey, String model, String prompt) {
         JSONObject out = new JSONObject();
         try {
-            if (endpoint == null || endpoint.isEmpty()) throw new IllegalStateException("API 地址为空");
-            if (apiKey == null || apiKey.isEmpty()) {
-                out.put("ok", false);
-                out.put("needKey", true);
-                out.put("error", "需要先填写 API Key");
+            ProviderStore.Config config = ProviderStore.active();
+            if (config == null || !config.usable()) {
+                try {
+                    out.put("ok", false);
+                    out.put("needKey", true);
+                    out.put("error", "需要先在 Agent 设置里配置模型服务");
+                } catch (Throwable ignored) {
+                }
                 return out;
             }
             if (prompt == null || prompt.trim().isEmpty()) throw new IllegalStateException("请先输入内容");
-            JSONObject payload = new JSONObject();
-            payload.put("model", model == null || model.isEmpty() ? "deepseek-chat" : model);
-            payload.put("stream", false);
+            ProviderClient.CallConfig cfg = ProviderClient.fromStore(config);
+            cfg.retries = 0;
             JSONArray messages = new JSONArray();
             messages.put(new JSONObject().put("role", "user").put("content", prompt));
-            payload.put("messages", messages);
-            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-            java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new java.net.URL(endpoint).openConnection();
-            connection.setConnectTimeout(15000);
-            connection.setReadTimeout(60000);
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            connection.setRequestProperty("Authorization", "Bearer " + apiKey);
-            connection.setFixedLengthStreamingMode(body.length);
-            try (java.io.OutputStream output = connection.getOutputStream()) {
-                output.write(body);
-            }
-            int code = connection.getResponseCode();
-            java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-            String raw = "";
-            if (stream != null) {
-                try (java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream()) {
-                    byte[] chunk = new byte[8192];
-                    int read;
-                    while ((read = stream.read(chunk)) >= 0) buffer.write(chunk, 0, read);
-                    raw = buffer.toString("UTF-8");
-                }
-            }
-            if (code < 200 || code >= 300) {
+            ProviderClient.Result result = ProviderClient.generate(cfg, messages, null, 1024, false, null, null, null);
+            if (!result.ok) {
+                String error = result.error == null || result.error.message == null
+                    ? "AI 返回错误" : result.error.message;
                 out.put("ok", false);
-                out.put("error", "HTTP " + code + " · " + (raw.isEmpty() ? "接口无响应" : raw.substring(0, Math.min(240, raw.length()))));
-                return out;
-            }
-            JSONObject json = new JSONObject(raw);
-            JSONArray choices = json.optJSONArray("choices");
-            String text = "";
-            if (choices != null && choices.length() > 0) {
-                JSONObject choice = choices.optJSONObject(0);
-                JSONObject message = choice == null ? null : choice.optJSONObject("message");
-                if (message != null) text = message.optString("content", "");
-                if (text.isEmpty()) text = choice == null ? "" : choice.optString("text", "");
-            }
-            if (text.isEmpty() && json.optJSONObject("error") != null) {
-                out.put("ok", false);
-                out.put("error", json.getJSONObject("error").optString("message", "AI 返回错误"));
+                out.put("error", error);
                 return out;
             }
             out.put("ok", true);
-            out.put("text", text);
-            out.put("model", json.optString("model", model));
-            JSONObject usage = json.optJSONObject("usage");
+            out.put("text", result.text == null ? "" : result.text);
+            out.put("model", cfg.modelId);
+            JSONObject usage = ProviderEngine.mapUsage(result);
             if (usage != null) out.put("usage", usage);
         } catch (Throwable error) {
             out = error(error);

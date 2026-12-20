@@ -46,6 +46,14 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <activity
+            android:name=".ProviderSettingsActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:label="模型提供商"
+            android:theme="@style/Theme.BiBiAgent"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 
 </manifest>

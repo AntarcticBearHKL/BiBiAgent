@@ -513,8 +513,7 @@ final class FishView extends FrameLayout {
             @Override
             public void onClick(View view) {
                 Haptics.tap(view);
-                if (settingsOverlay.getVisibility() == VISIBLE) hideSettings();
-                else showSettings();
+                showSettings();
             }
         });
         FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(dp(40), dp(40));
@@ -672,9 +671,9 @@ final class FishView extends FrameLayout {
 
     private void updateEmptyKeyHint() {
         if (emptyKeyHint == null) return;
-        boolean hasKey = !prefs.getString("ai_key", "").trim().isEmpty();
-        emptyKeyHint.setVisibility(hasKey ? GONE : VISIBLE);
-        if (!hasKey) emptyKeyHint.setText("还没有配置 API Key · 去设置");
+        boolean hasConfig = ProviderStore.hasUsableConfig(context);
+        emptyKeyHint.setVisibility(hasConfig ? GONE : VISIBLE);
+        if (!hasConfig) emptyKeyHint.setText("还没有配置模型服务 · 去设置");
     }
 
     private void attachComposer(FrameLayout slot, boolean heroStyle) {
@@ -726,9 +725,9 @@ final class FishView extends FrameLayout {
             Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (prefs.getString("ai_key", "").trim().isEmpty()) {
+        if (!ProviderStore.hasUsableConfig(context)) {
             showSettings();
-            Toast.makeText(context, "先填写 OpenCode Go API Key", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, "先配置模型服务", Toast.LENGTH_SHORT).show();
             return;
         }
         stick = true;
@@ -1228,110 +1227,11 @@ final class FishView extends FrameLayout {
     }
 
     private FrameLayout buildSettingsOverlay() {
-        FrameLayout overlay = new FrameLayout(context);
-        overlay.setBackgroundColor(NativeTheme.isDark(context) ? 0x33000000 : 0x140C121C);
-        overlay.setClickable(true);
-        overlay.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                hideSettings();
-            }
-        });
-        LinearLayout card = new LinearLayout(context);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(cardDrawable(NativeTheme.isDark(context) ? 0xF21C1F29 : 0xF5FFFFFF,
-            dp(18), NativeTheme.hairline(context), dp(0.8f)));
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
-        card.setElevation(dp(14));
-        card.setClickable(true);
-        int cardWidth = Math.min(getResources().getDisplayMetrics().widthPixels - dp(24), dp(304));
-        FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(cardWidth, -2);
-        cardParams.gravity = Gravity.TOP | Gravity.END;
-        cardParams.topMargin = topInset + dp(56);
-        cardParams.rightMargin = dp(12);
-        overlay.addView(card, cardParams);
-
-        TextView title = new TextView(context);
-        title.setText("设置");
-        title.setTextColor(NativeTheme.foreground(context));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        title.setTypeface(NativeTheme.titleTypeface());
-        card.addView(title);
-
-        TextView hint = new TextView(context);
-        hint.setText("API Key 只保存在本机，模型默认 " + AgentAssets.DEFAULT_MODEL);
-        hint.setTextColor(NativeTheme.secondary(context));
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        hint.setLineSpacing(dp(1.5f), 1.2f);
-        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
-        hintParams.topMargin = dp(3);
-        hintParams.bottomMargin = dp(4);
-        card.addView(hint, hintParams);
-
-        card.addView(fieldLabel("OpenCode Go API Key"));
-        this.settingsKey = new EditText(context);
-        settingsKey.setHint("sk-…");
-        settingsKey.setHintTextColor(NativeTheme.tertiary(context));
-        settingsKey.setTextColor(NativeTheme.foreground(context));
-        settingsKey.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        settingsKey.setTypeface(Typeface.MONOSPACE);
-        settingsKey.setSingleLine(true);
-        settingsKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-            | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        settingsKey.setPadding(dp(10), dp(8), dp(10), dp(8));
-        settingsKey.setBackground(NativeTheme.rounded(NativeTheme.inputGlass(context), dp(12)));
-        card.addView(settingsKey, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView modelLabel = fieldLabel("模型");
-        card.addView(modelLabel);
-        this.settingsModel = new EditText(context);
-        settingsModel.setHint(AgentAssets.DEFAULT_MODEL);
-        settingsModel.setHintTextColor(NativeTheme.tertiary(context));
-        settingsModel.setTextColor(NativeTheme.foreground(context));
-        settingsModel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        settingsModel.setTypeface(Typeface.MONOSPACE);
-        settingsModel.setSingleLine(true);
-        settingsModel.setPadding(dp(10), dp(8), dp(10), dp(8));
-        settingsModel.setBackground(NativeTheme.rounded(NativeTheme.inputGlass(context), dp(12)));
-        card.addView(settingsModel, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView endpoint = new TextView(context);
-        endpoint.setText("接口：opencode.ai/zen/go/v1/chat/completions");
-        endpoint.setTextColor(NativeTheme.tertiary(context));
-        endpoint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
-        endpoint.setTypeface(Typeface.MONOSPACE);
-        endpoint.setTextIsSelectable(true);
-        LinearLayout.LayoutParams endpointParams = new LinearLayout.LayoutParams(-1, -2);
-        endpointParams.topMargin = dp(8);
-        card.addView(endpoint, endpointParams);
-
-        LinearLayout actions = new LinearLayout(context);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-1, -2);
-        actionsParams.topMargin = dp(10);
-        card.addView(actions, actionsParams);
-
-        TextView cancel = actionButton("取消", false);
-        cancel.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                hideSettings();
-            }
-        });
-        actions.addView(cancel, new LinearLayout.LayoutParams(-2, dp(34)));
-
-        TextView save = actionButton("保存", true);
-        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-2, dp(34));
-        saveParams.leftMargin = dp(8);
-        save.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                saveSettings();
-            }
-        });
-        actions.addView(save, saveParams);
-        return overlay;
+        // Model provider configuration lives in ProviderSettingsActivity; keep a hidden
+        // placeholder so legacy overlay visibility checks remain harmless.
+        FrameLayout placeholder = new FrameLayout(context);
+        placeholder.setVisibility(GONE);
+        return placeholder;
     }
 
     private TextView fieldLabel(String text) {
@@ -1362,33 +1262,14 @@ final class FishView extends FrameLayout {
     }
 
     private void showSettings() {
-        settingsKey.setText(prefs.getString("ai_key", ""));
-        String model = prefs.getString("ai_model", "");
-        settingsModel.setText(model.isEmpty() ? AgentAssets.DEFAULT_MODEL : model);
-        settingsOverlay.setVisibility(VISIBLE);
+        ProviderSettingsActivity.open(context);
     }
 
     private void hideSettings() {
         settingsOverlay.setVisibility(GONE);
-        try {
-            android.view.inputmethod.InputMethodManager imm =
-                (android.view.inputmethod.InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) imm.hideSoftInputFromWindow(settingsKey.getWindowToken(), 0);
-        } catch (Throwable ignored) {
-        }
     }
 
-    private void saveSettings() {
-        String key = settingsKey.getText().toString().trim();
-        String model = settingsModel.getText().toString().trim();
-        if (model.isEmpty()) model = AgentAssets.DEFAULT_MODEL;
-        prefs.edit()
-            .putString("ai_key", key)
-            .putString("ai_model", model)
-            .putString("ai_endpoint", AgentAssets.OPENCODE_GO_URL)
-            .apply();
-        hideSettings();
-        Toast.makeText(context, key.isEmpty() ? "已保存模型设置（还没有填写 Key）" : "Agent 设置已保存", Toast.LENGTH_SHORT).show();
+    void refreshProviderState() {
         updateEmptyKeyHint();
         scheduleRender();
     }
@@ -1420,9 +1301,9 @@ final class FishView extends FrameLayout {
     private void sendCurrent() {
         String text = composer.getText().toString().trim();
         if (text.isEmpty() || engine.isBusy()) return;
-        if (prefs.getString("ai_key", "").trim().isEmpty()) {
+        if (!ProviderStore.hasUsableConfig(context)) {
             showSettings();
-            Toast.makeText(context, "先填写 OpenCode Go API Key", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, "先配置模型服务", Toast.LENGTH_SHORT).show();
             return;
         }
         composer.setText("");
@@ -2117,7 +1998,9 @@ final class FishView extends FrameLayout {
         box.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
         TextView desc = new TextView(context);
-        desc.setText("OpenCode Go · " + displayModel() + "\n搜视频、读字幕 / 弹幕 / 评论、抽帧看画面、整理收藏夹、生成画报。");
+        String providerLabel = ProviderStore.providerName(context);
+        desc.setText((providerLabel.isEmpty() ? "未配置模型服务" : providerLabel) + " · " + displayModel()
+            + "\n搜视频、读字幕 / 弹幕 / 评论、抽帧看画面、整理收藏夹、生成画报。");
         desc.setTextColor(NativeTheme.secondary(context));
         desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         desc.setTypeface(NativeTheme.bodyTypeface());
@@ -2127,10 +2010,10 @@ final class FishView extends FrameLayout {
         descParams.topMargin = dp(10);
         box.addView(desc, descParams);
 
-        boolean hasKey = !prefs.getString("ai_key", "").trim().isEmpty();
+        boolean hasKey = ProviderStore.hasUsableConfig(context);
         if (!hasKey) {
             TextView warn = new TextView(context);
-            warn.setText("还没有配置 OpenCode Go API Key");
+            warn.setText("还没有配置模型服务");
             warn.setTextColor(COLOR_WARN);
             warn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
             warn.setTypeface(NativeTheme.bodyTypeface());
@@ -2140,7 +2023,7 @@ final class FishView extends FrameLayout {
             box.addView(warn, warnParams);
         }
 
-        TextView setup = actionButton(hasKey ? "修改 API 设置" : "填写 API Key", true);
+        TextView setup = actionButton(hasKey ? "模型提供商设置" : "配置模型服务", true);
         setup.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -2192,8 +2075,7 @@ final class FishView extends FrameLayout {
     }
 
     private String displayModel() {
-        String model = prefs.getString("ai_model", "").trim();
-        return model.isEmpty() ? AgentAssets.DEFAULT_MODEL : model;
+        return ProviderStore.shortModel(context);
     }
 
     // ---------------------------------------------------------- row builders

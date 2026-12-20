@@ -79,6 +79,7 @@ final class AgentToolkit {
 
     AgentToolkit(Context context, AgentStore store, CookieStore cookies, BiliApi api, BiliExtras extras) {
         this.context = context.getApplicationContext();
+        ProviderStore.init(this.context);
         this.store = store;
         this.cookies = cookies;
         this.api = api;
@@ -362,14 +363,12 @@ final class AgentToolkit {
     }
 
     private String aiKey() {
-        SharedPreferences prefs = context.getSharedPreferences("bibiagent_native_ui", 0);
-        return prefs.getString("ai_key", "").trim();
+        ProviderStore.Config config = ProviderStore.active(context);
+        return config == null || config.apiKey == null ? "" : config.apiKey.trim();
     }
 
     private String aiModel() {
-        SharedPreferences prefs = context.getSharedPreferences("bibiagent_native_ui", 0);
-        String model = prefs.getString("ai_model", "").trim();
-        return model.isEmpty() ? AgentAssets.DEFAULT_MODEL : model;
+        return ProviderStore.modelId(context);
     }
 
     private JSONObject callJson(String url) throws Exception {
@@ -2624,12 +2623,13 @@ final class AgentToolkit {
     }
 
     private AgentModels.Ask callJsonLlm(JSONArray messages, int maxTokens) throws Exception {
-        String key = aiKey();
-        if (key.isEmpty()) throw new IllegalStateException("需要先在 Agent 设置里填写 OpenCode Go API Key");
+        if (!ProviderStore.hasUsableConfig(context)) {
+            throw new IllegalStateException("需要先在 Agent 设置里配置模型服务");
+        }
         Exception last = null;
         for (int attempt = 0; attempt < 2; attempt += 1) {
             try {
-                return AgentLlm.get().askJson(key, aiModel(), messages, maxTokens);
+                return AgentLlm.get().askJson(aiKey(), aiModel(), messages, maxTokens);
             } catch (Exception error) {
                 last = error;
                 String message = messageOf(error).toLowerCase(Locale.ROOT);
