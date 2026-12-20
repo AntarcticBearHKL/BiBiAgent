@@ -1136,7 +1136,7 @@ final class AiTabView extends FrameLayout {
         highlights.addView(rowsBox, new FrameLayout.LayoutParams(-1, -2));
         final RailView railView = new RailView(context);
         rail = railView;
-        highlights.addView(railView, new FrameLayout.LayoutParams(-1, -1));
+        highlights.addView(railView, new FrameLayout.LayoutParams(-1, Math.max(1, dp(1f))));
 
         float positionS = Math.max(0f, posMs / 1000f);
         for (int i = 0; i < clips.size(); i += 1) {
@@ -1165,6 +1165,12 @@ final class AiTabView extends FrameLayout {
         if (destroyed || railView != rail) return;
         int count = clipRows.size();
         if (count == 0) return;
+        int targetHeight = Math.max(1, rowsBox.getHeight());
+        ViewGroup.LayoutParams railParams = railView.getLayoutParams();
+        if (railParams != null && railParams.height != targetHeight) {
+            railParams.height = targetHeight;
+            railView.setLayoutParams(railParams);
+        }
         float[] tops = new float[count];
         for (int i = 0; i < count; i += 1) {
             ClipRow row = clipRows.get(i);
@@ -1320,14 +1326,14 @@ final class AiTabView extends FrameLayout {
         for (int i = 0; i < verdicts.length; i += 1) {
             final String verdict = verdicts[i];
             boolean on = verdict.equals(rating);
-            FrameLayout cell = new FrameLayout(context);
+            RateCell cell = new RateCell(context, i > 0, colLine);
             LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(0, -2, 1f);
             rateRow.addView(cell, cellLp);
 
             LinearLayout cellBox = new LinearLayout(context);
             cellBox.setOrientation(LinearLayout.VERTICAL);
             cellBox.setGravity(Gravity.CENTER_HORIZONTAL);
-            cell.addView(cellBox, new FrameLayout.LayoutParams(-1, -2));
+            cell.addView(cellBox, new LinearLayout.LayoutParams(-1, -2));
 
             TextView label = new TextView(context);
             label.setText(labels[i]);
@@ -1347,13 +1353,6 @@ final class AiTabView extends FrameLayout {
             underline.setBackgroundColor(on ? colAccent : Color.TRANSPARENT);
             cellBox.addView(underline, new LinearLayout.LayoutParams(-1, dp(2f)));
 
-            if (i > 0) {
-                View left = new View(context);
-                left.setBackgroundColor(colLine);
-                FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(Math.max(1, dp(0.5f)), -1);
-                llp.gravity = Gravity.START;
-                cell.addView(left, llp);
-            }
             if (!anyRated) {
                 cell.setClickable(true);
                 cell.setFocusable(true);
@@ -1831,6 +1830,31 @@ final class AiTabView extends FrameLayout {
                 x += cw;
                 rowHeight = Math.max(rowHeight, ch);
             }
+        }
+    }
+
+    /** Rating button cell with the desktop 1px left divider drawn on its own canvas. */
+    private static final class RateCell extends LinearLayout {
+        private final boolean drawLeft;
+        private final int lineColor;
+        private final Paint linePaint = new Paint();
+
+        RateCell(Context context, boolean drawLeft, int lineColor) {
+            super(context);
+            setOrientation(VERTICAL);
+            setWillNotDraw(false);
+            this.drawLeft = drawLeft;
+            this.lineColor = lineColor;
+            linePaint.setColor(lineColor);
+            linePaint.setStrokeWidth(Math.max(1f, context.getResources().getDisplayMetrics().density * 0.5f));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (!drawLeft) return;
+            float w = Math.max(1f, getResources().getDisplayMetrics().density * 0.5f);
+            canvas.drawRect(0f, 0f, w, getHeight(), linePaint);
         }
     }
 
