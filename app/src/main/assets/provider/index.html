@@ -600,7 +600,7 @@ html, body { background: var(--bg-canvas); -webkit-text-size-adjust: 100%; }
    * baseURL、协议、环境变量、模型 ID、上下文/输出、价格都按 OpenCode 当前实现填写。
    */
   const PRESETS = [
-    { id: 'hkl', name: 'HKL', initials: 'HKL', color: '#b5542b', group: 'popular', protocol: 'openai-chat', baseUrl: 'http://47.84.187.29:9473/v1', env: 'HKL_API_KEY', runtime: 'compat', discovery: 'hkl', optionalKey: false, desc: 'HKL 模型转发中转站 · 当前转发 DeepSeek V4.1 Flash 1214',
+    { id: 'hkl', name: 'HKL', initials: 'HKL', color: '#b5542b', group: 'popular', protocol: 'openai-chat', baseUrl: 'http://47.84.187.29:9473/v1', env: 'HKL_API_KEY', runtime: 'direct', discovery: 'hkl', optionalKey: false, desc: 'HKL 模型转发中转站 · 当前转发 DeepSeek V4.1 Flash 1214',
       models: [ M('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214', '1M', '384k', ['tools', 'vision', 'reasoning'], 0.15, 0.60, { reasoning: 'low / high / max', priceCacheRead: 0.003, api: 'chat-completions', protocol: 'openai-chat', runtime: 'direct', baseUrl: 'http://47.84.187.29:9473/v1', baseUrlTemplate: 'http://47.84.187.29:9473/v1', releaseDate: '2026-12-14', deprecated: false }) ] },
     { id: 'opencode', name: 'OpenCode', initials: 'OC', color: '#d97706', group: 'popular', protocol: 'openai-chat', baseUrl: 'https://opencode.ai/inference/openai/v1', env: 'OPENCODE_API_KEY', desc: '一个 Key 使用多家模型',
       models: [ M('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214', '1M', '384k', ['tools', 'vision', 'reasoning'], 0.12, 0.48, { reasoning: 'low / high / max' }), M('deepseek-v4.1-flash-fast', 'DeepSeek V4.1 Flash 1214 Fast', '1M', '384k', ['tools', 'vision', 'reasoning'], 0.60, 2.40, { reasoning: 'low / high / max' }), M('deepseek-v4-pro', 'DeepSeek V4 Pro', '1M', '384k', ['tools', 'reasoning'], 1.74, 3.48, { reasoning: 'high / max' }) ] },
@@ -3759,7 +3759,7 @@ html, body { background: var(--bg-canvas); -webkit-text-size-adjust: 100%; }
       const r = await fetch('/api/health', { headers: { Accept: 'application/json' } });
       if (!r.ok) return false;
       const j = await r.json();
-      return !!(j && j.ok && j.runtime === 'opencode-ai');
+      return !!(j && j.ok && (j.runtime === 'bibiagent-provider' || j.runtime === 'opencode-ai'));
     } catch (e) { return false; }
   }
   render();

@@ -271,7 +271,7 @@ final class ProviderEngine {
         }
 
         steps.put(makeStep("endpoint", "pass", 0L,
-            cfg.protocol + " · OpenCode 运行时（@opencode/ai） · " + (cfg.baseURL.isEmpty() ? "—" : cfg.baseURL), null));
+            cfg.protocol + " · BiBiAgent 内置直连运行时 · " + (cfg.baseURL.isEmpty() ? "—" : cfg.baseURL), null));
 
         if (key.isEmpty() && !keyOptional) {
             ProviderClient.Error missingKey = ProviderClient.error("missing_key", 0, "缺少 API Key", false);
@@ -619,8 +619,8 @@ final class ProviderEngine {
             meta.put("modelName", modelName);
             meta.put("protocol", protocol);
             meta.put("baseURL", baseURL);
-            meta.put("runtime", "opencode-ai");
-            meta.put("package", "@opencode/ai");
+            meta.put("runtime", "bibiagent-direct");
+            meta.put("package", "com.bibiagent.app");
             meta.put("retries", rawGen != null && rawGen.optInt("attempts", 1) > 1 ? rawGen.optInt("attempts", 1) - 1 : 0);
             meta.put("usage", rawGen == null || rawGen.isNull("usage") ? JSONObject.NULL : rawGen.opt("usage"));
             meta.put("stream", streamMetrics == null ? new JSONObject() : streamMetrics);
@@ -667,7 +667,7 @@ final class ProviderEngine {
                     bits.append(rawGen.optJSONObject("usage").optLong("totalTokens")).append(" tokens");
                 }
                 if (bits.length() > 0) bits.append(" · ");
-                bits.append("OpenCode 运行时（@opencode/ai）");
+                bits.append("BiBiAgent 内置直连运行时");
                 bits.append(" · 总耗时 ").append(String.format(Locale.ROOT, "%.2f", total / 1000.0d)).append("s");
                 StringBuilder skipped = new StringBuilder();
                 for (int i = 0; i < steps.length(); i += 1) {
@@ -747,8 +747,8 @@ final class ProviderEngine {
             JSONObject modelMeta = input == null ? null : input.optJSONObject("modelMeta");
             String modelName = modelMeta != null && !modelMeta.optString("name", "").isEmpty()
                 ? modelMeta.optString("name", "") : cfg.modelId;
-            meta.put("runtime", "opencode-ai");
-            meta.put("package", "@opencode/ai");
+            meta.put("runtime", "bibiagent-direct");
+            meta.put("package", "com.bibiagent.app");
             meta.put("protocol", cfg.protocol);
             meta.put("baseURL", cfg.baseURL == null ? "" : cfg.baseURL);
             meta.put("modelName", modelName);

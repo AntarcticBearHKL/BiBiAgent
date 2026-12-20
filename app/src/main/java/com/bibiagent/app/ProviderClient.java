@@ -271,8 +271,8 @@ final class ProviderClient {
         if (status == 429 || message.matches("(?is).*(rate.?limit|quota|too many requests).*")) {
             return "请求过于频繁或额度不足。";
         }
-        if (message.matches("(?is).*(cors|network|fetch failed|transport|econn|enotfound|etimedout|socket|connect|failed to connect|timeout).*")) {
-            return "无法连接目标接口，请检查 Base URL、网络与代理设置。";
+        if (message.matches("(?is).*(cors|network|fetch failed|transport|econn|enotfound|etimedout|socket|connect|failed to connect|timeout|permission denied).*")) {
+            return "无法连接目标接口，请检查 Base URL、网络、VPN/代理设置与目标地址是否可达。";
         }
         return "调用失败，请检查 Base URL、协议、API Key 与模型 ID。";
     }

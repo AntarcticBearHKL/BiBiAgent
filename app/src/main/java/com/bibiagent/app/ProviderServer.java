@@ -195,9 +195,9 @@ final class ProviderServer {
             if ("/api/health".equals(path)) {
                 JSONObject j = new JSONObject();
                 j.put("ok", true);
-                j.put("runtime", "opencode-ai");
-                j.put("version", "2.5.1");
-                j.put("package", "@opencode/ai");
+                j.put("runtime", "bibiagent-provider");
+                j.put("version", "1.0");
+                j.put("package", "com.bibiagent.app");
                 JSONArray protocols = new JSONArray();
                 protocols.put("openai-chat");
                 protocols.put("openai-responses");
