@@ -1,5 +1,6 @@
 package com.bibiagent.app;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -9,11 +10,13 @@ import android.graphics.RectF;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.LinearInterpolator;
 
 /**
  * Simple player tutorial overlay: a neutral gray scrim covering everything that is
  * not useful, clear cutouts over the actual controls, and plain white tooltip
- * cards with a standard button. No glow, rings, icons or motion effects.
+ * cards with a standard button. The landscape edge-swipe phase adds a plain
+ * up/down touch-dot reference animation on the brightness and volume edges.
  */
 final class PlayerFullscreenCoachView extends View {
     static final int PHASE_GENERAL = 1;
@@ -41,6 +44,8 @@ final class PlayerFullscreenCoachView extends View {
     private final RectF closeRect = new RectF();
     private boolean dismissed;
     private boolean closePressed;
+    private ValueAnimator animator;
+    private float animPhase;
 
     PlayerFullscreenCoachView(Context context, int phase, Listener listener) {
         super(context);
@@ -50,6 +55,29 @@ final class PlayerFullscreenCoachView extends View {
         textPaint.setTextAlign(Paint.Align.CENTER);
         setClickable(true);
         setFocusable(true);
+        if (this.phase == PHASE_LANDSCAPE_SWIPE) {
+            this.animator = ValueAnimator.ofFloat(0f, 1f);
+            this.animator.setDuration(1800L);
+            this.animator.setRepeatCount(ValueAnimator.INFINITE);
+            this.animator.setInterpolator(new LinearInterpolator());
+            this.animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    animPhase = (Float) animation.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            this.animator.start();
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (this.animator != null) {
+            this.animator.cancel();
+            this.animator = null;
+        }
+        super.onDetachedFromWindow();
     }
 
     int getPhase() {
@@ -59,6 +87,10 @@ final class PlayerFullscreenCoachView extends View {
     void dismiss() {
         if (dismissed) return;
         dismissed = true;
+        if (this.animator != null) {
+            this.animator.cancel();
+            this.animator = null;
+        }
         if (listener != null) listener.onDone(this);
     }
 
@@ -171,7 +203,57 @@ final class PlayerFullscreenCoachView extends View {
         canvas.drawText("左侧上下滑：调节屏幕亮度", cardRect.centerX(), cardRect.top + dp(57f), textPaint);
         canvas.drawText("右侧上下滑：调节媒体音量", cardRect.centerX(), cardRect.top + dp(57f) + lineGap, textPaint);
 
+        // Plain reference animation: a touch dot sliding up and down on each edge lane.
+        float laneInset = dp(40f);
+        float laneCenterY = height * 0.46f;
+        float laneHalf = Math.min(dp(84f), height * 0.15f);
+        drawEdgeLaneDemo(canvas, laneInset, laneCenterY, laneHalf, "亮度");
+        drawEdgeLaneDemo(canvas, width - laneInset, laneCenterY, laneHalf, "音量");
+
         drawButton(canvas, width, height, "知道了");
+    }
+
+    private void drawEdgeLaneDemo(Canvas canvas, float x, float centerY, float halfLen, String label) {
+        float top = centerY - halfLen;
+        float bottom = centerY + halfLen;
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(dp(5f));
+        paint.setColor(0x33000000);
+        canvas.drawLine(x, top, x, bottom, paint);
+        paint.setStrokeWidth(dp(3f));
+        paint.setColor(0x66FFFFFF);
+        canvas.drawLine(x, top, x, bottom, paint);
+
+        float wave = 0.5f - 0.5f * (float) Math.cos(animPhase * Math.PI * 2f);
+        float travel = Math.max(0f, halfLen - dp(11f));
+        float dotY = centerY - travel + travel * 2f * wave;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x33000000);
+        canvas.drawCircle(x, dotY, dp(14f), paint);
+        paint.setColor(0xF2FFFFFF);
+        canvas.drawCircle(x, dotY, dp(9f), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, dp(1f)));
+        paint.setColor(0x33000000);
+        canvas.drawCircle(x, dotY, dp(9f), paint);
+
+        String text = label == null ? "" : label;
+        textPaint.setTypeface(NativeTheme.titleTypeface());
+        textPaint.setTextSize(sp(12.5f));
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        float pillW = textPaint.measureText(text) + dp(22f);
+        float pillH = dp(26f);
+        float pillLeft = x - pillW / 2f;
+        float pillTop = bottom + dp(16f);
+        rect.set(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x99000000);
+        canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, paint);
+        textPaint.setColor(0xF5FFFFFF);
+        Paint.FontMetrics fm = textPaint.getFontMetrics();
+        canvas.drawText(text, x, rect.centerY() - (fm.ascent + fm.descent) / 2f, textPaint);
+        paint.setStrokeCap(Paint.Cap.BUTT);
     }
 
     private void drawCenterCard(Canvas canvas, String title, String subtitle,

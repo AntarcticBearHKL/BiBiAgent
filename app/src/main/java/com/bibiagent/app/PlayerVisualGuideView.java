@@ -1,10 +1,15 @@
 package com.bibiagent.app;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -106,6 +111,11 @@ final class PlayerVisualGuideView extends FrameLayout {
         descParams.topMargin = dp(6);
         card.addView(desc, descParams);
 
+        EdgeSwipeDemoView preview = new EdgeSwipeDemoView(ctx);
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, dp(92));
+        previewParams.topMargin = dp(14);
+        card.addView(preview, previewParams);
+
         LinearLayout toggleRow = new LinearLayout(ctx);
         toggleRow.setOrientation(LinearLayout.HORIZONTAL);
         toggleRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -114,7 +124,7 @@ final class PlayerVisualGuideView extends FrameLayout {
         toggleRow.setClickable(true);
         toggleRow.setFocusable(true);
         LinearLayout.LayoutParams toggleParams = new LinearLayout.LayoutParams(-1, -2);
-        toggleParams.topMargin = dp(16);
+        toggleParams.topMargin = dp(14);
         card.addView(toggleRow, toggleParams);
 
         LinearLayout texts = new LinearLayout(ctx);
@@ -211,5 +221,92 @@ final class PlayerVisualGuideView extends FrameLayout {
 
     private int dp(float value) {
         return NativeTheme.dp(getContext(), value);
+    }
+
+    /** Compact neutral preview showing the up/down edge swipe gesture. */
+    private static final class EdgeSwipeDemoView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private ValueAnimator animator;
+        private float phase;
+
+        EdgeSwipeDemoView(Context context) {
+            super(context);
+            setBackground(NativeTheme.rounded(
+                NativeTheme.isDark(context) ? 0x14FFFFFF : 0xFFF2F3F5,
+                NativeTheme.dp(context, 14.0f)));
+            this.animator = ValueAnimator.ofFloat(0f, 1f);
+            this.animator.setDuration(1700L);
+            this.animator.setRepeatCount(ValueAnimator.INFINITE);
+            this.animator.setInterpolator(new LinearInterpolator());
+            this.animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    phase = (Float) animation.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            this.animator.start();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (this.animator != null) {
+                this.animator.cancel();
+                this.animator = null;
+            }
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int width = getWidth();
+            int height = getHeight();
+            if (width <= 0 || height <= 0) return;
+            Context context = getContext();
+            boolean dark = NativeTheme.isDark(context);
+            float videoW = Math.min(width * 0.66f, NativeTheme.dp(context, 214f));
+            float videoH = height * 0.62f;
+            float left = (width - videoW) / 2f;
+            float top = (height - videoH) / 2f;
+            float corner = NativeTheme.dp(context, 10f);
+            this.rect.set(left, top, left + videoW, top + videoH);
+            this.paint.setStyle(Paint.Style.FILL);
+            this.paint.setColor(dark ? 0xFF2B2D31 : 0xFFE3E6EA);
+            canvas.drawRoundRect(this.rect, corner, corner, this.paint);
+            this.paint.setStyle(Paint.Style.STROKE);
+            this.paint.setStrokeWidth(Math.max(1f, NativeTheme.dp(context, 0.8f)));
+            this.paint.setColor(dark ? 0x33FFFFFF : 0x14000000);
+            canvas.drawRoundRect(this.rect, corner, corner, this.paint);
+
+            float wave = 0.5f - 0.5f * (float) Math.cos(phase * Math.PI * 2f);
+            float edgeInset = Math.max(NativeTheme.dp(context, 10f), videoW * 0.12f);
+            float trackTop = top + NativeTheme.dp(context, 8f);
+            float trackBottom = top + videoH - NativeTheme.dp(context, 8f);
+            drawLane(canvas, left + edgeInset, trackTop, trackBottom, wave, dark, context);
+            drawLane(canvas, left + videoW - edgeInset, trackTop, trackBottom, wave, dark, context);
+        }
+
+        private void drawLane(Canvas canvas, float x, float top, float bottom, float wave,
+                              boolean dark, Context context) {
+            float radius = NativeTheme.dp(context, 5f);
+            float centerY = (top + bottom) / 2f;
+            float travel = Math.max(0f, (bottom - top) / 2f - radius);
+            float dotY = centerY - travel + travel * 2f * wave;
+            this.paint.setStyle(Paint.Style.STROKE);
+            this.paint.setStrokeCap(Paint.Cap.ROUND);
+            this.paint.setStrokeWidth(NativeTheme.dp(context, 3f));
+            this.paint.setColor(dark ? 0x40FFFFFF : 0x294B5563);
+            canvas.drawLine(x, top, x, bottom, this.paint);
+            this.paint.setStyle(Paint.Style.FILL);
+            this.paint.setColor(dark ? 0xFFE5E7EB : 0xFF4B5563);
+            canvas.drawCircle(x, dotY, radius, this.paint);
+            this.paint.setStyle(Paint.Style.STROKE);
+            this.paint.setStrokeWidth(Math.max(1f, NativeTheme.dp(context, 1f)));
+            this.paint.setColor(dark ? 0x55000000 : 0x33FFFFFF);
+            canvas.drawCircle(x, dotY, radius, this.paint);
+            this.paint.setStrokeCap(Paint.Cap.BUTT);
+        }
     }
 }
