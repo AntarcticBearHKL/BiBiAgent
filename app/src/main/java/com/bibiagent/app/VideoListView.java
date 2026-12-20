@@ -112,8 +112,10 @@ final class VideoListView extends FrameLayout {
             top.addView(title);
         }
         if (mode == Mode.SPACE) {
+            setClipChildren(false);
             this.spaceHeader = new FrameLayout(context);
             this.spaceHeader.setBackground(NativeTheme.ownerGradient(context, 0L, NativeTheme.dp(context, 18.0f)));
+            this.spaceHeader.setElevation(NativeTheme.dp(context, 6.0f));
             FrameLayout.LayoutParams headerParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 108.0f));
             headerParams.leftMargin = NativeTheme.dp(context, 10.0f);
             headerParams.rightMargin = NativeTheme.dp(context, 10.0f);
@@ -250,7 +252,8 @@ final class VideoListView extends FrameLayout {
             }
         });
         this.listParams = new FrameLayout.LayoutParams(-1, -1);
-        this.listParams.topMargin = statusBar(context) + NativeTheme.dp(context, mode == Mode.SPACE ? 124.0f : 76.0f);
+        // SPACE lets the list run under the floating UP card; the top gap lives in list padding.
+        this.listParams.topMargin = mode == Mode.SPACE ? 0 : statusBar(context) + NativeTheme.dp(context, 76.0f);
         addView(this.list, this.listParams);
         this.status = new TextView(context);
         this.status.setTextColor(NativeTheme.secondary(context));
@@ -268,8 +271,11 @@ final class VideoListView extends FrameLayout {
         statusParams.gravity = 17;
         addView(this.status, statusParams);
         if (mode == Mode.SPACE) {
-            this.list.setPadding(0, 0, 0, NativeTheme.dp(context, 96.0f) + navigationBar(context));
+            int side = NativeTheme.dp(context, 10.0f);
+            int topGap = statusBar(context) + NativeTheme.dp(context, 124.0f);
+            this.list.setPadding(side, topGap, side, NativeTheme.dp(context, 96.0f) + navigationBar(context));
             buildSortDock();
+            this.spaceHeader.bringToFront();
         }
         load();
     }
@@ -543,10 +549,9 @@ final class VideoListView extends FrameLayout {
             ring.setShape(1);
             this.spaceRing.setBackground(ring);
         }
+        this.spaceHeader.bringToFront();
         this.spaceHeader.setVisibility(0);
         this.spaceHeaderShown = true;
-        this.listParams.topMargin = statusBar(getContext()) + NativeTheme.dp(getContext(), 124.0f);
-        this.list.setLayoutParams(this.listParams);
         refreshSpaceFollow();
     }
 
