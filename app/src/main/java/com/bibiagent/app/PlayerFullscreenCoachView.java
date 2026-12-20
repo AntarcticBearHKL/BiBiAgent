@@ -4,6 +4,7 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
@@ -13,10 +14,11 @@ import android.view.View;
 import android.view.animation.LinearInterpolator;
 
 /**
- * Simple player tutorial overlay: a neutral gray scrim covering everything that is
- * not useful, clear cutouts over the actual controls, and plain white tooltip
- * cards with a standard button. The landscape edge-swipe phase adds a plain
- * up/down touch-dot reference animation on the brightness and volume edges.
+ * Player tutorial overlay. Phase one uses a neutral gray scrim with cutouts over
+ * the useful controls, plain white hint cards and a centered action button.
+ * Phase two (landscape) dims the whole screen with one gray scrim and shows only
+ * a sliding gray dot plus a brightness/volume icon on each side as the reference
+ * animation.
  */
 final class PlayerFullscreenCoachView extends View {
     static final int PHASE_GENERAL = 1;
@@ -152,107 +154,89 @@ final class PlayerFullscreenCoachView extends View {
         canvas.drawCircle(rightX, bottomY, buttonRadius, clearPaint);
         canvas.restoreToCount(layer);
 
+        float centerCardTop = cy + touchRadius + dp(14f);
         drawCenterCard(canvas, "长按画面 · 2× 加速", "按住视频加速，松开恢复原速",
-            cx, cy + touchRadius + dp(14f), width);
+            cx, centerCardTop, width);
         float sideTop = bottomY - buttonRadius - dp(60f);
         drawCenterCard(canvas, "左下角 · 侧躺模式", "点击开关侧躺，画面跟随手机旋转",
             leftX + dp(30f), sideTop, width);
         drawCenterCard(canvas, landscape ? "右下角 · 缩小到半屏" : "右下角 · 退出全屏",
             "点击返回半屏播放", rightX - dp(30f), sideTop, width);
-        drawButton(canvas, width, height, landscape ? "下一步" : "知道了");
+        // Keep the action button in the central column, right under the main hint.
+        drawButtonAt(canvas, width, centerCardTop + dp(50f) + dp(18f), landscape ? "下一步" : "知道了");
     }
 
     private void drawLandscapeSwipePhase(Canvas canvas, int width, int height) {
-        float zoneWidth = width / 3f;
-        int layer = canvas.saveLayer(0f, 0f, width, height, null);
+        // One uniform gray scrim over the entire screen.
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(SCRIM_COLOR);
         canvas.drawRect(0f, 0f, width, height, paint);
-        // Left third adjusts brightness, right third adjusts volume; keep them clear.
-        canvas.drawRect(0f, 0f, zoneWidth, height, clearPaint);
-        canvas.drawRect(width - zoneWidth, 0f, width, height, clearPaint);
-        canvas.restoreToCount(layer);
 
-        float cardWidth = Math.min(zoneWidth - dp(24f), dp(268f));
-        if (cardWidth < dp(170f)) {
-            cardWidth = Math.max(dp(150f), zoneWidth - dp(12f));
-        }
-        float cardHeight = dp(104f);
-        float cardLeft = (width - cardWidth) / 2f;
-        float cardTop = height * 0.44f - cardHeight / 2f;
+        float centerY = height * 0.46f;
+        float travel = height * 0.16f;
+        float wave = 0.5f - 0.5f * (float) Math.cos(animPhase * Math.PI * 2f);
+        float dotY = centerY + travel * (wave * 2f - 1f);
+        float leftX = width * 0.16f;
+        float rightX = width * 0.84f;
+        float iconOffset = dp(48f);
 
-        cardRect.set(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(CARD_COLOR);
-        canvas.drawRoundRect(cardRect, dp(14f), dp(14f), paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, dp(0.8f)));
-        paint.setColor(CARD_STROKE);
-        canvas.drawRoundRect(cardRect, dp(14f), dp(14f), paint);
+        drawSwipeDot(canvas, leftX, dotY, dp(11f));
+        drawSwipeDot(canvas, rightX, dotY, dp(11f));
+        drawBrightnessIcon(canvas, leftX + iconOffset, centerY, dp(16f), 0xE6D6D9DE);
+        drawVolumeIcon(canvas, rightX - iconOffset, centerY, dp(16f), 0xE6D6D9DE);
 
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor(TITLE_COLOR);
-        textPaint.setTypeface(NativeTheme.titleTypeface());
-        textPaint.setTextSize(sp(16f));
-        canvas.drawText("横屏手势", cardRect.centerX(), cardRect.top + dp(30f), textPaint);
-
-        textPaint.setColor(BODY_COLOR);
-        textPaint.setTypeface(NativeTheme.bodyTypeface());
-        textPaint.setTextSize(sp(12.5f));
-        float lineGap = dp(23f);
-        canvas.drawText("左侧上下滑：调节屏幕亮度", cardRect.centerX(), cardRect.top + dp(57f), textPaint);
-        canvas.drawText("右侧上下滑：调节媒体音量", cardRect.centerX(), cardRect.top + dp(57f) + lineGap, textPaint);
-
-        // Plain reference animation: a touch dot sliding up and down on each edge lane.
-        float laneInset = dp(40f);
-        float laneCenterY = height * 0.46f;
-        float laneHalf = Math.min(dp(84f), height * 0.15f);
-        drawEdgeLaneDemo(canvas, laneInset, laneCenterY, laneHalf, "亮度");
-        drawEdgeLaneDemo(canvas, width - laneInset, laneCenterY, laneHalf, "音量");
-
-        drawButton(canvas, width, height, "知道了");
+        drawButtonAt(canvas, width, height - dp(14f) - dp(40f), "知道了");
     }
 
-    private void drawEdgeLaneDemo(Canvas canvas, float x, float centerY, float halfLen, String label) {
-        float top = centerY - halfLen;
-        float bottom = centerY + halfLen;
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(dp(5f));
-        paint.setColor(0x33000000);
-        canvas.drawLine(x, top, x, bottom, paint);
-        paint.setStrokeWidth(dp(3f));
-        paint.setColor(0x66FFFFFF);
-        canvas.drawLine(x, top, x, bottom, paint);
-
-        float wave = 0.5f - 0.5f * (float) Math.cos(animPhase * Math.PI * 2f);
-        float travel = Math.max(0f, halfLen - dp(11f));
-        float dotY = centerY - travel + travel * 2f * wave;
+    private void drawSwipeDot(Canvas canvas, float x, float y, float radius) {
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0x33000000);
-        canvas.drawCircle(x, dotY, dp(14f), paint);
-        paint.setColor(0xF2FFFFFF);
-        canvas.drawCircle(x, dotY, dp(9f), paint);
+        paint.setColor(0x40000000);
+        canvas.drawCircle(x, y, radius + dp(5f), paint);
+        paint.setColor(0xFFD1D5DB);
+        canvas.drawCircle(x, y, radius, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(Math.max(1f, dp(1f)));
-        paint.setColor(0x33000000);
-        canvas.drawCircle(x, dotY, dp(9f), paint);
+        paint.setColor(0x55000000);
+        canvas.drawCircle(x, y, radius, paint);
+    }
 
-        String text = label == null ? "" : label;
-        textPaint.setTypeface(NativeTheme.titleTypeface());
-        textPaint.setTextSize(sp(12.5f));
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        float pillW = textPaint.measureText(text) + dp(22f);
-        float pillH = dp(26f);
-        float pillLeft = x - pillW / 2f;
-        float pillTop = bottom + dp(16f);
-        rect.set(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH);
+    private void drawBrightnessIcon(Canvas canvas, float cx, float cy, float radius, int color) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(dp(2.2f));
+        paint.setColor(color);
+        canvas.drawCircle(cx, cy, radius * 0.40f, paint);
+        for (int i = 0; i < 8; i += 1) {
+            double angle = Math.PI * 2d * i / 8d;
+            float cos = (float) Math.cos(angle);
+            float sin = (float) Math.sin(angle);
+            canvas.drawLine(cx + cos * radius * 0.68f, cy + sin * radius * 0.68f,
+                cx + cos * radius, cy + sin * radius, paint);
+        }
+        paint.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    private void drawVolumeIcon(Canvas canvas, float cx, float cy, float size, int color) {
+        float mouthX = cx + size * 0.06f;
+        Path path = new Path();
+        path.moveTo(mouthX - size * 0.92f, cy - size * 0.18f);
+        path.lineTo(mouthX - size * 0.62f, cy - size * 0.18f);
+        path.lineTo(mouthX - size * 0.28f, cy - size * 0.48f);
+        path.lineTo(mouthX - size * 0.28f, cy + size * 0.48f);
+        path.lineTo(mouthX - size * 0.62f, cy + size * 0.18f);
+        path.lineTo(mouthX - size * 0.92f, cy + size * 0.18f);
+        path.close();
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0x99000000);
-        canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, paint);
-        textPaint.setColor(0xF5FFFFFF);
-        Paint.FontMetrics fm = textPaint.getFontMetrics();
-        canvas.drawText(text, x, rect.centerY() - (fm.ascent + fm.descent) / 2f, textPaint);
+        paint.setColor(color);
+        canvas.drawPath(path, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(2.2f));
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setColor(color);
+        rect.set(mouthX - size * 0.18f, cy - size * 0.36f, mouthX + size * 0.54f, cy + size * 0.36f);
+        canvas.drawArc(rect, -42f, 84f, false, paint);
+        rect.set(mouthX - size * 0.34f, cy - size * 0.62f, mouthX + size * 0.86f, cy + size * 0.62f);
+        canvas.drawArc(rect, -42f, 84f, false, paint);
         paint.setStrokeCap(Paint.Cap.BUTT);
     }
 
@@ -297,11 +281,10 @@ final class PlayerFullscreenCoachView extends View {
         }
     }
 
-    private void drawButton(Canvas canvas, int width, int height, String text) {
+    private void drawButtonAt(Canvas canvas, int width, float top, String text) {
         float pillW = dp(136f);
         float pillH = dp(40f);
         float left = (width - pillW) / 2f;
-        float top = height - dp(14f) - pillH;
         closeRect.set(left, top, left + pillW, top + pillH);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(closePressed ? BUTTON_PRESSED : BUTTON_COLOR);
