@@ -1804,7 +1804,7 @@ final class FishView extends FrameLayout {
             }
         } else {
             // Desktop sidebar transcript: "Agent 初稿" / "Agent 定稿" and the latest
-            // assistant reply open by default, and a running process group opens itself.
+            // assistant reply open by default. Process groups always start folded.
             String latestReply = "";
             for (RenderItem item : items) {
                 if ("reply".equals(item.kind)) latestReply = item.anchor;
@@ -1817,11 +1817,6 @@ final class FishView extends FrameLayout {
                         if (autoOpened.add("r:" + item.anchor)) expanded.add("r:" + item.anchor);
                     }
                 }
-            }
-        }
-        for (RenderItem item : items) {
-            if ("trace".equals(item.kind) && item.running) {
-                if (autoOpened.add("t:" + item.anchor)) expanded.add("t:" + item.anchor);
             }
         }
         boolean orderOk = true;
@@ -2120,8 +2115,12 @@ final class FishView extends FrameLayout {
             out.append('|').append(replyOpen).append('|').append(stepSignature(item.step, false));
         } else if ("trace".equals(item.kind)) {
             out.append('|').append(traceOpen);
-            for (AgentModels.Step step : item.steps) {
-                if (step != null) out.append('|').append(stepSignature(step, false));
+            for (int i = 0; i < item.steps.size(); i += 1) {
+                AgentModels.Step step = item.steps.get(i);
+                if (step != null) {
+                    out.append('|').append(expanded.contains(traceStepFoldKey(step, i))).append(':')
+                        .append(stepSignature(step, false));
+                }
             }
         } else {
             out.append('|').append(replyOpen).append('|').append(item.turnMs)
@@ -2503,9 +2502,21 @@ final class FishView extends FrameLayout {
         if (open) {
             LinearLayout body = new LinearLayout(context);
             body.setOrientation(LinearLayout.VERTICAL);
-            body.setPadding(dp(10), 0, dp(10), dp(10));
-            for (AgentModels.Step trace : item.steps) {
-                addTraceContent(body, trace);
+            body.setPadding(dp(6), 0, dp(6), dp(8));
+            boolean addedRow = false;
+            for (int i = 0; i < item.steps.size(); i += 1) {
+                AgentModels.Step trace = item.steps.get(i);
+                if (trace == null) continue;
+                if (addedRow) {
+                    View divider = new View(context);
+                    divider.setBackgroundColor(NativeTheme.hairline(context));
+                    LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f)));
+                    dividerParams.leftMargin = dp(8);
+                    dividerParams.rightMargin = dp(8);
+                    body.addView(divider, dividerParams);
+                }
+                body.addView(buildTraceStepFold(trace, i), new LinearLayout.LayoutParams(-1, -2));
+                addedRow = true;
             }
             box.addView(body, new LinearLayout.LayoutParams(-1, -2));
         }
@@ -2853,8 +2864,11 @@ final class FishView extends FrameLayout {
                     LinearLayout traceBody = new LinearLayout(context);
                     traceBody.setOrientation(LinearLayout.VERTICAL);
                     traceBody.setPadding(dp(8), 0, 0, dp(4));
-                    for (AgentModels.Step trace : traceSteps) {
-                        addTraceContent(traceBody, trace);
+                    for (int i = 0; i < traceSteps.size(); i += 1) {
+                        AgentModels.Step trace = traceSteps.get(i);
+                        if (trace != null) {
+                            traceBody.addView(buildTraceStepFold(trace, i), new LinearLayout.LayoutParams(-1, -2));
+                        }
                     }
                     body.addView(traceBody, new LinearLayout.LayoutParams(-1, -2));
                 }
@@ -2881,13 +2895,184 @@ final class FishView extends FrameLayout {
         return wrapper;
     }
 
-    private void addTraceContent(LinearLayout parent, AgentModels.Step step) {
+    private static String traceStepFoldKey(AgentModels.Step step, int index) {
+        String id = step == null || step.id == null ? "" : step.id;
+        return "s:" + (id.isEmpty() ? "idx-" + index : id);
+    }
+
+    /**
+     * One step row inside the top-level "思考与工具调用" group. Every thinking
+     * / tool call / tool result row is its own fold and starts collapsed.
+     */
+    private LinearLayout buildTraceStepFold(final AgentModels.Step step, final int index) {
+        LinearLayout wrapper = new LinearLayout(context);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        if (step == null) return wrapper;
+        String kind = step.kind == null ? "" : step.kind;
+        boolean thinking = "thinking".equals(kind);
+        boolean call = "tool_call".equals(kind);
+        boolean result = "tool_result".equals(kind);
+        boolean error = "error".equals(kind);
+        boolean running = "running".equals(step.state);
+        boolean failed = "failed".equals(step.state) || "error".equals(step.state) || error;
+        boolean sideTool = step.id != null && step.id.startsWith("side-tool-");
+        final String foldKey = traceStepFoldKey(step, index);
+        final boolean open = expanded.contains(foldKey);
+
+        String label = step.title == null || step.title.isEmpty() ? AgentAssets.label(step.tool) : step.title;
+        String titleText;
+        if (error) titleText = step.title == null || step.title.isEmpty() ? "运行出错" : step.title;
+        else if (thinking) titleText = step.title == null || step.title.isEmpty() ? "思考" : step.title;
+        else if (call) titleText = (sideTool ? "应用预取：" : "工具调用：") + label;
+        else if (result) titleText = (sideTool ? "应用预取结果：" : "工具调用结果：") + label;
+        else titleText = step.title == null || step.title.isEmpty() ? "回复" : step.title;
+
+        String thought = step.thinking == null ? "" : step.thinking.trim();
+        String preview;
+        if (error) {
+            preview = step.detail != null && !step.detail.isEmpty() ? step.detail : (step.thinking == null ? "" : step.thinking);
+        } else if (thinking) {
+            preview = !thought.isEmpty() ? thought : (running ? "正在思考…" : "（这一轮没有思考文本）");
+        } else {
+            preview = step.detail == null ? "" : step.detail;
+        }
+        preview = preview == null ? "" : preview.replaceAll("\\s+", " ").trim();
+        if (preview.length() > 180) preview = preview.substring(0, 180) + "…";
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setMinimumHeight(dp(36));
+        header.setPadding(dp(4), dp(6), dp(4), dp(6));
+        header.setClickable(true);
+        header.setFocusable(true);
+        header.setContentDescription(titleText);
+        header.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Haptics.tap(view);
+                stick = false;
+                if (expanded.contains(foldKey)) expanded.remove(foldKey);
+                else expanded.add(foldKey);
+                scheduleRender();
+            }
+        });
+
+        DotView dot = new DotView(context, 3.5f);
+        int dotColor;
+        if (failed) dotColor = COLOR_ERR;
+        else if (running) dotColor = accentText();
+        else if (thinking) dotColor = 0xFFB09A84;
+        else if (call) dotColor = COLOR_TOOL_CALL;
+        else if (result) dotColor = accentText();
+        else dotColor = accentText();
+        dot.setDotColor(dotColor);
+        header.addView(dot, new LinearLayout.LayoutParams(dp(14), dp(20)));
+
+        TextView titleView = new TextView(context);
+        titleView.setText(titleText);
+        titleView.setTextColor(failed ? COLOR_ERR : NativeTheme.foreground(context));
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        titleView.setTypeface(NativeTheme.titleTypeface());
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleView.setMaxWidth(dp(132));
+        header.addView(titleView, new LinearLayout.LayoutParams(-2, -2));
+
+        String badgeText = error ? "失败" : stateLabel(step.state);
+        int badgeColor = failed ? COLOR_ERR : stateColor(step.state);
+        TextView badge = new TextView(context);
+        badge.setText(badgeText);
+        badge.setTextColor(badgeColor);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        badge.setTypeface(NativeTheme.bodyTypeface());
+        badge.setSingleLine(true);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(NativeTheme.rounded(alphaColor(badgeColor, 0.13f), dp(999)));
+        badge.setPadding(dp(6), dp(1), dp(6), dp(1));
+        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(-2, -2);
+        badgeParams.leftMargin = dp(6);
+        header.addView(badge, badgeParams);
+
+        String metaText = "";
+        if (thinking) {
+            String meta = step.meta == null ? "" : step.meta.trim();
+            if (!meta.isEmpty() && !meta.equals(badgeText)) metaText = meta;
+        } else if (call || result) {
+            metaText = step.tool == null || step.tool.isEmpty()
+                ? (step.title == null ? "" : step.title) : step.tool;
+        } else if (step.title != null && !step.title.trim().isEmpty()) {
+            metaText = step.title.trim();
+        }
+        if (!metaText.isEmpty()) {
+            TextView meta = new TextView(context);
+            meta.setText(metaText);
+            meta.setTextColor(NativeTheme.tertiary(context));
+            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            meta.setTypeface(NativeTheme.bodyTypeface());
+            meta.setSingleLine(true);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            meta.setMaxWidth(dp(58));
+            LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(-2, -2);
+            metaParams.leftMargin = dp(6);
+            header.addView(meta, metaParams);
+        }
+
+        if (!open && !preview.isEmpty()) {
+            TextView previewView = new TextView(context);
+            previewView.setText(preview);
+            previewView.setTextColor(NativeTheme.tertiary(context));
+            previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            previewView.setTypeface(NativeTheme.bodyTypeface());
+            previewView.setSingleLine(true);
+            previewView.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            previewParams.leftMargin = dp(6);
+            header.addView(previewView, previewParams);
+        } else {
+            header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
+        }
+
+        if (step.ms > 0 || step.tokens > 0) {
+            StringBuilder tailText = new StringBuilder();
+            if (step.ms > 0) tailText.append(AgentModels.formatMs(step.ms));
+            if (step.tokens > 0) {
+                if (tailText.length() > 0) tailText.append(" · ");
+                tailText.append(AgentModels.formatCount(step.tokens)).append(" tok");
+            }
+            TextView tail = new TextView(context);
+            tail.setText(tailText.toString());
+            tail.setTextColor(NativeTheme.tertiary(context));
+            tail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            tail.setTypeface(NativeTheme.bodyTypeface());
+            tail.setSingleLine(true);
+            tail.setEllipsize(TextUtils.TruncateAt.END);
+            tail.setMaxWidth(dp(86));
+            LinearLayout.LayoutParams tailParams = new LinearLayout.LayoutParams(-2, -2);
+            tailParams.leftMargin = dp(6);
+            header.addView(tail, tailParams);
+        }
+        ImageView arrow = chevronIcon(open);
+        LinearLayout.LayoutParams arrowParams = new LinearLayout.LayoutParams(dp(14), dp(14));
+        arrowParams.leftMargin = dp(4);
+        header.addView(arrow, arrowParams);
+        wrapper.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        if (open) {
+            LinearLayout body = new LinearLayout(context);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(dp(18), dp(0), dp(4), dp(8));
+            addTraceStepBody(body, step);
+            wrapper.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        }
+        return wrapper;
+    }
+
+    private void addTraceStepBody(LinearLayout parent, AgentModels.Step step) {
         if (step == null) return;
         String kind = step.kind == null ? "" : step.kind;
         boolean running = "running".equals(step.state);
         if ("thinking".equals(kind)) {
-            String label = step.title == null || step.title.isEmpty() ? "思考" : step.title;
-            parent.addView(traceLabelRow(label, step.ms > 0 ? AgentModels.formatMs(step.ms) : ""));
             String thought = step.thinking == null ? "" : step.thinking.trim();
             if (running && thought.isEmpty()) {
                 parent.addView(buildStreamWait(step.detail == null || step.detail.isEmpty() ? "正在思考…" : step.detail));
@@ -2896,24 +3081,18 @@ final class FishView extends FrameLayout {
                 if (running) parent.addView(buildCursor());
             }
         } else if ("tool_call".equals(kind)) {
-            String label = step.title == null || step.title.isEmpty() ? AgentAssets.label(step.tool) : step.title;
-            parent.addView(traceLabelRow("工具调用：" + label, step.ms > 0 ? AgentModels.formatMs(step.ms) : ""));
             String args = step.arguments == null ? "" : step.arguments.trim();
             if (args.isEmpty()) parent.addView(buildMuted("没有调用参数"));
             else parent.addView(buildCodeBlock(args));
         } else if ("tool_result".equals(kind)) {
-            String label = step.title == null || step.title.isEmpty() ? AgentAssets.label(step.tool) : step.title;
-            parent.addView(traceLabelRow("工具结果：" + label, step.ms > 0 ? AgentModels.formatMs(step.ms) : ""));
             addToolResultContent(parent, step, running);
         } else if ("error".equals(kind)) {
             String message = step.thinking != null && !step.thinking.isEmpty() ? step.thinking : step.detail;
-            parent.addView(traceLabelRow(step.title == null || step.title.isEmpty() ? "运行出错" : step.title, ""));
             if (message != null && !message.isEmpty()) parent.addView(buildErrorText(message));
         } else {
             String content = step.thinking != null && !step.thinking.isEmpty()
                 ? step.thinking : (step.detail == null ? "" : step.detail);
             String trimmed = content == null ? "" : content.trim();
-            parent.addView(traceLabelRow("回复", step.ms > 0 ? AgentModels.formatMs(step.ms) : ""));
             if (running && trimmed.isEmpty()) {
                 parent.addView(buildStreamWait("正在生成回复…"));
             } else {
