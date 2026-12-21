@@ -1212,7 +1212,7 @@ final class SidebarAiService {
     private void persistBundle(String bvid, JSONObject bundle) {
         if (bvid == null || bvid.trim().isEmpty() || bundle == null) return;
         try {
-            AgentStore.writeText(cacheFile(bvid.trim()), bundle.toString(2));
+            AgentStore.writeText(cacheFile(bvid.trim()), bundle.toString());
         } catch (Throwable ignored) {
         }
     }
@@ -1635,11 +1635,12 @@ final class SidebarAiService {
     private JSONObject setPhase(String bvid, long generation, String phase) {
         if (!generationCurrent(bvid, generation)) return null;
         JSONObject snapshot;
+        boolean changed;
         synchronized (lock) {
             if (!generationCurrent(bvid, generation)) return null;
             JSONObject bundle = bundles.get(bvid);
             if (bundle == null) return null;
-            boolean changed = !phase.equals(stringValue(bundle, "phase"));
+            changed = !phase.equals(stringValue(bundle, "phase"));
             if (changed) {
                 try {
                     bundle.put("phase", phase);
@@ -1649,21 +1650,25 @@ final class SidebarAiService {
             }
             snapshot = cloneJson(bundle);
         }
-        persistBundle(bvid, snapshot);
-        notifyListeners(bvid);
+        if (changed) {
+            persistBundle(bvid, snapshot);
+            notifyListeners(bvid);
+        }
         return snapshot;
     }
 
     private JSONObject setAgentWarning(String bvid, long generation, String warning) {
         if (!generationCurrent(bvid, generation)) return null;
         JSONObject snapshot;
+        boolean changed;
         synchronized (lock) {
             if (!generationCurrent(bvid, generation)) return null;
             JSONObject bundle = bundles.get(bvid);
             if (bundle == null) return null;
             String previous = stringValue(bundle, "agent_warning").trim();
             String next = warning == null ? "" : warning.trim();
-            if (!previous.equals(next)) {
+            changed = !previous.equals(next);
+            if (changed) {
                 try {
                     if (next.isEmpty()) bundle.remove("agent_warning");
                     else bundle.put("agent_warning", next);
@@ -1673,8 +1678,10 @@ final class SidebarAiService {
             }
             snapshot = cloneJson(bundle);
         }
-        persistBundle(bvid, snapshot);
-        notifyListeners(bvid);
+        if (changed) {
+            persistBundle(bvid, snapshot);
+            notifyListeners(bvid);
+        }
         return snapshot;
     }
 
@@ -2975,7 +2982,11 @@ final class SidebarAiService {
         synchronized (store) {
             AgentModels.Chat saved = store.get(entryId);
             if (saved != null) {
-                if (saved.sidebarBundle == null || !saved.sidebarBundle.toString().equals(updated.toString())) {
+                long savedRevision = saved.sidebarBundle == null ? -1L : saved.sidebarBundle.optLong("revision", -1L);
+                long nextRevision = updated.optLong("revision", -2L);
+                if (saved.sidebarBundle == null || savedRevision != nextRevision
+                    || !stringValue(saved.sidebarBundle, "phase").equals(stringValue(updated, "phase"))
+                    || !stringValue(saved.sidebarBundle, "agent_warning").equals(stringValue(updated, "agent_warning"))) {
                     saved.sidebarBundle = cloneJson(updated);
                     saved.updatedAt = System.currentTimeMillis() / 1000L;
                     snapshotChanged = true;
@@ -4815,7 +4826,7 @@ final class SidebarAiService {
         }
         boolean cached = bytes != null && bytes.length > 0;
         if (!cached) {
-            bytes = toolkit.sidebarPreviewFrameJpeg(id, cid, start, 480);
+            bytes = toolkit.sidebarPreviewFrameJpeg(id, cid, start, 320);
             if (bytes == null || bytes.length < 100 || bytes[0] != (byte) 0xFF || bytes[1] != (byte) 0xD8) {
                 throw new Exception("创建的预览帧无效");
             }

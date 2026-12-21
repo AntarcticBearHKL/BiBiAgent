@@ -20,6 +20,7 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.LeadingMarginSpan;
 import android.text.style.StyleSpan;
 import android.util.Base64;
 import android.util.TypedValue;
@@ -38,6 +39,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -98,10 +100,27 @@ final class AiTabView extends FrameLayout {
     private AgentEngine engine;
     private SidebarAiService sidebar;
     private VideoItem item;
-    private String bvid = "";
+    private volatile String bvid = "";
     private SeekListener seekListener;
-    private boolean bound;
-    private boolean destroyed;
+    private volatile boolean bound;
+    private volatile boolean destroyed;
+    private volatile boolean uiActive;
+    private boolean visibleToUser;
+    private boolean windowVisible = true;
+    private int loadToken;
+    private boolean pendingRender = true;
+    private volatile boolean bundleDirty;
+    private boolean refreshScheduled;
+    private boolean refreshInFlight;
+    private int refreshSeq;
+    private boolean framesScheduled;
+    private long lastAppliedSecond = Long.MIN_VALUE;
+    private double[] clipStarts = new double[0];
+    private boolean[] clipPassedFlags = new boolean[0];
+    private static final long REFRESH_DEBOUNCE_MS = 140L;
+    private static final long POLL_INTERVAL_MS = 1200L;
+    private static final long FRAMES_DEBOUNCE_MS = 380L;
+    private final Map<String, SectionEntry> sectionCache = new HashMap<>();
 
     private JSONObject bundle;
     private boolean bundleLoaded;
@@ -112,7 +131,7 @@ final class AiTabView extends FrameLayout {
     private boolean endedFlag;
     private long posMs;
     private long durMs;
-    private boolean playing;
+    private volatile boolean playing;
     private long lastCid = -1L;
 
     private final Runnable noticeHide = new Runnable() {
@@ -122,16 +141,32 @@ final class AiTabView extends FrameLayout {
         }
     };
 
+    private final Runnable refreshKick = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || !bound || !isUiActive()) return;
+            scheduleBundleRefresh(REFRESH_DEBOUNCE_MS);
+        }
+    };
+
+    private final Runnable refreshRunnable = new Runnable() {
+        @Override
+        public void run() {
+            refreshScheduled = false;
+            if (destroyed || !bound || !isUiActive()) return;
+            startBundleRefresh();
+        }
+    };
+
     private final SidebarAiService.Listener sidebarListener = new SidebarAiService.Listener() {
         @Override
         public void onSidebarChanged(String changedBvid) {
             if (destroyed || !bound || changedBvid == null || !changedBvid.equals(bvid)) return;
-            main.post(new Runnable() {
-                @Override
-                public void run() {
-                    refreshBundleFromService();
-                }
-            });
+            bundleDirty = true;
+            // A hidden or backgrounded AI tab does zero main-thread work: the
+            // latest bundle is fetched and rendered once when the tab returns.
+            if (!uiActive) return;
+            main.post(refreshKick);
         }
     };
 
@@ -140,14 +175,16 @@ final class AiTabView extends FrameLayout {
         public Thread newThread(Runnable task) {
             Thread t = new Thread(task, "bibiagent-ai-tab");
             t.setDaemon(true);
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             return t;
         }
     });
-    private final ExecutorService previewPool = Executors.newFixedThreadPool(3, new ThreadFactory() {
+    private final ExecutorService previewPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable task) {
             Thread t = new Thread(task, "bibiagent-ai-frame");
             t.setDaemon(true);
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             return t;
         }
     });
@@ -168,9 +205,17 @@ final class AiTabView extends FrameLayout {
     private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!polling || destroyed) return;
-            refreshBundleFromService();
-            if (polling && !destroyed) main.postDelayed(this, 250L);
+            if (!polling || destroyed || !isUiActive()) return;
+            if (bundleDirty && !refreshInFlight) scheduleBundleRefresh(0L);
+            if (polling && !destroyed) main.postDelayed(this, POLL_INTERVAL_MS);
+        }
+    };
+    private final Runnable framesRunnable = new Runnable() {
+        @Override
+        public void run() {
+            framesScheduled = false;
+            if (destroyed || !isUiActive()) return;
+            ensureFrames();
         }
     };
 
@@ -279,15 +324,91 @@ final class AiTabView extends FrameLayout {
         headerLineParams.rightMargin = NativeTheme.dp(context, 18.0f);
         headerBar.addView(headerLine, headerLineParams);
 
-        buildEmptyLoading();
+        feed.addView(buildEmptyLoadingView(), new LinearLayout.LayoutParams(-1, -2));
     }
 
     // ------------------------------------------------------------ binding
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        windowVisible = getWindowVisibility() == VISIBLE;
+        updateUiActive();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        visibleToUser = false;
+        windowVisible = false;
+        updateUiActive();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        windowVisible = visibility == VISIBLE;
+        updateUiActive();
+    }
+
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        visibleToUser = isVisible;
+        updateUiActive();
+    }
+
+    private boolean computeUiActive() {
+        return !destroyed && bound && visibleToUser && windowVisible
+            && getVisibility() == VISIBLE && isAttachedToWindow();
+    }
+
+    private boolean isUiActive() {
+        return uiActive && computeUiActive();
+    }
+
+    private void updateUiActive() {
+        boolean active = computeUiActive();
+        if (active == uiActive) return;
+        uiActive = active;
+        if (active) onBecameActive();
+        else onBecameInactive();
+    }
+
+    private void onBecameActive() {
+        if (destroyed || !bound) return;
+        if (pendingRender) renderFeed();
+        if (bundleDirty) scheduleBundleRefresh(0L);
+        syncPolling();
+        applyProgressDeferred();
+        if (bundle != null) scheduleFrames(60L);
+    }
+
+    private void onBecameInactive() {
+        polling = false;
+        main.removeCallbacks(pollRunnable);
+        main.removeCallbacks(framesRunnable);
+        main.removeCallbacks(refreshRunnable);
+        framesScheduled = false;
+        refreshScheduled = false;
+        cancelLoadingFrames();
+    }
 
     void bind(AgentEngine engine, VideoItem item, long positionMs, long durationMs, boolean playing,
               SeekListener seekListener) {
         if (destroyed) return;
         if (this.sidebar != null) this.sidebar.removeListener(sidebarListener);
+        main.removeCallbacks(refreshKick);
+        main.removeCallbacks(refreshRunnable);
+        main.removeCallbacks(pollRunnable);
+        main.removeCallbacks(framesRunnable);
+        refreshScheduled = false;
+        refreshInFlight = false;
+        framesScheduled = false;
+        refreshSeq += 1;
+        bundleDirty = false;
+        pendingRender = true;
+        loadToken += 1;
         this.engine = engine;
         this.sidebar = engine == null ? null : engine.sidebar();
         this.item = item;
@@ -306,11 +427,14 @@ final class AiTabView extends FrameLayout {
         this.rating = "";
         this.ratingCardShown = false;
         this.polling = false;
-        main.removeCallbacks(pollRunnable);
+        sectionCache.clear();
+        resetClipsState();
         resetFrames();
+        feed.removeAllViews();
         clearNotice();
-        renderFeed();
         if (sidebar != null) sidebar.addListener(sidebarListener);
+        updateUiActive();
+        renderFeed();
         if (bvid.isEmpty() || sidebar == null) {
             bundleLoaded = true;
             renderFeed();
@@ -322,6 +446,7 @@ final class AiTabView extends FrameLayout {
     private void startContextLoad() {
         final String id = bvid;
         final String key = videoKey();
+        final int token = loadToken;
         actionPool.execute(new Runnable() {
             @Override
             public void run() {
@@ -334,12 +459,12 @@ final class AiTabView extends FrameLayout {
                 main.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (destroyed || !bound || !key.equals(videoKey())) return;
+                        if (destroyed || !bound || token != loadToken || !key.equals(videoKey())) return;
                         bundleLoaded = true;
+                        bundleDirty = false;
                         if (result != null) {
                             acceptBundle(result);
                             renderFeed();
-                            syncPolling();
                             String phase = result.optString("phase", "ready");
                             if ("draft".equals(phase) || "enriching".equals(phase)) {
                                 runAnalyze(id, false);
@@ -357,6 +482,7 @@ final class AiTabView extends FrameLayout {
     private void runAnalyze(final String id, final boolean force) {
         if (sidebar == null || id == null || id.isEmpty()) return;
         final String key = videoKey();
+        final int token = loadToken;
         analyzing = true;
         analyzeError = "";
         renderFeed();
@@ -375,7 +501,7 @@ final class AiTabView extends FrameLayout {
                 main.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (destroyed || !bound || !key.equals(videoKey())) return;
+                        if (destroyed || !bound || token != loadToken || !key.equals(videoKey())) return;
                         analyzing = false;
                         if (!errorResult.isEmpty()) {
                             analyzeError = errorResult;
@@ -384,9 +510,9 @@ final class AiTabView extends FrameLayout {
                             if (bundleResult != null) {
                                 if (force) bundle = bundleResult;
                                 else acceptBundle(bundleResult);
+                                bundleDirty = false;
                             }
                         }
-                        syncPolling();
                         renderFeed();
                     }
                 });
@@ -394,11 +520,23 @@ final class AiTabView extends FrameLayout {
         });
     }
 
-    private void refreshBundleFromService() {
-        if (destroyed || !bound || sidebar == null || bvid.isEmpty()) return;
+    private void scheduleBundleRefresh(long delayMs) {
+        if (destroyed || !bound || refreshScheduled || !isUiActive()) return;
+        refreshScheduled = true;
+        main.removeCallbacks(refreshRunnable);
+        if (delayMs <= 0L) main.post(refreshRunnable);
+        else main.postDelayed(refreshRunnable, delayMs);
+    }
+
+    private void startBundleRefresh() {
+        if (destroyed || !bound || refreshInFlight || sidebar == null || bvid.isEmpty() || !isUiActive()) return;
+        if (actionPool.isShutdown()) return;
+        refreshInFlight = true;
+        bundleDirty = false;
         final String id = bvid;
         final String key = videoKey();
-        if (actionPool.isShutdown()) return;
+        final int token = loadToken;
+        final int seq = ++refreshSeq;
         actionPool.execute(new Runnable() {
             @Override
             public void run() {
@@ -408,15 +546,17 @@ final class AiTabView extends FrameLayout {
                 } catch (Throwable ignored) {
                 }
                 final JSONObject result = next;
-                if (result == null) return;
                 main.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (destroyed || !bound || !key.equals(videoKey())) return;
-                        if (acceptBundle(result)) {
-                            renderFeed();
-                            syncPolling();
+                        if (seq == refreshSeq) refreshInFlight = false;
+                        if (destroyed || !bound || token != loadToken || !key.equals(videoKey())) return;
+                        if (result != null) {
+                            boolean accepted = acceptBundle(result);
+                            if ((accepted || pendingRender) && isUiActive()) renderFeed();
+                            else if (accepted || pendingRender) pendingRender = true;
                         }
+                        if (bundleDirty && isUiActive()) scheduleBundleRefresh(REFRESH_DEBOUNCE_MS);
                     }
                 });
             }
@@ -444,11 +584,14 @@ final class AiTabView extends FrameLayout {
     }
 
     private void syncPolling() {
-        boolean should = bound && !bvid.isEmpty() && bundle != null
-            && ("draft".equals(bundle.optString("phase", "")) || "enriching".equals(bundle.optString("phase", "")));
+        String phase = bundle == null ? "" : bundle.optString("phase", "");
+        boolean generating = "draft".equals(phase) || "enriching".equals(phase);
+        boolean should = bound && !destroyed && isUiActive() && !bvid.isEmpty()
+            && bundle != null && generating;
         if (should && !polling) {
             polling = true;
-            main.postDelayed(pollRunnable, 250L);
+            main.removeCallbacks(pollRunnable);
+            main.postDelayed(pollRunnable, POLL_INTERVAL_MS);
         } else if (!should) {
             polling = false;
             main.removeCallbacks(pollRunnable);
@@ -475,13 +618,14 @@ final class AiTabView extends FrameLayout {
             return;
         }
         if (playing && endedFlag && durMs > 0 && posMs < durMs - 2500) endedFlag = false;
+        if (!isUiActive()) return;
         applyProgress();
     }
 
     void notifyEnded() {
         if (destroyed || !bound) return;
         endedFlag = true;
-        applyProgress();
+        if (isUiActive()) applyProgress();
     }
 
     private boolean computeEnded() {
@@ -494,45 +638,48 @@ final class AiTabView extends FrameLayout {
     }
 
     private void applyProgress() {
-        if (!bound) return;
+        if (!bound || !isUiActive()) return;
         float positionS = Math.max(0f, posMs / 1000f);
-        if (nowView != null) nowView.setText(clock(positionS));
+        long whole = (long) Math.floor(positionS);
+        if (nowView != null && whole != lastAppliedSecond) {
+            lastAppliedSecond = whole;
+            nowView.setText(clock(positionS));
+        }
         if (!clipRows.isEmpty()) {
-            List<Double> starts = new ArrayList<>();
-            for (ClipRow row : clipRows) {
-                starts.add(row.startS);
+            if (clipPassedFlags.length != clipRows.size()) clipPassedFlags = new boolean[clipRows.size()];
+            for (int i = 0; i < clipRows.size(); i += 1) {
+                ClipRow row = clipRows.get(i);
                 boolean passed = positionS >= row.startS;
                 if (passed != row.passed) {
                     row.passed = passed;
                     row.applyPassed();
                 }
+                clipPassedFlags[i] = passed;
             }
             if (rail != null && timelineTops.length > 0) {
-                float y = timelineY(positionS, starts);
+                float y = timelineY(positionS);
                 boolean pastLast = positionS >= clipRows.get(clipRows.size() - 1).startS;
                 boolean headVisible = !pastLast && positionS > 0.05f;
-                boolean[] flags = new boolean[clipRows.size()];
-                for (int i = 0; i < clipRows.size(); i += 1) flags[i] = clipRows.get(i).passed;
-                rail.updateProgress(y, headVisible, flags);
+                rail.updateProgress(y, headVisible, clipPassedFlags);
             }
         }
         boolean show = shouldShowRating();
         if (show != ratingCardShown) renderFeed();
     }
 
-    private float timelineY(float positionS, List<Double> times) {
-        int n = Math.min(timelineTops.length, times.size());
+    private float timelineY(float positionS) {
+        int n = Math.min(timelineTops.length, clipStarts.length);
         if (n == 0) return 0f;
         if (positionS <= 0f) return 0f;
-        double first = times.get(0);
+        double first = clipStarts[0];
         if (positionS <= first) {
             return (float) (timelineTops[0] * (positionS / Math.max(first, 0.001)));
         }
         for (int i = 0; i < n - 1; i += 1) {
-            double next = times.get(i + 1);
+            double next = clipStarts[i + 1];
             if (positionS <= next) {
-                double span = next - times.get(i);
-                double ratio = span > 0 ? (positionS - times.get(i)) / span : 1.0;
+                double span = next - clipStarts[i];
+                double ratio = span > 0 ? (positionS - clipStarts[i]) / span : 1.0;
                 return (float) (timelineTops[i] + (timelineTops[i + 1] - timelineTops[i]) * ratio);
             }
         }
@@ -605,13 +752,42 @@ final class AiTabView extends FrameLayout {
 
     private void resetFrames() {
         frameEpoch += 1L;
+        main.removeCallbacks(framesRunnable);
+        framesScheduled = false;
         requestedFrames.clear();
         frames.clear();
         thumbsByMs.clear();
     }
 
+    private void scheduleFrames(long delayMs) {
+        if (destroyed || !isUiActive() || bundle == null) return;
+        main.removeCallbacks(framesRunnable);
+        framesScheduled = true;
+        if (delayMs <= 0L) main.post(framesRunnable);
+        else main.postDelayed(framesRunnable, delayMs);
+    }
+
+    private void cancelLoadingFrames() {
+        final long cid = item == null ? 0L : item.cid;
+        final String id = bvid;
+        List<Long> loading = new ArrayList<>();
+        for (Map.Entry<Long, FrameState> entry : frames.entrySet()) {
+            FrameState state = entry.getValue();
+            if (state != null && state.loading && state.bitmap == null) loading.add(entry.getKey());
+        }
+        for (Long ms : loading) {
+            frames.remove(ms);
+            if (ms != null) requestedFrames.remove(frameKey(id, cid, ms));
+        }
+    }
+
     private void ensureFrames() {
-        if (bvid.isEmpty() || bundle == null || sidebar == null) return;
+        if (destroyed || !isUiActive() || bvid.isEmpty() || bundle == null || sidebar == null) return;
+        // Do not spin up extra decoders while AI is still rewriting clips: the
+        // tab waits for the settled bundle, so draft/final tool rounds never
+        // compete with video playback.
+        String phase = bundle.optString("phase", "");
+        if ("draft".equals(phase) || "enriching".equals(phase)) return;
         String bundleBvid = bundle.optString("bvid", "");
         if (!bundleBvid.isEmpty() && !bundleBvid.equals(bvid)) return;
         List<JsonClip> clips = clipsOf(bundle);
@@ -637,11 +813,10 @@ final class AiTabView extends FrameLayout {
         }
         if (queue.isEmpty()) return;
         for (final Long ms : queue) {
-            final String key = frameKey(id, cid, ms);
             previewPool.execute(new Runnable() {
                 @Override
                 public void run() {
-                    loadFrame(id, cid, ms, epoch, key);
+                    loadFrame(id, cid, ms, epoch);
                 }
             });
         }
@@ -651,10 +826,12 @@ final class AiTabView extends FrameLayout {
         return id + ":" + cid + ":" + ms;
     }
 
-    private void loadFrame(final String id, final long cid, final long ms, final long epoch, final String key) {
+    private void loadFrame(final String id, final long cid, final long ms, final long epoch) {
+        if (destroyed || epoch != frameEpoch || !uiActive) return;
         final long requestCid = cid > 0 ? cid : (item == null ? 0L : item.cid);
         try {
             JSONObject result = sidebar.previewFrame(id, requestCid, ms / 1000.0);
+            if (destroyed || epoch != frameEpoch || !uiActive) return;
             String dataUrl = result == null ? "" : result.optString("data_url", "");
             if (dataUrl == null || dataUrl.isEmpty()) throw new IllegalStateException("没有预览图");
             int comma = dataUrl.indexOf(',');
@@ -668,7 +845,20 @@ final class AiTabView extends FrameLayout {
             main.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (destroyed || epoch != frameEpoch) return;
+                    if (destroyed || epoch != frameEpoch) {
+                        try {
+                            if (!bitmap.isRecycled()) bitmap.recycle();
+                        } catch (Throwable ignored) {
+                        }
+                        return;
+                    }
+                    if (!isUiActive()) {
+                        try {
+                            if (!bitmap.isRecycled()) bitmap.recycle();
+                        } catch (Throwable ignored) {
+                        }
+                        return;
+                    }
                     frames.put(ms, done);
                     applyFrameState(ms);
                 }
@@ -678,13 +868,24 @@ final class AiTabView extends FrameLayout {
                 @Override
                 public void run() {
                     if (destroyed || epoch != frameEpoch) return;
-                    requestedFrames.remove(key);
+                    if (!isUiActive()) return;
+                    requestedFrames.remove(frameKey(id, cid, ms));
                     FrameState state = new FrameState();
                     state.error = true;
                     frames.put(ms, state);
                     applyFrameState(ms);
                 }
             });
+        } finally {
+            // While the video is playing, keep the single background frame
+            // worker gentle so preview decoding never steals decoder time.
+            if (playing) {
+                try {
+                    Thread.sleep(450L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 
@@ -697,8 +898,125 @@ final class AiTabView extends FrameLayout {
 
     // ------------------------------------------------------------ feed rendering
 
-    private void buildEmptyLoading() {
-        feed.removeAllViews();
+    private interface SectionFactory {
+        View create();
+    }
+
+    private static final class SectionEntry {
+        final String key;
+        final String signature;
+        final View view;
+        final View divider;
+
+        SectionEntry(String key, String signature, View view, View divider) {
+            this.key = key;
+            this.signature = signature;
+            this.view = view;
+            this.divider = divider;
+        }
+    }
+
+    private void resetClipsState() {
+        clipRows.clear();
+        rail = null;
+        nowView = null;
+        timelineTops = new float[0];
+        timelineHeight = 0f;
+        clipStarts = new double[0];
+        clipPassedFlags = new boolean[0];
+        lastAppliedSecond = Long.MIN_VALUE;
+        thumbsByMs.clear();
+    }
+
+    private SectionEntry obtainSection(String key, String signature, SectionFactory factory) {
+        SectionEntry cached = sectionCache.get(key);
+        if (cached != null && cached.signature.equals(signature)) return cached;
+        if ("clips".equals(key)) resetClipsState();
+        View view = factory.create();
+        View divider = new View(context);
+        divider.setBackgroundColor(colLine);
+        SectionEntry entry = new SectionEntry(key, signature, view, divider);
+        sectionCache.put(key, entry);
+        return entry;
+    }
+
+    private static String blocksSignature(List<JsonBlock> blocks) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < blocks.size(); i += 1) {
+            JsonBlock b = blocks.get(i);
+            sb.append(b.id).append('\u0001').append(b.text).append('\u0002');
+        }
+        return sb.toString();
+    }
+
+    private static String insightsSignature(JsonInsights insights) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(insights.label).append('\u0001').append(insights.title);
+        for (int s = 0; s < insights.sections.size(); s += 1) {
+            JsonInsightSection sec = insights.sections.get(s);
+            sb.append('\u0002').append(sec.id).append('\u0001').append(sec.title);
+            for (int i = 0; i < sec.items.size(); i += 1) {
+                JsonInsightItem item = sec.items.get(i);
+                sb.append('\u0003').append(item.id).append('\u0001').append(item.title).append('\u0001').append(item.text);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String clipsSignature(List<JsonClip> clips) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < clips.size(); i += 1) {
+            JsonClip clip = clips.get(i);
+            sb.append(clip.id).append('\u0001').append(clip.startS).append('\u0001').append(clip.endS).append('\u0001')
+                .append(clip.continuesPrev ? '1' : '0').append('\u0001').append(clip.title).append('\u0001')
+                .append(clip.reason).append('\u0002');
+        }
+        return sb.toString();
+    }
+
+    private static boolean containsView(List<View> views, View target) {
+        for (int i = 0; i < views.size(); i += 1) {
+            if (views.get(i) == target) return true;
+        }
+        return false;
+    }
+
+    private static int indexOfView(ViewGroup parent, View target) {
+        for (int i = 0; i < parent.getChildCount(); i += 1) {
+            if (parent.getChildAt(i) == target) return i;
+        }
+        return -1;
+    }
+
+    private void syncFeedChildren(List<View> children) {
+        boolean same = feed.getChildCount() == children.size();
+        if (same) {
+            for (int i = 0; i < children.size(); i += 1) {
+                if (feed.getChildAt(i) != children.get(i)) {
+                    same = false;
+                    break;
+                }
+            }
+        }
+        if (same) return;
+        for (int i = feed.getChildCount() - 1; i >= 0; i -= 1) {
+            View child = feed.getChildAt(i);
+            if (!containsView(children, child)) feed.removeViewAt(i);
+        }
+        for (int i = 0; i < children.size(); i += 1) {
+            View want = children.get(i);
+            if (i < feed.getChildCount() && feed.getChildAt(i) == want) continue;
+            int existing = indexOfView(feed, want);
+            if (existing >= 0 && existing > i) {
+                feed.removeViewAt(existing);
+                feed.addView(want, Math.min(i, feed.getChildCount()), new LinearLayout.LayoutParams(-1, -2));
+            } else if (existing < 0) {
+                feed.addView(want, Math.min(i, feed.getChildCount()), new LinearLayout.LayoutParams(-1, -2));
+            }
+        }
+    }
+
+    private View buildEmptyLoadingView() {
         LinearLayout box = new LinearLayout(context);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -714,85 +1032,162 @@ final class AiTabView extends FrameLayout {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.topMargin = dp(12f);
         box.addView(label, lp);
-        feed.addView(box, new LinearLayout.LayoutParams(-1, -2));
+        return box;
     }
 
     private void renderFeed() {
         if (destroyed) return;
+        pendingRender = true;
+        if (!isUiActive()) return;
+        renderFeedNow();
+    }
+
+    private void renderFeedNow() {
+        if (destroyed || !isUiActive()) return;
+        pendingRender = false;
         int keepY = scrollView.getScrollY();
         boolean hadFeed = feed.getChildCount() > 0;
-        feed.removeAllViews();
-        clipRows.clear();
-        rail = null;
-        nowView = null;
-        timelineTops = new float[0];
-        timelineHeight = 0f;
-        thumbsByMs.clear();
-
         ratingCardShown = shouldShowRating();
-
+        List<SectionEntry> desired = new ArrayList<>();
         if (!bound) {
-            buildEmptyLoading();
-            return;
-        }
-        if (bvid.isEmpty()) {
+            desired.add(obtainSection("loading", "loading", new SectionFactory() {
+                @Override
+                public View create() {
+                    return buildEmptyLoadingView();
+                }
+            }));
+        } else if (bvid.isEmpty()) {
             if (bundle == null && !bundleLoaded) {
-                buildEmptyLoading();
-                return;
+                desired.add(obtainSection("loading", "loading", new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildEmptyLoadingView();
+                    }
+                }));
+            } else {
+                desired.add(obtainSection("unsupported", "unsupported", new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildUnsupported();
+                    }
+                }));
             }
-            addSection(buildUnsupported());
-            restoreScroll(keepY, hadFeed);
-            return;
-        }
-        if (bundle == null && !bundleLoaded) {
-            buildEmptyLoading();
-            return;
-        }
-
-        List<View> sections = new ArrayList<>();
-        String phase = bundle == null ? "" : bundle.optString("phase", "");
-        boolean generating = "draft".equals(phase) || "enriching".equals(phase);
-        if (bundle != null) {
-            String warning = bundle.optString("agent_warning", "");
-            if (warning != null && !warning.trim().isEmpty()) {
-                sections.add(buildWarningSection(warning.trim()));
+        } else if (bundle == null && !bundleLoaded) {
+            desired.add(obtainSection("loading", "loading", new SectionFactory() {
+                @Override
+                public View create() {
+                    return buildEmptyLoadingView();
+                }
+            }));
+        } else {
+            String phase = bundle == null ? "" : bundle.optString("phase", "");
+            boolean generating = "draft".equals(phase) || "enriching".equals(phase);
+            if (bundle != null) {
+                String warning = bundle.optString("agent_warning", "");
+                if (warning != null && !warning.trim().isEmpty()) {
+                    final String warningText = warning.trim();
+                    desired.add(obtainSection("warning", warningText + "|" + analyzing, new SectionFactory() {
+                        @Override
+                        public View create() {
+                            return buildWarningSection(warningText);
+                        }
+                    }));
+                }
+            }
+            List<JsonBlock> blocks = overviewOf(bundle);
+            if (bundle != null && !blocks.isEmpty()) {
+                final List<JsonBlock> heroBlocks = blocks;
+                desired.add(obtainSection("hero", blocksSignature(blocks), new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildHeroSection(heroBlocks);
+                    }
+                }));
+            } else if (bundle != null && generating) {
+                desired.add(obtainSection("skeletonOverview", "skeletonOverview", new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildSkeletonCard("视频速览");
+                    }
+                }));
+            }
+            JsonInsights insights = insightsOf(bundle);
+            if (insights != null) {
+                final JsonInsights insightRef = insights;
+                desired.add(obtainSection("insights", insightsSignature(insights), new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildInsightsSection(insightRef);
+                    }
+                }));
+            }
+            boolean hasError = bundle == null && bundleLoaded && !analyzeError.isEmpty() && !analyzing;
+            if (hasError) {
+                desired.add(obtainSection("error", analyzeError + "|" + analyzing, new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildErrorCard();
+                    }
+                }));
+            }
+            if (bundle == null && bundleLoaded && !hasError) {
+                desired.add(obtainSection("skeletonEmpty", "skeletonEmpty", new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildSkeletonCard("视频速览");
+                    }
+                }));
+            }
+            List<JsonClip> clips = clipsOf(bundle);
+            if (bundle != null && !clips.isEmpty()) {
+                final List<JsonClip> clipRef = clips;
+                String legacyMode = SidebarAiService.SIDEBAR_CLIPS_MODE_CHAPTERS.equals(bundle.optString("clips_mode", ""))
+                    ? "c" : "l" + analyzing;
+                desired.add(obtainSection("clips", legacyMode + "|" + clipsSignature(clips), new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildClipsSection(clipRef);
+                    }
+                }));
+            } else if (bundle != null && generating) {
+                desired.add(obtainSection("skeletonClips", "skeletonClips", new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildSkeletonCard("片段导引");
+                    }
+                }));
+            }
+            if (ratingCardShown) {
+                final String ratingNow = rating;
+                desired.add(obtainSection("rate", ratingNow, new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildRateSection();
+                    }
+                }));
             }
         }
-        List<JsonBlock> blocks = overviewOf(bundle);
-        if (bundle != null && !blocks.isEmpty()) {
-            sections.add(buildHeroSection(blocks));
-        } else if (bundle != null && generating) {
-            // Content is tool-only: the placeholder bundle stays empty until the
-            // Agent's overview_add / clips_set calls land, so show a skeleton.
-            sections.add(buildSkeletonCard("视频速览"));
+        Set<String> desiredKeys = new HashSet<>();
+        for (int i = 0; i < desired.size(); i += 1) desiredKeys.add(desired.get(i).key);
+        java.util.Iterator<Map.Entry<String, SectionEntry>> it = sectionCache.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, SectionEntry> entry = it.next();
+            if (!desiredKeys.contains(entry.getKey())) {
+                if ("clips".equals(entry.getKey())) resetClipsState();
+                it.remove();
+            }
         }
-        JsonInsights insights = insightsOf(bundle);
-        if (insights != null) {
-            sections.add(buildInsightsSection(insights));
+        List<View> children = new ArrayList<>();
+        for (int i = 0; i < desired.size(); i += 1) {
+            SectionEntry entry = desired.get(i);
+            children.add(entry.view);
+            if (i < desired.size() - 1) children.add(entry.divider);
         }
-        if (bundle == null && bundleLoaded && !analyzeError.isEmpty() && !analyzing) {
-            sections.add(buildErrorCard());
-        }
-        if (bundle == null && bundleLoaded && !(!analyzeError.isEmpty() && !analyzing)) {
-            sections.add(buildSkeletonCard("视频速览"));
-        }
-        List<JsonClip> clips = clipsOf(bundle);
-        if (bundle != null && !clips.isEmpty()) {
-            sections.add(buildClipsSection(clips));
-        } else if (bundle != null && generating) {
-            sections.add(buildSkeletonCard("片段导引"));
-        }
-        if (ratingCardShown) {
-            sections.add(buildRateSection());
-        }
-        for (int i = 0; i < sections.size(); i += 1) {
-            addSection(sections.get(i), i < sections.size() - 1);
-        }
+        syncFeedChildren(children);
         restoreScroll(keepY, hadFeed);
-        if (bundle != null) {
-            ensureFrames();
-            applyProgressDeferred();
-        }
+        if (bundle != null) scheduleFrames(FRAMES_DEBOUNCE_MS);
+        applyProgressDeferred();
+        syncPolling();
     }
 
     private void restoreScroll(final int y, boolean hadFeed) {
@@ -966,27 +1361,11 @@ final class AiTabView extends FrameLayout {
             itemsBox.setOrientation(LinearLayout.VERTICAL);
             for (int i = 0; i < section.items.size(); i += 1) {
                 JsonInsightItem item = section.items.get(i);
-                LinearLayout row = new LinearLayout(context);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.TOP);
-                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
-                if (i > 0) rowLp.topMargin = dp(7f);
-                itemsBox.addView(row, rowLp);
-
-                FrameLayout bulletCol = new FrameLayout(context);
-                row.addView(bulletCol, new LinearLayout.LayoutParams(dp(12f), -2));
-                View dot = new View(context);
-                GradientDrawable dotBg = new GradientDrawable();
-                dotBg.setShape(GradientDrawable.OVAL);
-                dotBg.setColor(withAlpha(colAccent, 0.62f));
-                dot.setBackground(dotBg);
-                FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(4f), dp(4f));
-                dotLp.leftMargin = dp(1f);
-                dotLp.topMargin = dp(9f);
-                bulletCol.addView(dot, dotLp);
-
                 TextView body = new TextView(context);
                 SpannableStringBuilder sb = new SpannableStringBuilder();
+                int bulletStart = sb.length();
+                sb.append("•  ");
+                sb.setSpan(new ForegroundColorSpan(withAlpha(colAccent, 0.62f)), bulletStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 if (!item.title.isEmpty()) {
                     int start = sb.length();
                     sb.append(item.title);
@@ -1003,12 +1382,15 @@ final class AiTabView extends FrameLayout {
                     sb.append(item.text);
                     sb.setSpan(new ForegroundColorSpan(colTextDim), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
+                sb.setSpan(new LeadingMarginSpan.Standard(dp(12f)), bulletStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 body.setText(sb);
                 body.setTextColor(colText);
                 body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                 body.setTypeface(NativeTheme.bodyTypeface());
                 applyLineHeight(body, 13f, 1.7f);
-                row.addView(body, new LinearLayout.LayoutParams(0, -2, 1f));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                if (i > 0) lp.topMargin = dp(7f);
+                itemsBox.addView(body, lp);
             }
             secBox.addView(itemsBox, new LinearLayout.LayoutParams(-1, -2));
         }
@@ -1152,6 +1534,11 @@ final class AiTabView extends FrameLayout {
             ClipRow row = buildClipRow(highlights, rowsBox, railView, clip, i == 0, i == clips.size() - 1, positionS);
             clipRows.add(row);
         }
+        double[] starts = new double[clips.size()];
+        for (int i = 0; i < clips.size(); i += 1) starts[i] = clips.get(i).startS;
+        clipStarts = starts;
+        clipPassedFlags = new boolean[clips.size()];
+        lastAppliedSecond = Long.MIN_VALUE;
         highlights.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
@@ -1663,15 +2050,15 @@ final class AiTabView extends FrameLayout {
                 if (boundBitmap != state.bitmap) {
                     boundBitmap = state.bitmap;
                     image.setImageBitmap(state.bitmap);
-                    image.setAlpha(0f);
-                    image.animate().alpha(1f).setDuration(200L).start();
+                    image.setAlpha(1f);
                 }
             } else if (state != null && state.loading) {
                 boundBitmap = null;
                 image.setVisibility(GONE);
                 image.setImageDrawable(null);
                 fallback.setVisibility(VISIBLE);
-                fallback.setMode(GradientView.MODE_SHIMMER);
+                fallback.setPalette(colSurface3, colSurface2, colSurface2, colSurface3);
+                fallback.setMode(GradientView.MODE_STATIC_DIAGONAL);
             } else if (state != null && state.error) {
                 boundBitmap = null;
                 image.setVisibility(GONE);
@@ -1895,7 +2282,6 @@ final class AiTabView extends FrameLayout {
         DotsView(Context context, int color) {
             super(context);
             this.color = color;
-            setLayerType(LAYER_TYPE_SOFTWARE, null);
         }
 
         @Override
@@ -1914,13 +2300,24 @@ final class AiTabView extends FrameLayout {
                     }
                 });
             }
-            animator.start();
+            if (isShown()) animator.start();
         }
 
         @Override
         protected void onDetachedFromWindow() {
             if (animator != null) animator.cancel();
             super.onDetachedFromWindow();
+        }
+
+        @Override
+        public void onVisibilityAggregated(boolean isVisible) {
+            super.onVisibilityAggregated(isVisible);
+            if (animator == null) return;
+            if (isVisible && isAttachedToWindow()) {
+                if (!animator.isStarted()) animator.start();
+            } else {
+                animator.cancel();
+            }
         }
 
         @Override
@@ -2009,8 +2406,15 @@ final class AiTabView extends FrameLayout {
             super.onDetachedFromWindow();
         }
 
+        @Override
+        public void onVisibilityAggregated(boolean isVisible) {
+            super.onVisibilityAggregated(isVisible);
+            if (isVisible) syncAnimator();
+            else stopAnimator();
+        }
+
         private void syncAnimator() {
-            if (mode == MODE_SHIMMER && isAttachedToWindow()) {
+            if (mode == MODE_SHIMMER && isAttachedToWindow() && isShown()) {
                 if (animator == null) {
                     animator = ValueAnimator.ofFloat(0f, 1f);
                     animator.setDuration(1500L);
@@ -2074,17 +2478,16 @@ final class AiTabView extends FrameLayout {
         if (destroyed) return;
         destroyed = true;
         bound = false;
+        uiActive = false;
         polling = false;
         main.removeCallbacksAndMessages(null);
         if (sidebar != null) sidebar.removeListener(sidebarListener);
         actionPool.shutdownNow();
         previewPool.shutdownNow();
         frames.clear();
-        thumbsByMs.clear();
+        sectionCache.clear();
+        resetClipsState();
         feed.removeAllViews();
-        clipRows.clear();
-        rail = null;
-        nowView = null;
     }
 
     // ------------------------------------------------------------ gestures (same as other tabs)

@@ -1016,6 +1016,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 });
             }
             this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+            if (this.fish != null) {
+                this.fish.setHostActive(false);
+            }
             view.start();
             configurePip(true);
             if (openComments) {
@@ -1083,6 +1086,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.feed.adoptImmersiveHandback(handback);
         }
         this.root.removeView(view);
+        if (this.fish != null) {
+            this.fish.setHostActive(true);
+        }
         Log.i("BiBiAgentBack", "closeOverlay removed view");
         boolean fast = view.isFastClose();
         refreshSystemEdgeGestures();

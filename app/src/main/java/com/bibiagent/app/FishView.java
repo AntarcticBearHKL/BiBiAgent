@@ -191,6 +191,7 @@ final class FishView extends FrameLayout {
     private String deleteConfirmId = "";
     private Runnable deleteConfirmReset;
     private boolean sidebarAutoSelectSuppressed;
+    private volatile boolean hostActive = true;
 
     // ---- video card markdown (```video ... ```) ----
     private static final Pattern BVID_PATTERN = Pattern.compile("BV[0-9A-Za-z]{10}");
@@ -1951,6 +1952,7 @@ final class FishView extends FrameLayout {
 
     private void scheduleRender() {
         if (destroyed) return;
+        if (!computeUiActive()) return;
         if (renderScheduled) return;
         renderScheduled = true;
         main.post(new Runnable() {
@@ -1962,7 +1964,31 @@ final class FishView extends FrameLayout {
         });
     }
 
+    private boolean computeUiActive() {
+        return !destroyed && hostActive && getVisibility() == VISIBLE && isShown()
+            && getWindowVisibility() == VISIBLE;
+    }
+
+    void setHostActive(boolean active) {
+        if (hostActive == active) return;
+        hostActive = active;
+        if (active) scheduleRender();
+    }
+
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        if (isVisible) scheduleRender();
+    }
+
+    @Override
+    public void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility == VISIBLE) scheduleRender();
+    }
+
     private void renderNow() {
+        if (!computeUiActive()) return;
         AgentModels.Snapshot snap = engine.snapshot();
         if (!renderedChatId.equals(snap.chatId)) {
             renderedChatId = snap.chatId;
@@ -2001,7 +2027,7 @@ final class FishView extends FrameLayout {
      */
     private void maybeAutoSelectSidebarChat(String chatId) {
         if (destroyed || !isSidebarChatId(chatId)) return;
-        if (getVisibility() != VISIBLE || !isShown()) return;
+        if (!computeUiActive()) return;
         if (sidebarAutoSelectSuppressed) return;
         if (engine.isBusy() || historyOpen) return;
         if (composer != null && composer.getText().length() > 0) return;
