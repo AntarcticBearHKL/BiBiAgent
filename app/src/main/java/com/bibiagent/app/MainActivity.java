@@ -532,6 +532,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.content.removeView(this.currentView);
         }
         this.toolbarHidden = false;
+        if (index == 0 && this.feed != null) {
+            this.feed.resetToolbarHidden();
+        }
         if (this.overlay == null && this.myView == null && !hasModuleOverlay()) {
             this.tabBar.setHidden(false, false);
         }
@@ -901,6 +904,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.searchVisible = visible;
         if (!visible) {
             this.toolbarHidden = false;
+            if (this.feed != null) {
+                this.feed.resetToolbarHidden();
+            }
+        } else if (this.feed != null) {
+            this.toolbarHidden = this.feed.isToolbarHidden();
         }
         this.tabBar.setHidden(visible || this.toolbarHidden || this.overlay != null || this.playerOpening, true);
         refreshSystemEdgeGestures();
@@ -1045,6 +1053,21 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         Log.i("BiBiAgentBack", "closeOverlay start");
         final PlayerOverlay view = this.overlay;
+        boolean restoringProfile = allowHandback && this.profileHiddenForPlayer != null
+            && this.profileHiddenForPlayer == this.profileDialog;
+        if (restoringProfile) {
+            // Re-show the owner page (a dialog window above this activity) before
+            // detaching the player so the paused home feed never flashes through.
+            Dialog restoreDialog = this.profileHiddenForPlayer;
+            this.profileHiddenForPlayer = null;
+            try {
+                if (!restoreDialog.isShowing()) {
+                    restoreDialog.show();
+                }
+            } catch (Throwable ignored) {
+                restoringProfile = false;
+            }
+        }
         this.overlay = null;
         this.playerLandscapeSuppressed = false;
         this.playerOpening = false;
@@ -1084,14 +1107,16 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         NativeTheme.applySystemBars(this);
         Log.i("BiBiAgentBack", "closeOverlay bars");
         boolean agentVisible = isAgentVisible();
-        boolean restoringProfile = allowHandback && this.profileHiddenForPlayer != null
-            && this.profileHiddenForPlayer == this.profileDialog;
+        if (this.feed != null && this.currentView == this.feed && !agentVisible && !hasModuleOverlay()) {
+            this.toolbarHidden = this.feed.isToolbarHidden();
+        }
         if (agentVisible) {
             this.tabBar.setHidden(true, false);
         } else if (hasModuleOverlay()) {
             this.tabBar.setHidden(true, false);
         } else {
-            this.tabBar.setHidden(this.toolbarHidden || (this.feed != null && this.feed.isSearchOpen()), false);
+            this.tabBar.setHidden(this.toolbarHidden
+                || (this.feed != null && this.currentView == this.feed && this.feed.isSearchOpen()), false);
         }
         if (!agentVisible && this.feed != null && this.currentView == this.feed && !restoringProfile) {
             this.feed.onResumeFeed();
@@ -1112,14 +1137,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             Log.i("BiBiAgentBack", "closeOverlay destroyed view");
         }
         if (restoringProfile) {
-            Dialog dialog = this.profileHiddenForPlayer;
-            this.profileHiddenForPlayer = null;
-            try {
-                if (!dialog.isShowing()) {
-                    dialog.show();
-                }
-            } catch (Throwable th) {
-            }
             if (this.feed != null && this.currentView == this.feed) {
                 if (!this.feed.isFeedPaused()) {
                     this.feed.onPauseFeed();

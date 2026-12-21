@@ -2417,6 +2417,14 @@ final class FeedView extends FrameLayout {
         return this.feedPaused;
     }
 
+    boolean isToolbarHidden() {
+        return this.toolbarHidden;
+    }
+
+    void resetToolbarHidden() {
+        this.toolbarHidden = false;
+    }
+
     void applyFeedLayoutMode(int mode) {
         boolean nextImmersive = mode == HomeFeedLayout.IMMERSIVE;
         if (this.immersiveMode == nextImmersive) {
