@@ -1144,7 +1144,7 @@ final class SidebarAiService {
         return user.toString();
     }
 
-    private static String followupInput(OpenedVideo opened, JSONObject bundle, String text) {
+    private static String followupInput(OpenedVideo opened, JSONObject bundle, String text, String imageLabel) {
         JSONObject state = bundleStateForPrompt(bundle, "ready");
         StringBuilder user = new StringBuilder();
         user.append(SIDEBAR_FOLLOWUP_GUIDE);
@@ -1157,6 +1157,11 @@ final class SidebarAiService {
         user.append(pretty(state));
         user.append("\n\n## 用户补充\n");
         user.append(text == null ? "" : text.trim());
+        if (imageLabel != null && !imageLabel.trim().isEmpty()) {
+            user.append("\n\n## 圈选画面（图片输入）\n");
+            user.append("用户随这条提问附上了一张从当前视频截取的圈选画面（").append(imageLabel.trim())
+                .append("），已作为图片附在本消息中。请先看这张图片再回答或处理，不要忽略图片，也不要声称看不到图片。");
+        }
         user.append("\n\n请按上面的规则处理用户补充；需要回复时只用 1 句以内尽可能简短的 Markdown 中文回复用户，不要展开或解释过程。");
         return user.toString();
     }
@@ -3627,6 +3632,9 @@ final class SidebarAiService {
             JSONObject message = messages.optJSONObject(i);
             if (message == null) continue;
             if (!"user".equals(message.optString("role", ""))) continue;
+            // Keep the user's original attached circled frame (index 0) across tool
+            // rounds; only older watch_clip contact sheets are compacted away.
+            if (i == 0) continue;
             Object content = message.opt("content");
             if (content instanceof JSONArray) {
                 try {
@@ -4694,7 +4702,21 @@ final class SidebarAiService {
                 if (!generationCurrent(bvid, generation)) return;
                 markLiveState(bvid, "running", "AI 陪看 · 正在处理补充…");
                 JSONArray tools = agentToolDefinitions();
-                String followInput = followupInput(opened, bundle, text);
+                byte[] imageBytes = null;
+                if (ps.imagePath != null && !ps.imagePath.isEmpty()) {
+                    try {
+                        File imgFile = new File(ps.imagePath);
+                        if (imgFile.isFile()) {
+                            byte[] bytes = readBytes(imgFile);
+                            if (bytes != null && bytes.length > 0) imageBytes = bytes;
+                        }
+                    } catch (Throwable ignored) {
+                        imageBytes = null;
+                    }
+                }
+                String imageLabel = imageBytes == null ? ""
+                    : (ps.label == null || ps.label.trim().isEmpty() ? "圈选画面" : ps.label.trim());
+                String followInput = followupInput(opened, bundle, text, imageLabel);
                 long now = System.currentTimeMillis();
                 String followTag = generation + "-" + now;
                 AgentModels.Step prompt = promptStepFollowup("side-follow-" + followTag + "-prompt", followInput, now);
@@ -4702,21 +4724,15 @@ final class SidebarAiService {
                 JSONArray messages = new JSONArray();
                 boolean withImage = false;
                 try {
-                    if (ps.imagePath != null && !ps.imagePath.isEmpty()) {
-                        File imgFile = new File(ps.imagePath);
-                        if (imgFile.exists()) {
-                            byte[] bytes = readBytes(imgFile);
-                            if (bytes != null && bytes.length > 0) {
-                                JSONArray parts = new JSONArray();
-                                parts.put(new JSONObject().put("type", "text").put("text", followInput));
-                                String dataUrl = "data:image/jpeg;base64,"
-                                    + Base64.encodeToString(bytes, Base64.NO_WRAP);
-                                parts.put(new JSONObject().put("type", "image_url").put("image_url",
-                                    new JSONObject().put("url", dataUrl).put("detail", "high")));
-                                messages.put(new JSONObject().put("role", "user").put("content", parts));
-                                withImage = true;
-                            }
-                        }
+                    if (imageBytes != null) {
+                        JSONArray parts = new JSONArray();
+                        parts.put(new JSONObject().put("type", "text").put("text", followInput));
+                        String dataUrl = "data:image/jpeg;base64,"
+                            + Base64.encodeToString(imageBytes, Base64.NO_WRAP);
+                        parts.put(new JSONObject().put("type", "image_url").put("image_url",
+                            new JSONObject().put("url", dataUrl).put("detail", "high")));
+                        messages.put(new JSONObject().put("role", "user").put("content", parts));
+                        withImage = true;
                     }
                     if (!withImage) {
                         messages.put(new JSONObject().put("role", "user").put("content", followInput));

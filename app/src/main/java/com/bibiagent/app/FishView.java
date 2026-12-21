@@ -2769,9 +2769,20 @@ final class FishView extends FrameLayout {
 
     private View buildUserRow(AgentModels.Step step) {
         LinearLayout wrapper = new LinearLayout(context);
-        wrapper.setOrientation(LinearLayout.HORIZONTAL);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
         wrapper.setGravity(Gravity.START);
         wrapper.setPadding(0, 0, 0, 0);
+        int maxWidth = (int) (context.getResources().getDisplayMetrics().widthPixels * 0.90f);
+        if (step.images != null && !step.images.isEmpty()) {
+            for (AgentModels.ImageRef ref : step.images) {
+                View preview = buildUserImageBlock(ref, maxWidth);
+                if (preview == null) continue;
+                LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-2, -2);
+                previewParams.gravity = Gravity.START;
+                previewParams.bottomMargin = dp(6);
+                wrapper.addView(preview, previewParams);
+            }
+        }
         TextView bubble = new TextView(context);
         String text = step.thinking != null && !step.thinking.isEmpty() ? step.thinking : step.detail;
         bubble.setText(text == null ? "" : text);
@@ -2785,7 +2796,6 @@ final class FishView extends FrameLayout {
         bubbleBg.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(context));
         bubble.setBackground(bubbleBg);
         bubble.setTextIsSelectable(true);
-        int maxWidth = (int) (context.getResources().getDisplayMetrics().widthPixels * 0.90f);
         bubble.setMaxWidth(maxWidth);
         wrapper.addView(bubble, new LinearLayout.LayoutParams(-2, -2));
         LinearLayout.LayoutParams wrapperParams = new LinearLayout.LayoutParams(-1, -2);
@@ -2793,6 +2803,50 @@ final class FishView extends FrameLayout {
         wrapperParams.bottomMargin = dp(8);
         wrapper.setLayoutParams(wrapperParams);
         return wrapper;
+    }
+
+    /** Compactly render an attached user image (AR circled frame) above the message bubble. */
+    private View buildUserImageBlock(final AgentModels.ImageRef ref, int maxWidth) {
+        if (ref == null) return null;
+        final Bitmap bitmap = loadBitmap(ref);
+        if (bitmap == null) return null;
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+        ImageView image = new ImageView(context);
+        image.setImageBitmap(bitmap);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        GradientDrawable bg = NativeTheme.rounded(
+            NativeTheme.isDark(context) ? 0xFF24262D : 0xFFEDE8DF, dp(12));
+        bg.setStroke(Math.max(1, dp(1.2f)),
+            NativeTheme.isDark(context) ? 0x998AA7FF : 0x882F5BEA);
+        image.setBackground(bg);
+        image.setClipToOutline(true);
+        String label = ref.label == null ? "" : ref.label.trim();
+        image.setContentDescription(label.isEmpty() ? "圈选画面" : label);
+        image.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showLightbox(bitmap);
+            }
+        });
+        int maxPreviewW = Math.min(maxWidth, dp(240));
+        int maxPreviewH = dp(180);
+        int bw = Math.max(1, bitmap.getWidth());
+        int bh = Math.max(1, bitmap.getHeight());
+        float scale = Math.min(Math.min(maxPreviewW / (float) bw, maxPreviewH / (float) bh), 1f);
+        int width = Math.max(dp(64), Math.min(maxPreviewW, Math.round(bw * scale)));
+        int height = Math.max(dp(44), Math.min(maxPreviewH, Math.round(bh * scale)));
+        box.addView(image, new LinearLayout.LayoutParams(width, height));
+        if (!label.isEmpty()) {
+            TextView caption = new TextView(context);
+            caption.setText(label);
+            caption.setTextColor(NativeTheme.tertiary(context));
+            caption.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            caption.setTypeface(NativeTheme.bodyTypeface());
+            caption.setPadding(dp(2), dp(4), 0, 0);
+            box.addView(caption, new LinearLayout.LayoutParams(-2, -2));
+        }
+        return box;
     }
 
     private ImageView chevronIcon(boolean open) {
