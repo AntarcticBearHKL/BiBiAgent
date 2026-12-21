@@ -31,6 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -46,12 +47,12 @@ final class SidebarAiService {
         void onSidebarChanged(String bvid);
     }
 
-    private static final String SIDEBAR_QUICK_PROMPT = "你是哔哔姬 AI 陪看的快速初稿生成器。请只根据下面给出的当前视频材料，直接输出一版快速初稿，供前台视频窗口立刻展示；稍后会再输入定稿提示词，把整期内容补充完整。\n\n"
-        + "这一轮只做有把握的粗稿：\n"
-        + "- 速览用 summary 输出，60–150 字，说明视频主题和大致内容。\n"
-        + "- 分段用 clips 输出：这是覆盖整期视频的完整分段（粗略版），必须从 0 秒到片尾连续覆盖，相邻段首尾相接，不留空、不重叠。按能看出的内容板块粗略分成 3–6 段（很短的视频可以 1–3 段）；每段 title 用简短标题点明这一段讲什么，reason 用一句话总结这一段内容。\n"
+    private static final String SIDEBAR_QUICK_PROMPT = "你是哔哔姬 AI 陪看的快速初稿生成器。请只根据下面给出的当前视频材料，通过工具直接写出一版快速初稿，供前台视频窗口立刻展示；稍后会再输入定稿提示词，把整期内容补充完整。\n\n"
+        + "这一轮只做有把握的粗稿，所有内容都必须通过工具写入右侧展示，不要只在回复正文里写内容：\n"
+        + "- 速览：调用 overview_add 写入 60–150 字的摘要（一次写入 1 段；需要分段时可以多次调用 overview_add），说明视频主题和大致内容，不要分点或编号。\n"
+        + "- 分段：调用 clips_set 提交覆盖整期视频的完整分段（粗略版），必须从 0 秒到片尾连续覆盖，相邻段首尾相接，不留空、不重叠。按能看出的内容板块粗略分成 3–6 段（很短的视频可以 1–3 段）；每段 title 用简短标题点明这一段讲什么，reason 用一句话总结这一段内容。\n"
         + "- start_s 和 end_s 都是视频总秒数（纯数字，end_s 必须大于 start_s；例如字幕 6:32 要写 392，不能写成 632）。\n"
-        + "- 只输出一个 JSON 对象，且只包含 \"summary\" 和 \"clips\" 两个字段；不要输出其他字段、Markdown、解释或额外文字。\n"
+        + "- 把 overview_add 和 clips_set 放在同一轮工具调用里，并把该轮 assistant 的 content 写成“完成”；系统执行完这轮后会立即收尾，不再额外请求模型。\n"
         + "- 只写材料里能直接确认的内容，不确定的细节直接省略或写得保守一些，不要编造，也不要写“视频里演示了”这类占位句。";
 
     private static final String SIDEBAR_FINAL_GUIDE = "你是哔哔姬 AI 陪看的定稿生成器。请根据下面给出的当前视频材料、快速初稿和工具返回结果，生成最终版的视频速览、结构化信息点和整期完整分段。你可以使用和主 Agent 相同的完整工具集（video_keywords、watch_clip、open_video、make_poster、知识库、收藏夹、私信、搜索、工作区等全部可用）。默认只围绕当前视频整理，不主动使用知识库、收藏夹、私信、工作区、画报等与当前视频整理无关的工具，也不要做有副作用的操作。\n\n"
@@ -137,6 +138,20 @@ final class SidebarAiService {
         final List<String> turnLog = new ArrayList<>();
     }
 
+    /**
+     * Which conversational round a sidebar Agent loop belongs to. All three
+     * stages share the same model/tool loop; only their start/stop rules and
+     * where their rows are written differ.
+     */
+    private enum SidebarStage {
+        /** Initial draft: write the quick overview and rough full-video chapters. */
+        Draft,
+        /** Finalize: read missing material and rewrite the complete sidebar. */
+        Final,
+        /** Conversational follow-up: patch the sidebar and answer briefly. */
+        Followup
+    }
+
     private final AgentEngine engine;
     private final Context context;
     private final AgentStore store;
@@ -147,6 +162,9 @@ final class SidebarAiService {
     private final Map<String, JSONObject> bundles = new HashMap<>();
     private final Map<String, Long> generations = new HashMap<>();
     private final AtomicLong generationSeq = new AtomicLong(1);
+    private final Set<Long> cancelledGenerations = new HashSet<>();
+    private final Map<Long, AtomicBoolean> runCancelFlags = new HashMap<>();
+    private final Map<Long, AgentLlm.AskHandle> activeAskHandles = new HashMap<>();
     private final Map<String, Long> enriching = new HashMap<>();
     private final Map<String, Deque<String>> pendingSays = new HashMap<>();
     private final Set<String> analyzeInflight = new HashSet<>();
@@ -743,106 +761,6 @@ final class SidebarAiService {
         return rows;
     }
 
-    private static JSONArray parseClipSeed(Object rawSeed, OpenedVideo opened, JSONArray peaks) {
-        double duration = opened == null ? 0.0 : opened.durationS;
-        JSONArray rows = new JSONArray();
-        if (rawSeed instanceof JSONArray) {
-            JSONArray items = (JSONArray) rawSeed;
-            for (int i = 0; i < items.length(); i += 1) {
-                JSONObject item = items.optJSONObject(i);
-                if (item == null) continue;
-                Double parsedStart = parseTime(item.opt("start_s"));
-                if (parsedStart == null || !Double.isFinite(parsedStart) || parsedStart < 0.0
-                    || (duration > 0 && parsedStart > duration + 1.0)) continue;
-                double start = duration > 0 ? Math.min(parsedStart, Math.max(0.0, duration - 0.5)) : parsedStart;
-                Double end = parseTime(item.opt("end_s"));
-                if (end != null && end > start + 0.25) {
-                    if (duration > 0) end = Math.min(end, duration);
-                    end = roundSeconds(end);
-                    if (end <= start + 0.25) end = null;
-                } else {
-                    end = null;
-                }
-                String title = clipTitle(item);
-                String reason = clipReason(item);
-                if (title.isEmpty() && reason.isEmpty()) continue;
-                try {
-                    JSONObject row = new JSONObject();
-                    row.put("start_s", start);
-                    row.put("title", title.isEmpty() ? "分段" : title);
-                    row.put("reason", reason);
-                    if (end != null) row.put("end_s", end);
-                    String id = stringValue(item, "id").trim();
-                    if (!id.isEmpty()) row.put("id", id);
-                    rows.put(row);
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-        if (rows.length() == 0) {
-            if (peaks != null) {
-                for (int i = 0; i < peaks.length() && i < 3; i += 1) {
-                    JSONObject peak = peaks.optJSONObject(i);
-                    if (peak == null) continue;
-                    double start = Math.max(0.0, Math.min(Math.max(0.0, duration), peak.optDouble("start_s", 0.0)));
-                    StringBuilder samples = new StringBuilder();
-                    JSONArray arr = peak.optJSONArray("samples");
-                    if (arr != null) {
-                        for (int j = 0; j < arr.length() && j < 3; j += 1) {
-                            String text = arr.optString(j, "");
-                            if (text.isEmpty()) continue;
-                            if (samples.length() > 0) samples.append(" / ");
-                            samples.append(text);
-                        }
-                    }
-                    String reason = samples.length() == 0 ? "弹幕最密集的片段" : "弹幕热议：" + clip(samples.toString(), 52);
-                    try {
-                        rows.put(new JSONObject().put("start_s", start).put("title", "弹幕高能片段").put("reason", reason));
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-            if (rows.length() == 0 && opened != null && !opened.cues.isEmpty()) {
-                int[] picks = {opened.cues.size() / 4, opened.cues.size() / 2, (opened.cues.size() * 3) / 4};
-                for (int idx : picks) {
-                    if (idx < 0 || idx >= opened.cues.size()) continue;
-                    AgentModels.VideoCue cue = opened.cues.get(idx);
-                    String text = cleanText(cue.text);
-                    if (text.isEmpty()) continue;
-                    double start = Math.max(0.0, Math.min(Math.max(0.0, duration - 0.5), Math.max(0.0, cue.startS)));
-                    try {
-                        rows.put(new JSONObject().put("start_s", start)
-                            .put("title", clip(text, 18))
-                            .put("reason", "字幕提到：" + clip(text, 44)));
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-            if (rows.length() == 0 && duration > 0) {
-                try {
-                    rows.put(new JSONObject().put("start_s", 0.0).put("end_s", duration)
-                        .put("title", "整期内容").put("reason", "覆盖整期视频内容"));
-                } catch (Throwable ignored) {
-                }
-            }
-            sortClips(rows);
-            if (rows.length() > 0 && duration > 1.0) {
-                double firstStart = rows.optJSONObject(0) == null ? 0.0 : rows.optJSONObject(0).optDouble("start_s", 0.0);
-                if (firstStart > 1.0) {
-                    JSONArray withOpening = new JSONArray();
-                    try {
-                        withOpening.put(new JSONObject().put("start_s", 0.0).put("title", "开场内容")
-                            .put("reason", "视频开场与背景铺垫"));
-                    } catch (Throwable ignored) {
-                    }
-                    for (int i = 0; i < rows.length(); i += 1) withOpening.put(rows.opt(i));
-                    rows = withOpening;
-                }
-            }
-        }
-        return chapterizeClips(rows, duration);
-    }
-
     static void ensureStructured(JSONObject bundle) {
         if (bundle == null) return;
         double durationS = bundle.optDouble("duration_s", 0.0);
@@ -925,12 +843,8 @@ final class SidebarAiService {
         }
         sortClips(clips);
         if (chapterMode) {
-            if (clips.length() == 0 && durationS > 0) {
-                try {
-                    clips.put(new JSONObject().put("start_s", 0.0).put("title", "整期内容").put("reason", "覆盖整期视频内容"));
-                } catch (Throwable ignored) {
-                }
-            }
+            // Clips are tool-only content now: an empty bundle stays empty until
+            // clips_set writes the complete chapters, never a synthetic placeholder.
             clips = chapterizeClips(clips, durationS);
         } else {
             fillClipEnds(clips, durationS);
@@ -946,88 +860,6 @@ final class SidebarAiService {
         } catch (Throwable ignored) {
         }
         syncBundleFields(bundle);
-    }
-
-    private static JSONObject parseBundleLimited(OpenedVideo opened, String raw, JSONArray peaks,
-                                                 JSONArray recommendations, String model) {
-        JSONObject parsed = parseJsonObject(raw);
-        String summary = "";
-        if (parsed != null) {
-            summary = stripDisclaimers(cleanSummary(stringValue(parsed, "summary")));
-        }
-        if (summary.isEmpty() && parsed == null) {
-            summary = stripDisclaimers(cleanSummary(raw));
-        }
-        if (summary.isEmpty()) {
-            String desc = opened == null ? "" : cleanSummary(opened.desc);
-            if (desc.isEmpty()) {
-                summary = "《" + clip(opened == null ? "" : opened.title.trim(), 50) + "》的 AI 陪看速览。";
-            } else {
-                summary = desc;
-            }
-        }
-        summary = clip(summary, 1600);
-        JSONArray overview = overviewBlocksFromSummary(summary);
-        Object clipSeed = null;
-        if (parsed != null) {
-            if (parsed.has("clips")) clipSeed = parsed.opt("clips");
-            else if (parsed.has("highlights")) clipSeed = parsed.opt("highlights");
-            else if (parsed.has("segments")) clipSeed = parsed.opt("segments");
-        }
-        JSONArray clips = parseClipSeed(clipSeed, opened, peaks);
-        JSONObject insights = normalizeInsights(parsed == null ? null : parsed.opt("insights"));
-        JSONArray tags = new JSONArray();
-        if (parsed != null) {
-            try {
-                String tagsJson = cleanTags(parsed.optJSONArray("tags"), opened == null ? "" : opened.tname);
-                tags = new JSONArray(tagsJson);
-            } catch (Throwable ignored) {
-            }
-        } else {
-            try {
-                tags = new JSONArray(cleanTags(null, opened == null ? "" : opened.tname));
-            } catch (Throwable ignored) {
-            }
-        }
-        JSONObject bundle = new JSONObject();
-        try {
-            bundle.put("bvid", opened == null ? "" : opened.bvid);
-            bundle.put("title", opened == null ? "" : opened.title);
-            bundle.put("up_name", opened == null ? "" : opened.upName);
-            bundle.put("cover", opened == null ? "" : opened.cover);
-            bundle.put("duration_s", opened == null ? 0L : opened.durationS);
-            bundle.put("tname", opened == null ? "" : opened.tname);
-            bundle.put("generated_at", System.currentTimeMillis() / 1000L);
-            bundle.put("model", model == null ? "" : model);
-            bundle.put("revision", 1);
-            bundle.put("phase", "draft");
-            bundle.put("overview", overview);
-            bundle.put("clips", clips);
-            bundle.put("clips_mode", SIDEBAR_CLIPS_MODE_CHAPTERS);
-            bundle.put("insights", insights);
-            bundle.put("summary", summary);
-            bundle.put("highlights", new JSONArray());
-            bundle.put("tags", tags);
-            bundle.put("recommendations", recommendations == null ? new JSONArray() : recommendations);
-            JSONObject evidence = new JSONObject();
-            evidence.put("subtitle_cues", opened == null ? 0 : opened.cues.size());
-            evidence.put("danmaku_peaks", peaks == null ? 0 : peaks.length());
-            bundle.put("evidence", evidence);
-        } catch (Throwable ignored) {
-        }
-        syncBundleFields(bundle);
-        return bundle;
-    }
-
-    private static JSONObject quickBundle(OpenedVideo opened, String raw, JSONArray peaks,
-                                          JSONArray recommendations, String model) {
-        JSONObject bundle = parseBundleLimited(opened, raw, peaks, recommendations, model);
-        try {
-            bundle.put("insights", normalizeInsights(null));
-        } catch (Throwable ignored) {
-        }
-        syncBundleFields(bundle);
-        return bundle;
     }
 
     private static String sampleCueLines(List<AgentModels.VideoCue> cues, int maxLines, int maxChars) {
@@ -1187,7 +1019,7 @@ final class SidebarAiService {
         } else {
             user.append("\n## 弹幕高能片段\n（当前没有弹幕高能片段，请使用其他现有材料写简短初稿。）\n");
         }
-        user.append("\n请直接输出这版快速初稿：只包含 summary 和 clips 的 JSON 对象；clips 必须从 0 秒到 ")
+        user.append("\n请现在通过工具写入这版快速初稿：调用 overview_add 写入 60–150 字摘要，并在同一轮调用 clips_set 提交覆盖整期视频的完整分段——从 0 秒到 ")
             .append(opened.durationS).append(" 秒连续覆盖整期，首尾相接、不留空、不重叠，第一段 start_s 为 0，最后一段 end_s 为 ")
             .append(opened.durationS).append("，每段写短标题和一句内容总结，时间用视频总秒数。");
         return user.toString();
@@ -1449,7 +1281,8 @@ final class SidebarAiService {
         if (bvid == null) return;
         String key = bvid.trim();
         synchronized (lock) {
-            generations.remove(key);
+            Long old = generations.remove(key);
+            if (old != null) cancelGenerationLocked(old);
             bundles.remove(key);
             // Any running loop for the old generation will notice the change and stop.
             if (enriching.containsKey(key)) {
@@ -1459,7 +1292,6 @@ final class SidebarAiService {
         File file = cacheFile(key);
         if (file.exists()) //noinspection ResultOfMethodCallIgnored
             file.delete();
-        notifyListeners(key);
     }
 
     boolean isLoopActive(String bvid) {
@@ -1467,6 +1299,81 @@ final class SidebarAiService {
         synchronized (lock) {
             return enriching.containsKey(bvid.trim());
         }
+    }
+
+    /** True while the active loop token is still live and not cancelled. */
+    boolean isLoopRunning(String bvid) {
+        if (bvid == null) return false;
+        String key = bvid.trim();
+        synchronized (lock) {
+            Long generation = enriching.get(key);
+            return generation != null && generationCurrent(key, generation);
+        }
+    }
+
+    /**
+     * Stop the active sidebar generation for one video immediately: mark the
+     * token cancelled so every loop check and mutation refuses further work,
+     * finish the bundle with a retry warning, and settle the live conversation
+     * row instead of leaving a running row behind.
+     */
+    boolean cancelActive(String bvid) {
+        final String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty()) return false;
+        long generation;
+        JSONObject snapshot = null;
+        String warning = "已停止生成；可以点「重新分析」重试。";
+        synchronized (lock) {
+            Long active = enriching.get(id);
+            if (active == null) return false;
+            generation = active;
+            if (cancelledGenerations.contains(generation)) return true;
+            cancelGenerationLocked(generation);
+            JSONObject bundle = bundles.get(id);
+            if (bundle != null) {
+                String phase = stringValue(bundle, "phase").trim();
+                if ("draft".equals(phase) || "enriching".equals(phase)) {
+                    try {
+                        bundle.put("phase", "ready");
+                        bundle.put("agent_warning", warning);
+                        bundle.put("revision", bundle.optLong("revision", 1L) + 1);
+                    } catch (Throwable ignored) {
+                    }
+                    snapshot = cloneJson(bundle);
+                }
+            }
+        }
+        if (snapshot != null) persistBundle(id, snapshot);
+        notifyListeners(id);
+        String entryId = chatIdFor(id);
+        boolean superseded;
+        synchronized (lock) {
+            Long activeNow = enriching.get(id);
+            superseded = activeNow == null || activeNow.longValue() != generation;
+        }
+        if (superseded) return true;
+        synchronized (store) {
+            AgentModels.Chat saved = store.get(entryId);
+            if (saved != null) {
+                for (int i = 0; i < saved.steps.size(); i += 1) {
+                    AgentModels.Step step = saved.steps.get(i);
+                    if (step != null && "running".equals(step.state)) {
+                        AgentModels.Step copy = step.copy();
+                        copy.state = "skipped";
+                        if ("等待工具返回…".equals(copy.detail)) copy.detail = "已停止";
+                        saved.steps.set(i, copy);
+                    }
+                }
+                if (snapshot != null) saved.sidebarBundle = cloneJson(snapshot);
+                saved.systemPrompt = "";
+                saved.state = "idle";
+                saved.note = "已停止。";
+                saved.updatedAt = System.currentTimeMillis() / 1000L;
+                store.saveFromSidebar(saved);
+            }
+        }
+        if (engine != null) engine.notifySidebarHistoryChanged(entryId);
+        return true;
     }
 
     // ------------------------------------------------------------ opened video + peaks
@@ -1609,17 +1516,55 @@ final class SidebarAiService {
 
     // ------------------------------------------------------------ generation state
 
-    private long nextGeneration(String bvid) {
-        long generation = generationSeq.getAndIncrement() + 1;
+    private void cancelGenerationLocked(long generation) {
+        cancelledGenerations.add(generation);
+        AtomicBoolean flag = runCancelFlags.get(generation);
+        if (flag != null) flag.set(true);
+        AgentLlm.AskHandle handle = activeAskHandles.get(generation);
+        if (handle != null) {
+            handle.cancelled = true;
+            try {
+                if (handle.call != null) handle.call.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private AtomicBoolean cancelFlagFor(long generation) {
         synchronized (lock) {
+            AtomicBoolean flag = runCancelFlags.get(generation);
+            if (flag == null) {
+                if (runCancelFlags.size() >= 128) runCancelFlags.clear();
+                flag = new AtomicBoolean(cancelledGenerations.contains(generation));
+                runCancelFlags.put(generation, flag);
+            }
+            return flag;
+        }
+    }
+
+    private long nextGeneration(String bvid) {
+        String key = bvid.trim();
+        long generation;
+        synchronized (lock) {
+            Long previous = generations.get(key);
+            if (previous != null) {
+                cancelGenerationLocked(previous);
+                cancelledGenerations.remove(previous);
+                runCancelFlags.remove(previous);
+                activeAskHandles.remove(previous);
+            }
+            generation = generationSeq.getAndIncrement() + 1;
             if (generations.size() >= 64) generations.clear();
-            generations.put(bvid.trim(), generation);
+            generations.put(key, generation);
+            if (runCancelFlags.size() >= 128) runCancelFlags.clear();
+            runCancelFlags.put(generation, new AtomicBoolean(false));
         }
         return generation;
     }
 
     private boolean generationCurrent(String bvid, long generation) {
         synchronized (lock) {
+            if (cancelledGenerations.contains(generation)) return false;
             Long current = generations.get(bvid == null ? "" : bvid.trim());
             return current != null && current == generation;
         }
@@ -1645,10 +1590,18 @@ final class SidebarAiService {
     }
 
     private void releaseEnrichment(String bvid, long generation) {
+        String key = bvid == null ? "" : bvid.trim();
+        boolean removed = false;
         synchronized (lock) {
-            Long current = enriching.get(bvid == null ? "" : bvid.trim());
-            if (current != null && current == generation) enriching.remove(bvid.trim());
+            Long current = enriching.get(key);
+            if (current != null && current == generation) {
+                enriching.remove(key);
+                removed = true;
+            }
         }
+        // Push one settle event so the Agent page flips its Stop control / waiting
+        // footer back once the loop worker has actually exited.
+        if (removed && engine != null) engine.notifySidebarHistoryChanged(chatIdFor(key));
     }
 
     private void queuePendingSay(String bvid, String text) {
@@ -1727,6 +1680,20 @@ final class SidebarAiService {
 
     // ------------------------------------------------------------ prompt / tool steps
 
+    private static AgentModels.Step promptStepQuickPreparing(long atMs) {
+        AgentModels.Step s = new AgentModels.Step();
+        s.id = "side-prompt-quick";
+        s.at = atMs;
+        s.kind = "prompt";
+        s.title = "初稿提示词";
+        s.meta = "初稿生成";
+        s.state = "ok";
+        s.detail = "正在读取当前视频信息与字幕…";
+        s.thinking = "正在读取当前视频信息与字幕…";
+        s.tool = "prompt";
+        return s;
+    }
+
     private static AgentModels.Step promptStepQuick(String prompt, long atMs) {
         AgentModels.Step s = new AgentModels.Step();
         s.id = "side-prompt-quick";
@@ -1796,80 +1763,6 @@ final class SidebarAiService {
         result.tool = tool;
         result.ms = ms;
         return new AgentModels.Step[]{call, result};
-    }
-
-    private static JSONArray freshProcessSteps(OpenedVideo opened, JSONArray peakItems, JSONArray recommendations,
-                                               AgentModels.Ask asked, JSONObject bundle, String model,
-                                               long openedMs, long gatherMs, long elapsedMs, String prompt, long atMs) {
-        JSONArray steps = new JSONArray();
-        try {
-            steps.put(promptStepQuick(prompt, atMs).toJson());
-            JSONObject infoArgs = new JSONObject().put("bvid", opened.bvid).put("cid", opened.cid);
-            JSONObject infoOut = new JSONObject();
-            infoOut.put("bvid", opened.bvid);
-            infoOut.put("cid", opened.cid);
-            infoOut.put("title", opened.title);
-            infoOut.put("up_name", opened.upName);
-            infoOut.put("tname", opened.tname);
-            infoOut.put("duration_s", opened.durationS);
-            infoOut.put("views", opened.view);
-            infoOut.put("subtitle_cues", opened.cues.size());
-            infoOut.put("comments", 0);
-            infoOut.put("desc", clip(opened.desc == null ? "" : opened.desc.trim(), 300));
-            String infoDetail = clip(opened.title == null ? "" : opened.title.trim(), 60) + " · "
-                + mmss(opened.durationS) + " · " + opened.cues.size() + " 条字幕";
-            for (AgentModels.Step step : toolSteps("side-tool-info", "读取视频信息与字幕", "open_video",
-                infoArgs, infoOut, infoDetail, openedMs, atMs)) steps.put(step.toJson());
-            JSONObject peaksArgs = new JSONObject().put("bvid", opened.bvid).put("cid", opened.cid)
-                .put("duration_s", opened.durationS);
-            JSONObject peaksOut = new JSONObject().put("count", peakItems == null ? 0 : peakItems.length())
-                .put("peaks", peakItems == null ? new JSONArray() : peakItems);
-            String peaksDetail = peakItems == null || peakItems.length() == 0
-                ? "无弹幕高能片段" : peakItems.length() + " 个弹幕高能片段";
-            for (AgentModels.Step step : toolSteps("side-tool-peaks", "弹幕高能片段", "danmaku_peaks",
-                peaksArgs, peaksOut, peaksDetail, gatherMs, atMs + 2)) steps.put(step.toJson());
-            if (recommendations != null && recommendations.length() > 0) {
-                JSONObject relArgs = new JSONObject().put("bvid", opened.bvid);
-                JSONObject relOut = new JSONObject().put("count", recommendations.length()).put("items", recommendations);
-                String relDetail = recommendations.length() + " 条相关推荐";
-                for (AgentModels.Step step : toolSteps("side-tool-related", "相关推荐", "related_videos",
-                    relArgs, relOut, relDetail, gatherMs, atMs + 4)) steps.put(step.toJson());
-            }
-            String summary = stringValue(bundle, "summary").trim();
-            int summaryChars = summary.codePointCount(0, summary.length());
-            JSONArray highlights = bundle.optJSONArray("highlights");
-            int highlightCount = highlights == null ? 0 : highlights.length();
-            String thinkDetail = "快速初稿模型调用 · 输入 " + asked.tokensIn + " tok · 输出 " + asked.tokensOut
-                + " tok · " + summaryChars + " 字摘要 / " + highlightCount + " 个片段";
-            String reasoning = asked.reasoning == null ? "" : asked.reasoning.trim();
-            String thought;
-            if (!reasoning.isEmpty()) {
-                thought = clip(reasoning, 12000);
-            } else {
-                thought = "模型没有返回单独的思考文本：应用侧先预取了视频信息（" + opened.cues.size()
-                    + " 条字幕）和 " + (peakItems == null ? 0 : peakItems.length())
-                    + " 个弹幕高能段，再直接输出初稿 JSON。\n耗时：" + elapsedMs + " ms\n输入：" + asked.tokensIn
-                    + " tok（缓存命中 " + asked.tokensCached + "）· 输出：" + asked.tokensOut + " tok\n输出："
-                    + asked.content.trim().codePointCount(0, asked.content.trim().length()) + " 字符";
-            }
-            AgentModels.Step think = new AgentModels.Step();
-            think.id = "side-think-analyze";
-            think.at = atMs + 6;
-            think.kind = "thinking";
-            think.title = "快速初稿 · 模型输出 JSON";
-            think.meta = model;
-            think.state = "ok";
-            think.detail = thinkDetail;
-            think.thinking = thought;
-            think.arguments = clip(prompt, 12000);
-            think.output = clip(asked.response == null ? asked.content : asked.response, 12000);
-            think.tool = "deepseek";
-            think.ms = elapsedMs;
-            think.tokens = asked.tokensIn + asked.tokensOut;
-            steps.put(think.toJson());
-        } catch (Throwable ignored) {
-        }
-        return steps;
     }
 
     private static JSONArray cachedProcessSteps(JSONObject bundle, String model, long atMs) {
@@ -2334,7 +2227,8 @@ final class SidebarAiService {
     }
 
     private static boolean isQuickProcessStep(String id) {
-        return id.startsWith("side-tool-") || "side-prompt-quick".equals(id) || "side-think-analyze".equals(id);
+        return id.startsWith("side-tool-") || id.startsWith("side-draft-")
+            || "side-prompt-quick".equals(id) || "side-think-analyze".equals(id);
     }
 
     private static boolean isEnrichProcessStep(String id) {
@@ -2343,6 +2237,15 @@ final class SidebarAiService {
 
     private static boolean isProcessStep(String id) {
         return isQuickProcessStep(id) || isEnrichProcessStep(id);
+    }
+
+    /**
+     * Every row owned by the initial two-stage generation. Follow-up rows
+     * (side-user-*, side-follow-*, side-reply-*) stay outside this set and are
+     * kept after a fresh regeneration.
+     */
+    private static boolean isSidebarGeneratedStep(String id) {
+        return isProcessStep(id) || "side-draft".equals(id) || "side-overview".equals(id);
     }
 
     private static boolean stepsEqual(AgentModels.Step a, AgentModels.Step b) {
@@ -2770,18 +2673,7 @@ final class SidebarAiService {
             }
             if (!added.isEmpty()) {
                 if (beforeOverview) {
-                    int insertAt = chat.steps.size();
-                    for (int i = 0; i < chat.steps.size(); i += 1) {
-                        AgentModels.Step s = chat.steps.get(i);
-                        if (s != null && "side-overview".equals(s.id)) {
-                            insertAt = i;
-                            break;
-                        }
-                    }
-                    for (AgentModels.Step step : added) {
-                        chat.steps.add(insertAt, step);
-                        insertAt += 1;
-                    }
+                    for (AgentModels.Step step : added) insertGeneratedStepLocked(chat.steps, step);
                 } else {
                     chat.steps.addAll(added);
                 }
@@ -2800,6 +2692,35 @@ final class SidebarAiService {
             store.saveFromSidebar(chat);
         }
         engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    /**
+     * Insert or update one generated row in its canonical place: before the
+     * final side-overview row (when present) and before every follow-up row, so
+     * regenerating the overview never reorders old conversational turns.
+     */
+    private static boolean insertGeneratedStepLocked(List<AgentModels.Step> steps, AgentModels.Step step) {
+        if (steps == null || step == null) return false;
+        for (int i = 0; i < steps.size(); i += 1) {
+            AgentModels.Step existing = steps.get(i);
+            if (existing != null && step.id != null && step.id.equals(existing.id)) {
+                if (stepsEqual(existing, step)) return false;
+                steps.set(i, step);
+                return true;
+            }
+        }
+        int insertAt = steps.size();
+        for (int i = 0; i < steps.size(); i += 1) {
+            AgentModels.Step existing = steps.get(i);
+            if (existing == null) continue;
+            String sid = existing.id == null ? "" : existing.id;
+            if ("side-overview".equals(sid) || !isSidebarGeneratedStep(sid)) {
+                insertAt = i;
+                break;
+            }
+        }
+        steps.add(insertAt, step);
+        return true;
     }
 
     private void appendConversationMessage(String bvid, AgentModels.Step step, String role) {
@@ -3046,7 +2967,22 @@ final class SidebarAiService {
         }
         persistBundle(bvid, updated);
         notifyListeners(bvid);
-        recordOverview(updated, stringValue(updated, "model"), null, null, 0L);
+        // The tool API only feeds the frontend bundle; conversation rows are
+        // written by the Agent loop itself. Keep the cached history snapshot in
+        // sync without rebuilding or reordering live steps.
+        String entryId = chatIdFor(bvid);
+        boolean snapshotChanged = false;
+        synchronized (store) {
+            AgentModels.Chat saved = store.get(entryId);
+            if (saved != null) {
+                if (saved.sidebarBundle == null || !saved.sidebarBundle.toString().equals(updated.toString())) {
+                    saved.sidebarBundle = cloneJson(updated);
+                    saved.updatedAt = System.currentTimeMillis() / 1000L;
+                    snapshotChanged = true;
+                }
+                if (snapshotChanged) store.saveFromSidebar(saved);
+            }
+        }
         return outcome;
     }
 
@@ -3067,6 +3003,7 @@ final class SidebarAiService {
     }
 
     private static boolean sidebarErrorRetryable(Throwable error) {
+        if (error instanceof AgentLlm.CancelledException) return false;
         String text = (error == null || error.getMessage() == null ? "" : error.getMessage()).toLowerCase(Locale.ROOT);
         if (text.contains("http 400") || text.contains("http 401") || text.contains("http 403")
             || text.contains("http 404") || text.contains("解析失败") || text.contains("密钥")
@@ -3086,15 +3023,44 @@ final class SidebarAiService {
         return "完成".equals(cleaned) || "已完成".equals(cleaned);
     }
 
-    private AgentModels.Ask askSidebarAgentWithRetry(ProviderStore.Config config, JSONArray messages, JSONArray tools) throws Exception {
+    /**
+     * Streaming model turn for the sidebar Agent loops with the desktop-style
+     * transient retry. Deltas go straight to {@code listener}; cancellation is
+     * wired through both the generation token's atomic flag and the active HTTP
+     * call handle so cancelActive() aborts a streaming response immediately.
+     */
+    private AgentModels.Ask askSidebarAgentWithRetry(ProviderStore.Config config, String bvid, long generation,
+                                                      JSONArray messages, JSONArray tools,
+                                                      AgentLlm.DeltaListener listener) throws Exception {
         Exception last = null;
         for (int attempt = 0; attempt < 3; attempt += 1) {
+            if (!generationCurrent(bvid, generation)) throw new AgentLlm.CancelledException("已取消");
+            AgentLlm.AskHandle handle = new AgentLlm.AskHandle();
+            synchronized (lock) {
+                if (!generationCurrent(bvid, generation)) throw new AgentLlm.CancelledException("已取消");
+                activeAskHandles.put(generation, handle);
+            }
             try {
-                return AgentLlm.get().askRaw(config, messages, tools, 16000, 0.3d);
+                return AgentLlm.get().askRawStreaming(config, messages, tools, 16000, 0.3d, listener,
+                    cancelFlagFor(generation), handle);
+            } catch (AgentLlm.CancelledException error) {
+                throw error;
             } catch (Exception error) {
                 last = error;
-                if (attempt >= 2 || !sidebarErrorRetryable(error)) throw error;
-                Thread.sleep(800L * (attempt + 1));
+                if (!generationCurrent(bvid, generation)) throw new AgentLlm.CancelledException("已取消");
+                if (error instanceof AgentLlm.CancelledException || attempt >= 2 || !sidebarErrorRetryable(error)) {
+                    throw error;
+                }
+                try {
+                    Thread.sleep(800L * (attempt + 1));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new AgentLlm.CancelledException("已取消");
+                }
+            } finally {
+                synchronized (lock) {
+                    if (activeAskHandles.get(generation) == handle) activeAskHandles.remove(generation);
+                }
             }
         }
         throw last == null ? new Exception("模型调用失败") : last;
@@ -3256,13 +3222,45 @@ final class SidebarAiService {
         }
     }
 
+    /**
+     * Live-update one running thinking row while model text streams in. The
+     * durable copy is written when the model turn completes (upsertProcessSteps),
+     * so SSE deltas stay cheap and do not rewrite chats.json or spam history
+     * reloads; the in-memory chat is the same object snapshot()/FishView read.
+     */
+    private void updateRunningThinkingLive(String bvid, String thinkId, String thinking, String detail) {
+        String entryId = chatIdFor(bvid);
+        boolean changed = false;
+        synchronized (store) {
+            AgentModels.Chat chat = store.get(entryId);
+            if (chat == null) return;
+            for (int i = 0; i < chat.steps.size(); i += 1) {
+                AgentModels.Step step = chat.steps.get(i);
+                if (step == null || !thinkId.equals(step.id)) continue;
+                if (!"running".equals(step.state)) return;
+                String nextThinking = clip(thinking == null ? "" : thinking, 12000);
+                String nextDetail = clip(detail == null ? "" : detail, 180);
+                if (nextThinking.equals(step.thinking) && nextDetail.equals(step.detail)) return;
+                AgentModels.Step copy = step.copy();
+                copy.thinking = nextThinking;
+                copy.detail = nextDetail;
+                chat.steps.set(i, copy);
+                changed = true;
+                break;
+            }
+        }
+        if (changed) engine.notifySidebarLiveChanged(entryId);
+    }
+
     private TurnResult runAgentTurns(ProviderStore.Config config, OpenedVideo opened, String bvid, long generation,
                                      JSONArray messages, JSONArray tools, String stepPrefix, String runTag,
-                                     int turnOffset, int maxTurns, boolean beforeOverview,
+                                     int turnOffset, int maxTurns, SidebarStage stage,
                                      AgentModels.ToolState[] stateHolder) {
         TurnResult result = new TurnResult();
         List<String[]> watchSeen = new ArrayList<>();
         String model = modelLabel(config);
+        boolean initialStage = stage != SidebarStage.Followup;
+        boolean beforeOverview = initialStage;
         while (result.turns < maxTurns) {
             if (!generationCurrent(bvid, generation)) return result;
             int round = turnOffset + result.turns + 1;
@@ -3279,10 +3277,37 @@ final class SidebarAiService {
             runningThink.tool = "deepseek";
             upsertProcessSteps(bvid, Collections.singletonList(runningThink), null, beforeOverview);
             long callStarted = System.currentTimeMillis();
+            final StringBuilder liveReasoning = new StringBuilder();
+            final StringBuilder liveContent = new StringBuilder();
+            final long[] lastFlush = new long[]{callStarted};
+            final String liveThinkId = thinkId;
+            AgentLlm.DeltaListener delta = new AgentLlm.DeltaListener() {
+                @Override
+                public void onDelta(String reasoningDelta, String contentDelta) {
+                    if (reasoningDelta != null && !reasoningDelta.isEmpty()) liveReasoning.append(reasoningDelta);
+                    if (contentDelta != null && !contentDelta.isEmpty()) liveContent.append(contentDelta);
+                    if (!generationCurrent(bvid, generation)) return;
+                    long now = System.currentTimeMillis();
+                    if (now - lastFlush[0] < 60L) return;
+                    lastFlush[0] = now;
+                    StringBuilder thinking = new StringBuilder(liveReasoning);
+                    if (liveContent.length() > 0) {
+                        if (thinking.length() > 0) thinking.append("\n\n");
+                        thinking.append(liveContent);
+                    }
+                    String latest = contentDelta != null && !contentDelta.trim().isEmpty()
+                        ? liveContent.toString() : liveReasoning.toString();
+                    updateRunningThinkingLive(bvid, liveThinkId, thinking.toString(),
+                        clip(collapseWs(latest), 180));
+                }
+            };
             AgentModels.Ask asked;
             try {
-                asked = askSidebarAgentWithRetry(config, messages, tools);
+                asked = askSidebarAgentWithRetry(config, bvid, generation, messages, tools, delta);
             } catch (Throwable error) {
+                // A cancelled / superseded generation is settled by cancelActive()
+                // or the newer loop; never overwrite its rows with a stale failure.
+                if (!generationCurrent(bvid, generation)) return result;
                 AgentModels.Step failed = new AgentModels.Step();
                 failed.id = thinkId;
                 failed.at = System.currentTimeMillis();
@@ -3628,7 +3653,6 @@ final class SidebarAiService {
                 } catch (Throwable ignored) {
                 }
             }
-            boolean roundHasCoreMutations = false;
             boolean hasClips = false;
             boolean hasInsight = false;
             boolean hasOverviewMutation = false;
@@ -3639,8 +3663,15 @@ final class SidebarAiService {
                     hasOverviewMutation = true;
                 }
             }
-            roundHasCoreMutations = hasClips && hasInsight && hasOverviewMutation;
-            if (beforeOverview && roundAllOk && (sidebarContentMarksDone(asked.content) || roundHasCoreMutations)) {
+            boolean earlyDone;
+            if (stage == SidebarStage.Draft) {
+                earlyDone = hasOverviewMutation && hasClips;
+            } else if (stage == SidebarStage.Final) {
+                earlyDone = hasOverviewMutation && hasClips && hasInsight;
+            } else {
+                earlyDone = false;
+            }
+            if (initialStage && roundAllOk && (sidebarContentMarksDone(asked.content) || earlyDone)) {
                 String content = asked.content == null ? "" : asked.content.trim();
                 result.lastContent = content.isEmpty() ? "完成" : content;
                 result.stopped = true;
@@ -3662,30 +3693,69 @@ final class SidebarAiService {
 
     // ------------------------------------------------------------ background loops
 
-    private void startEnrichTask(String bvid, OpenedVideo opened, long generation, ProviderStore.Config config, String peaksText) {
+    private void startEnrichTask(final String bvid, final long generation, final ProviderStore.Config config) {
         try {
             workers.execute(new Runnable() {
                 @Override
                 public void run() {
                     try {
-                        enrichLoop(bvid, opened, generation, config, peaksText);
+                        if (!generationCurrent(bvid, generation)) return;
+                        OpenedVideo opened;
+                        try {
+                            opened = openedOrOpen(bvid);
+                        } catch (Throwable error) {
+                            failGeneration(bvid, generation,
+                                "读取视频信息失败：" + AgentEngine.messageOf(error) + "；请点「重新分析」重试。", "enrich");
+                            return;
+                        }
+                        enrichLoop(bvid, opened, generation, config, null);
+                    } catch (Throwable error) {
+                        if (generationCurrent(bvid, generation)) {
+                            failGeneration(bvid, generation,
+                                "AI 陪看生成失败：" + AgentEngine.messageOf(error) + "；请点「重新分析」重试。", "enrich");
+                        }
                     } finally {
                         releaseEnrichment(bvid, generation);
                     }
                 }
             });
         } catch (Throwable error) {
-            setPhase(bvid, generation, "ready");
+            failGeneration(bvid, generation,
+                "AI 陪看生成失败：" + AgentEngine.messageOf(error) + "；请点「重新分析」重试。", "enrich");
             releaseEnrichment(bvid, generation);
         }
     }
 
+    /**
+     * Resume the finalize stage of an unfinished conversation whose draft had
+     * already written overview/clips into the bundle.
+     */
     private void enrichLoop(String bvid, OpenedVideo opened, long generation, ProviderStore.Config config, String peaksText) {
         JSONObject bundle = setPhase(bvid, generation, "enriching");
         if (bundle == null) return;
+        if (!generationCurrent(bvid, generation)) return;
+        // Resuming after a killed process: no prior loop owns the old rows now.
+        settleRunningRows(bvid, "上次运行已中断");
+        markLiveState(bvid, "running", "AI 陪看 · 正在定稿…");
         if (peaksText == null) peaksText = peaksFor(opened).text;
+        if (!generationCurrent(bvid, generation)) return;
+        runFinalStage(opened, bvid, generation, config, bundle, peaksText);
+        if (!generationCurrent(bvid, generation)) return;
+        drainPendingFollowups(opened, bvid, generation, config);
+    }
+
+    /**
+     * Run the finalize Agent stage on the live enriching bundle, then settle the
+     * bundle to ready with warning/assistant row/note and token accounting. Used
+     * both right after the draft stage and when resuming an unfinished enriching.
+     */
+    private void runFinalStage(OpenedVideo opened, String bvid, long generation, ProviderStore.Config config,
+                               JSONObject bundle, String peaksText) {
+        if (bundle == null || !generationCurrent(bvid, generation)) return;
+        String entryId = chatIdFor(bvid);
+        String draftText = clip(overviewText(bundle), 12000);
         JSONArray tools = agentToolDefinitions();
-        String enrichInput = enrichInput(opened, bundle, peaksText);
+        String enrichInput = enrichInput(opened, bundle, peaksText == null ? "" : peaksText);
         long now = System.currentTimeMillis();
         AgentModels.Step prompt = promptStepEnrich(enrichInput, now);
         upsertProcessSteps(bvid, Collections.singletonList(prompt), null, true);
@@ -3695,9 +3765,9 @@ final class SidebarAiService {
         } catch (Throwable ignored) {
         }
         String runTag = generation + "-" + now;
-        AgentModels.ToolState[] stateHolder = new AgentModels.ToolState[]{sidebarAgentState(opened, "enrich-" + runTag)};
+        AgentModels.ToolState[] stateHolder = new AgentModels.ToolState[]{sidebarAgentState(opened, "final-" + runTag)};
         TurnResult result = runAgentTurns(config, opened, bvid, generation, messages, tools,
-            "side-enrich", runTag, 0, SIDEBAR_AGENT_MAX_TURNS, true, stateHolder);
+            "side-enrich", runTag, 0, SIDEBAR_AGENT_MAX_TURNS, SidebarStage.Final, stateHolder);
         if (!generationCurrent(bvid, generation)) return;
         String warning = null;
         if (!result.mutated) {
@@ -3720,10 +3790,481 @@ final class SidebarAiService {
         }
         setAgentWarning(bvid, generation, warning);
         JSONObject updated = setPhase(bvid, generation, "ready");
-        if (updated != null) {
-            persistBundle(bvid, updated);
-            recordOverview(updated, modelLabel(config), null, null, 0L);
+        if (updated == null) return;
+        persistBundle(bvid, updated);
+        String model = stringValue(updated, "model").trim();
+        if (model.isEmpty()) model = modelLabel(config);
+        String finalText = clip(overviewText(updated), 12000);
+        boolean includeFinal = result.mutated || !finalText.trim().equals(draftText.trim());
+        boolean warningSaved = warning != null;
+        synchronized (store) {
+            AgentModels.Chat saved = store.get(entryId);
+            if (saved != null) {
+                long enrichMs = 0L;
+                long enrichTokens = 0L;
+                for (AgentModels.Step step : saved.steps) {
+                    if (step != null && "thinking".equals(step.kind) && step.id != null && step.id.startsWith("side-enrich-")) {
+                        enrichMs += step.ms;
+                        enrichTokens += step.tokens;
+                    }
+                }
+                if (includeFinal) {
+                    AgentModels.Step step = new AgentModels.Step();
+                    step.id = "side-overview";
+                    step.at = System.currentTimeMillis();
+                    step.kind = "assistant";
+                    step.title = "Agent 定稿";
+                    step.state = "ok";
+                    step.detail = clip(collapseWs(finalText), 180);
+                    step.thinking = finalText;
+                    step.tool = "assistant";
+                    step.ms = enrichMs;
+                    step.tokens = enrichTokens;
+                    insertGeneratedStepLocked(saved.steps, step);
+                    insertAssistantMessageBeforeFollowups(saved.messages, finalText);
+                }
+                if (!model.trim().isEmpty()) saved.model = model;
+                saved.systemPrompt = "";
+                saved.state = "idle";
+                saved.note = warningSaved ? "AI 陪看 · 部分完成" : "AI 陪看 · 速览";
+                saved.sidebarBundle = cloneJson(updated);
+                saved.updatedAt = System.currentTimeMillis() / 1000L;
+                store.saveFromSidebar(saved);
+            }
         }
+        engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    // ------------------------------------------------------------ generation conversation
+
+    private void settleRunningRows(String bvid, String detail) {
+        String entryId = chatIdFor(bvid);
+        boolean changed = false;
+        synchronized (store) {
+            AgentModels.Chat saved = store.get(entryId);
+            if (saved == null) return;
+            for (int i = 0; i < saved.steps.size(); i += 1) {
+                AgentModels.Step step = saved.steps.get(i);
+                if (step != null && "running".equals(step.state)) {
+                    AgentModels.Step copy = step.copy();
+                    copy.state = "skipped";
+                    if (detail != null && !detail.isEmpty()
+                        && ("等待工具返回…".equals(copy.detail) || copy.detail.trim().isEmpty())) {
+                        copy.detail = detail;
+                    }
+                    saved.steps.set(i, copy);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                saved.updatedAt = System.currentTimeMillis() / 1000L;
+                store.saveFromSidebar(saved);
+            }
+        }
+        if (changed) engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    private void markLiveState(String bvid, String state, String note) {
+        String entryId = chatIdFor(bvid);
+        boolean changed = false;
+        synchronized (store) {
+            AgentModels.Chat saved = store.get(entryId);
+            if (saved == null) return;
+            String nextState = state == null ? "idle" : state;
+            String nextNote = note == null ? "" : note;
+            if (!nextState.equals(saved.state) || !nextNote.equals(saved.note)) {
+                saved.state = nextState;
+                saved.note = nextNote;
+                saved.updatedAt = System.currentTimeMillis() / 1000L;
+                changed = true;
+                store.saveFromSidebar(saved);
+            }
+        }
+        if (changed) engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    /**
+     * Settle a sidebar conversation back to idle when a loop ended without a
+     * final overview refresh. An idle note produced by applySidebarOverview
+     * (such as the Q&A turn count) is kept.
+     */
+    private void ensureIdle(String bvid, String fallbackNote) {
+        String entryId = chatIdFor(bvid);
+        boolean changed = false;
+        synchronized (store) {
+            AgentModels.Chat saved = store.get(entryId);
+            if (saved == null) return;
+            if ("idle".equals(saved.state) && saved.note != null && !saved.note.trim().isEmpty()) return;
+            saved.state = "idle";
+            saved.note = fallbackNote == null ? "AI 陪看 · 速览" : fallbackNote;
+            saved.updatedAt = System.currentTimeMillis() / 1000L;
+            changed = true;
+            store.saveFromSidebar(saved);
+        }
+        if (changed) engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    private static JSONObject placeholderBundle(String bvid, String model, long revision) {
+        JSONObject bundle = new JSONObject();
+        try {
+            bundle.put("bvid", bvid == null ? "" : bvid);
+            bundle.put("title", "");
+            bundle.put("up_name", "");
+            bundle.put("cover", "");
+            bundle.put("duration_s", 0L);
+            bundle.put("tname", "");
+            bundle.put("generated_at", System.currentTimeMillis() / 1000L);
+            bundle.put("model", model == null ? "" : model);
+            bundle.put("revision", Math.max(1L, revision));
+            bundle.put("phase", "draft");
+            bundle.put("overview", new JSONArray());
+            bundle.put("clips", new JSONArray());
+            bundle.put("clips_mode", SIDEBAR_CLIPS_MODE_CHAPTERS);
+            bundle.put("insights", normalizeInsights(null));
+            bundle.put("summary", "");
+            bundle.put("highlights", new JSONArray());
+            bundle.put("tags", new JSONArray());
+            bundle.put("recommendations", new JSONArray());
+            JSONObject evidence = new JSONObject();
+            evidence.put("subtitle_cues", 0);
+            evidence.put("danmaku_peaks", 0);
+            bundle.put("evidence", evidence);
+        } catch (Throwable ignored) {
+        }
+        return bundle;
+    }
+
+    /**
+     * Update the placeholder bundle with video metadata and open-video material
+     * counts once the background read finishes. Visible content fields stay
+     * empty: only mutation tools may fill overview/clips/insights.
+     */
+    private JSONObject updateGenerationMeta(String bvid, long generation, OpenedVideo opened, JSONArray peakItems) {
+        if (!generationCurrent(bvid, generation)) return null;
+        JSONObject snapshot;
+        synchronized (lock) {
+            if (!generationCurrent(bvid, generation)) return null;
+            JSONObject bundle = bundles.get(bvid);
+            if (bundle == null) return null;
+            try {
+                bundle.put("title", opened.title == null ? "" : opened.title);
+                bundle.put("up_name", opened.upName == null ? "" : opened.upName);
+                bundle.put("cover", opened.cover == null ? "" : opened.cover);
+                bundle.put("duration_s", opened.durationS);
+                bundle.put("tname", opened.tname == null ? "" : opened.tname);
+                JSONArray tags;
+                try {
+                    tags = new JSONArray(cleanTags(null, opened.tname));
+                } catch (Throwable ignored) {
+                    tags = new JSONArray();
+                }
+                bundle.put("tags", tags);
+                JSONObject evidence = new JSONObject();
+                evidence.put("subtitle_cues", opened.cues.size());
+                evidence.put("danmaku_peaks", peakItems == null ? 0 : peakItems.length());
+                bundle.put("evidence", evidence);
+                bundle.put("generated_at", System.currentTimeMillis() / 1000L);
+                bundle.put("revision", bundle.optLong("revision", 1L) + 1L);
+            } catch (Throwable ignored) {
+            }
+            snapshot = cloneJson(bundle);
+        }
+        persistBundle(bvid, snapshot);
+        notifyListeners(bvid);
+        String entryId = chatIdFor(bvid);
+        String nextTitle = chatTitle(opened.title);
+        synchronized (store) {
+            AgentModels.Chat saved = store.get(entryId);
+            if (saved != null) {
+                saved.title = nextTitle;
+                saved.openedBvid = opened.bvid == null || opened.bvid.trim().isEmpty() ? bvid : opened.bvid;
+                saved.openedTitle = opened.title == null ? "" : opened.title;
+                saved.systemPrompt = "";
+                saved.sidebarBundle = cloneJson(snapshot);
+                saved.updatedAt = System.currentTimeMillis() / 1000L;
+                store.saveFromSidebar(saved);
+            }
+        }
+        engine.notifySidebarHistoryChanged(entryId);
+        return snapshot;
+    }
+
+    private JSONObject failBundle(String bvid, long generation, String warning) {
+        if (!generationCurrent(bvid, generation)) return null;
+        JSONObject snapshot;
+        synchronized (lock) {
+            if (!generationCurrent(bvid, generation)) return null;
+            JSONObject bundle = bundles.get(bvid);
+            if (bundle == null) return null;
+            if ("ready".equals(stringValue(bundle, "phase").trim())) return null;
+            try {
+                bundle.put("phase", "ready");
+                bundle.put("agent_warning", warning == null ? "" : warning);
+                bundle.put("revision", bundle.optLong("revision", 1L) + 1L);
+            } catch (Throwable ignored) {
+            }
+            snapshot = cloneJson(bundle);
+        }
+        persistBundle(bvid, snapshot);
+        notifyListeners(bvid);
+        return snapshot;
+    }
+
+    /**
+     * Fail one generation without hanging running rows: bundle becomes ready
+     * with an agent_warning, running steps turn failed, a system-check warning
+     * row is inserted and the conversation settles to idle.
+     */
+    private void failGeneration(String bvid, long generation, String warning, String runTag) {
+        JSONObject updated = failBundle(bvid, generation, warning);
+        if (updated == null) return;
+        String entryId = chatIdFor(bvid);
+        String warningText = warning == null ? "" : warning;
+        String stepId = "side-enrich-warning-" + (runTag == null || runTag.isEmpty() ? "error" : runTag);
+        synchronized (store) {
+            AgentModels.Chat saved = store.get(entryId);
+            if (saved != null) {
+                for (int i = 0; i < saved.steps.size(); i += 1) {
+                    AgentModels.Step step = saved.steps.get(i);
+                    if (step != null && "running".equals(step.state)) {
+                        AgentModels.Step copy = step.copy();
+                        copy.state = "failed";
+                        saved.steps.set(i, copy);
+                    }
+                }
+                AgentModels.Step step = new AgentModels.Step();
+                step.id = stepId;
+                step.at = System.currentTimeMillis();
+                step.kind = "thinking";
+                step.title = "未完成";
+                step.meta = "系统检查";
+                step.state = "failed";
+                step.detail = warningText;
+                step.thinking = warningText;
+                step.tool = "system";
+                insertGeneratedStepLocked(saved.steps, step);
+                saved.sidebarBundle = cloneJson(updated);
+                saved.systemPrompt = "";
+                saved.state = "idle";
+                saved.note = "AI 陪看 · 未完成";
+                saved.updatedAt = System.currentTimeMillis() / 1000L;
+                store.saveFromSidebar(saved);
+            }
+        }
+        engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    private static void insertAssistantMessageBeforeFollowups(JSONArray messages, String content) {
+        if (messages == null) return;
+        try {
+            JSONObject assistant = new JSONObject().put("role", "assistant").put("content", content == null ? "" : content);
+            int insertAt = messages.length();
+            for (int i = 0; i < messages.length(); i += 1) {
+                JSONObject message = messages.optJSONObject(i);
+                if (message != null && "user".equals(message.optString("role", ""))) {
+                    insertAt = i;
+                    break;
+                }
+            }
+            JSONArray rebuilt = new JSONArray();
+            for (int i = 0; i < insertAt; i += 1) rebuilt.put(messages.opt(i));
+            rebuilt.put(assistant);
+            for (int i = insertAt; i < messages.length(); i += 1) rebuilt.put(messages.opt(i));
+            while (messages.length() > 0) messages.remove(messages.length() - 1);
+            for (int i = 0; i < rebuilt.length(); i += 1) messages.put(rebuilt.opt(i));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Create (or reset) the `sidebar-<bvid>` conversation and its empty
+     * placeholder bundle synchronously so the Agent page can focus the new
+     * conversation before any network or model request starts. Old follow-up
+     * rows/messages are preserved after the regenerated two-stage transcript.
+     */
+    private JSONObject beginConversation(String bvid, ProviderStore.Config config, long previousRevision) {
+        String entryId = chatIdFor(bvid);
+        String model = modelLabel(config);
+        long nowMs = System.currentTimeMillis();
+        JSONObject bundle;
+        synchronized (store) {
+            AgentModels.Chat previous = store.get(entryId);
+            long previousBundleRevision = 0L;
+            if (previous != null && previous.sidebarBundle != null) {
+                previousBundleRevision = previous.sidebarBundle.optLong("revision", 0L);
+            }
+            long revision = Math.max(previousRevision, previousBundleRevision) + 1L;
+            bundle = placeholderBundle(bvid, model, revision);
+            List<AgentModels.Step> restSteps = new ArrayList<>();
+            if (previous != null && previous.steps != null) {
+                for (AgentModels.Step step : previous.steps) {
+                    if (step == null) continue;
+                    String sid = step.id == null ? "" : step.id;
+                    if (!isSidebarGeneratedStep(sid)) restSteps.add(step.copy());
+                }
+            }
+            JSONArray restMessages = new JSONArray();
+            if (previous != null && previous.messages != null) {
+                boolean seenUser = false;
+                for (int i = 0; i < previous.messages.length(); i += 1) {
+                    Object raw = previous.messages.opt(i);
+                    if (!(raw instanceof JSONObject)) continue;
+                    JSONObject message = (JSONObject) raw;
+                    String role = message.optString("role", "");
+                    if (!seenUser && !"user".equals(role)) continue;
+                    seenUser = true;
+                    if ("system".equals(role)) continue;
+                    try {
+                        restMessages.put(new JSONObject(message.toString()));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            AgentModels.Chat saved = previous != null ? previous : newSidebarChat(bvid, "", model, nowMs);
+            saved.id = entryId;
+            if (saved.title == null || saved.title.trim().isEmpty()) saved.title = chatTitle("");
+            OpenedVideo cachedOpened = openedGet(bvid);
+            if (cachedOpened != null && cachedOpened.title != null && !cachedOpened.title.trim().isEmpty()
+                && (saved.openedTitle == null || saved.openedTitle.trim().isEmpty())) {
+                saved.title = chatTitle(cachedOpened.title);
+                saved.openedTitle = cachedOpened.title;
+            }
+            if (saved.openedBvid == null || saved.openedBvid.trim().isEmpty()) saved.openedBvid = bvid;
+            if (saved.openedTitle == null) saved.openedTitle = "";
+            if (previous == null && model != null && !model.isEmpty()) saved.model = model;
+            saved.systemPrompt = "";
+            List<AgentModels.Step> newSteps = new ArrayList<>();
+            newSteps.add(promptStepQuickPreparing(nowMs));
+            newSteps.addAll(restSteps);
+            saved.steps = newSteps;
+            saved.messages = restMessages;
+            saved.state = "running";
+            saved.note = "AI 陪看 · 正在准备当前视频…";
+            saved.updatedAt = nowMs / 1000L;
+            saved.sidebarBundle = cloneJson(bundle);
+            store.saveFromSidebar(saved);
+        }
+        return bundle;
+    }
+
+    private void focusSidebarConversation(String bvid) {
+        if (engine == null) return;
+        String entryId = chatIdFor(bvid);
+        engine.focusSidebarChat(entryId);
+        engine.notifySidebarHistoryChanged(entryId);
+    }
+
+    private void startGenerationTask(final String bvid, final long generation, final ProviderStore.Config config) {
+        try {
+            workers.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        generationLoop(bvid, generation, config);
+                    } catch (Throwable error) {
+                        if (generationCurrent(bvid, generation)) {
+                            failGeneration(bvid, generation,
+                                "AI 陪看生成失败：" + AgentEngine.messageOf(error) + "；请点「重新分析」重试。", "error");
+                        }
+                    } finally {
+                        releaseEnrichment(bvid, generation);
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            failGeneration(bvid, generation,
+                "AI 陪看生成失败：" + AgentEngine.messageOf(error) + "；请点「重新分析」重试。", "start");
+            releaseEnrichment(bvid, generation);
+        }
+    }
+
+    /**
+     * Background two-stage Agent conversation for one video. Every row and
+     * every sidebar content change is produced inside this conversation:
+     * 1) the draft stage writes overview + rough full-video clips through
+     *    `overview_add` / `clips_set` tools,
+     * 2) after the `Agent 初稿` assistant row, the finalize stage uses the full
+     *    tool set and rewrites the complete sidebar through tools.
+     */
+    private void generationLoop(String bvid, long generation, ProviderStore.Config config) {
+        if (!generationCurrent(bvid, generation)) return;
+        String entryId = chatIdFor(bvid);
+        OpenedVideo opened;
+        try {
+            opened = openedOrOpen(bvid);
+        } catch (Throwable error) {
+            failGeneration(bvid, generation,
+                "读取视频信息失败：" + AgentEngine.messageOf(error) + "；请点「重新分析」重试。", "open");
+            return;
+        }
+        if (!generationCurrent(bvid, generation)) return;
+        PeaksResult peaks = peaksFor(opened);
+        if (!generationCurrent(bvid, generation)) return;
+        if (updateGenerationMeta(bvid, generation, opened, peaks.items) == null) return;
+        String draftPrompt = quickPrompt(opened, peaks.text);
+        long now = System.currentTimeMillis();
+        AgentModels.Step quickPromptStep = promptStepQuick(draftPrompt, now);
+        upsertProcessSteps(bvid, Collections.singletonList(quickPromptStep), null, true);
+        JSONArray tools = agentToolDefinitions();
+        JSONArray messages = new JSONArray();
+        try {
+            messages.put(new JSONObject().put("role", "user").put("content", draftPrompt));
+        } catch (Throwable ignored) {
+        }
+        String draftTag = generation + "-" + now;
+        AgentModels.ToolState[] draftState = new AgentModels.ToolState[]{sidebarAgentState(opened, "draft-" + draftTag)};
+        TurnResult draftResult = runAgentTurns(config, opened, bvid, generation, messages, tools,
+            "side-draft", draftTag, 0, SIDEBAR_AGENT_MAX_TURNS, SidebarStage.Draft, draftState);
+        if (!generationCurrent(bvid, generation)) return;
+        JSONObject bundle = bundleGetInternal(bvid);
+        if (bundle == null) bundle = placeholderBundle(bvid, modelLabel(config), 1L);
+        JSONArray overview = bundle.optJSONArray("overview");
+        boolean hasOverview = overview != null && overview.length() > 0;
+        if (!hasOverview || !draftResult.mutated) {
+            String warning = !draftResult.stopped
+                ? "初稿生成未正常完成（模型调用失败或达到轮次上限），当前没有写入速览；请点「重新分析」重试。"
+                : "初稿没有通过工具写入速览与分段，当前结果不完整；请点「重新分析」重试。";
+            failGeneration(bvid, generation, warning, "draft-" + draftTag);
+            return;
+        }
+        // Assistant row "Agent 初稿" rendered from the bundle overview/clips.
+        final String draftText = clip(overviewText(bundle), 12000);
+        synchronized (store) {
+            AgentModels.Chat saved = store.get(entryId);
+            if (saved != null) {
+                long draftMs = 0L;
+                long draftTokens = 0L;
+                for (AgentModels.Step step : saved.steps) {
+                    if (step != null && "thinking".equals(step.kind) && step.id != null && step.id.startsWith("side-draft-")) {
+                        draftMs += step.ms;
+                        draftTokens += step.tokens;
+                    }
+                }
+                AgentModels.Step draftStep = new AgentModels.Step();
+                draftStep.id = "side-draft";
+                draftStep.at = System.currentTimeMillis();
+                draftStep.kind = "assistant";
+                draftStep.title = "Agent 初稿";
+                draftStep.state = "ok";
+                draftStep.detail = clip(collapseWs(draftText), 180);
+                draftStep.thinking = draftText;
+                draftStep.tool = "assistant";
+                draftStep.ms = draftMs;
+                draftStep.tokens = draftTokens;
+                insertGeneratedStepLocked(saved.steps, draftStep);
+                insertAssistantMessageBeforeFollowups(saved.messages, draftText);
+                saved.systemPrompt = "";
+                saved.updatedAt = System.currentTimeMillis() / 1000L;
+                store.saveFromSidebar(saved);
+            }
+        }
+        engine.notifySidebarHistoryChanged(entryId);
+        JSONObject enriching = setPhase(bvid, generation, "enriching");
+        if (enriching == null || !generationCurrent(bvid, generation)) return;
+        markLiveState(bvid, "running", "AI 陪看 · 正在定稿…");
+        if (peaks.text == null) peaks = peaksFor(opened);
+        runFinalStage(opened, bvid, generation, config, enriching, peaks.text);
+        if (!generationCurrent(bvid, generation)) return;
         drainPendingFollowups(opened, bvid, generation, config);
     }
 
@@ -3738,6 +4279,8 @@ final class SidebarAiService {
                 if (text.isEmpty()) continue;
                 JSONObject bundle = setPhase(bvid, generation, "enriching");
                 if (bundle == null) return;
+                if (!generationCurrent(bvid, generation)) return;
+                markLiveState(bvid, "running", "AI 陪看 · 正在处理补充…");
                 JSONArray tools = agentToolDefinitions();
                 String followInput = followupInput(opened, bundle, text);
                 long now = System.currentTimeMillis();
@@ -3751,7 +4294,7 @@ final class SidebarAiService {
                 }
                 AgentModels.ToolState[] stateHolder = new AgentModels.ToolState[]{sidebarAgentState(opened, "follow-" + followTag)};
                 TurnResult result = runAgentTurns(config, opened, bvid, generation, messages, tools,
-                    "side-follow", followTag, 0, SIDEBAR_FOLLOWUP_MAX_TURNS, false, stateHolder);
+                    "side-follow", followTag, 0, SIDEBAR_FOLLOWUP_MAX_TURNS, SidebarStage.Followup, stateHolder);
                 if (!generationCurrent(bvid, generation)) return;
                 String trimmed = result.lastContent == null ? "" : result.lastContent.trim();
                 String replyText;
@@ -3778,6 +4321,7 @@ final class SidebarAiService {
                     persistBundle(bvid, updated);
                     recordOverview(updated, modelLabel(config), null, null, 0L);
                 }
+                ensureIdle(bvid, "AI 陪看 · 速览");
             }
         }
     }
@@ -3854,28 +4398,58 @@ final class SidebarAiService {
         }
     }
 
+    /**
+     * Cached-bundle fast path shared by analyze(): a ready bundle only focuses
+     * the existing conversation (no model call); an active loop returns cached;
+     * an unfinished enriching stage with overview resumes the finalize stage;
+     * a stale draft returns null so the caller restarts it as a fresh generation.
+     */
+    private JSONObject tryResumeOrFocusCached(String id, ProviderStore.Config config) {
+        JSONObject cached = cachedBundle(id);
+        if (cached == null) return null;
+        String phase = stringValue(cached, "phase").trim();
+        if (phase.isEmpty()) phase = "ready";
+        if ("ready".equals(phase)) {
+            String model = stringValue(cached, "model");
+            if (model.isEmpty()) model = modelLabel(config);
+            recordOverview(cached, model, null, null, 0L);
+            focusSidebarConversation(id);
+            return cached;
+        }
+        if (isLoopActive(id)) {
+            focusSidebarConversation(id);
+            return cached;
+        }
+        if ("enriching".equals(phase) && !overviewText(cached).trim().isEmpty()) {
+            Long generation = claimResumedEnrichment(id);
+            if (generation != null) startEnrichTask(id, generation, config);
+            focusSidebarConversation(id);
+            return cached;
+        }
+        return null;
+    }
+
+    /**
+     * Start (or resume/focus) the conversation behind the AI sidebar when a
+     * video is opened. A fresh video returns immediately after creating the
+     * `sidebar-<bvid>` conversation, focusing it in the Agent page and spawning
+     * the background generation loop; the sidebar only ever shows what Agent
+     * tool calls have written into the frontend bundle.
+     */
     JSONObject analyze(String bvid, boolean force) throws Exception {
-        String id = bvid == null ? "" : bvid.trim();
+        final String id = bvid == null ? "" : bvid.trim();
         if (id.isEmpty()) throw new Exception("缺少视频 bvid");
         ProviderStore.Config config = requireConfig();
+        if (!force) {
+            JSONObject resumed = tryResumeOrFocusCached(id, config);
+            if (resumed != null) return resumed;
+        }
         boolean acquired = false;
         while (true) {
             synchronized (analyzeLock) {
                 if (!force && !analyzeInflight.contains(id)) {
-                    JSONObject cached = cachedBundle(id);
-                    if (cached != null) {
-                        String phase = stringValue(cached, "phase");
-                        if ("draft".equals(phase) || "enriching".equals(phase)) {
-                            Long generation = claimResumedEnrichment(id);
-                            if (generation != null) {
-                                resumeEnrichTask(id, generation, config, null);
-                            }
-                        }
-                        String model = stringValue(cached, "model");
-                        if (model.isEmpty()) model = modelLabel(config);
-                        recordOverview(cached, model, null, null, 0L);
-                        return cached;
-                    }
+                    JSONObject resumed = tryResumeOrFocusCached(id, config);
+                    if (resumed != null) return resumed;
                 }
                 if (!analyzeInflight.contains(id)) {
                     analyzeInflight.add(id);
@@ -3886,33 +4460,29 @@ final class SidebarAiService {
             Thread.sleep(150L);
         }
         try {
+            // Re-check under the start lock: another caller may have created or
+            // resumed the conversation while this call waited.
+            if (!force) {
+                JSONObject resumed = tryResumeOrFocusCached(id, config);
+                if (resumed != null) return resumed;
+            }
+            JSONObject livePrev = bundleGetInternal(id);
+            long previousRevision = livePrev == null ? 0L : livePrev.optLong("revision", 0L);
             if (force) forgetBundle(id);
             long generation = nextGeneration(id);
-            long openedStarted = System.currentTimeMillis();
-            OpenedVideo opened = openedOrOpen(id);
-            long openedMs = Math.max(0L, System.currentTimeMillis() - openedStarted);
-            if (!generationCurrent(id, generation)) throw new Exception("AI 陪看分析已取消");
-            long gatherStarted = System.currentTimeMillis();
-            PeaksResult peaks = peaksFor(opened);
-            long gatherMs = Math.max(0L, System.currentTimeMillis() - gatherStarted);
-            if (!generationCurrent(id, generation)) throw new Exception("AI 陪看分析已取消");
-            JSONArray recommendations = new JSONArray();
-            String draftPrompt = quickPrompt(opened, peaks.text);
-            JSONArray messages = new JSONArray();
-            messages.put(new JSONObject().put("role", "user").put("content", draftPrompt));
-            long started = System.currentTimeMillis();
-            AgentModels.Ask asked = AgentLlm.get().askRaw(config, messages, null, 4000, 0.3d, true);
-            if (asked.content == null || asked.content.trim().isEmpty()) throw new Exception("模型返回了空内容");
-            if (!generationCurrent(id, generation)) throw new Exception("AI 陪看分析已取消");
-            long elapsedMs = Math.max(0L, System.currentTimeMillis() - started);
-            JSONObject bundle = quickBundle(opened, asked.content, peaks.items, recommendations, modelLabel(config));
-            bundlePut(id, bundle);
-            long atMs = System.currentTimeMillis();
-            JSONArray processSteps = freshProcessSteps(opened, peaks.items, recommendations, asked, bundle,
-                modelLabel(config), openedMs, gatherMs, elapsedMs, draftPrompt, atMs);
-            recordOverview(bundle, modelLabel(config), processSteps, asked, elapsedMs);
             claimEnrichment(id, generation);
-            startEnrichTask(id, opened, generation, config, peaks.text);
+            JSONObject bundle;
+            try {
+                bundle = beginConversation(id, config, previousRevision);
+            } catch (Throwable error) {
+                releaseEnrichment(id, generation);
+                if (error instanceof Exception) throw (Exception) error;
+                throw new Exception(AgentEngine.messageOf(error));
+            }
+            bundlePut(id, bundle);
+            notifyListeners(id);
+            focusSidebarConversation(id);
+            startGenerationTask(id, generation, config);
             return cloneJson(bundle);
         } finally {
             if (acquired) {
@@ -3920,30 +4490,6 @@ final class SidebarAiService {
                     analyzeInflight.remove(id);
                 }
             }
-        }
-    }
-
-    private void resumeEnrichTask(String bvid, long generation, ProviderStore.Config config, String peaksText) {
-        try {
-            workers.execute(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        OpenedVideo opened;
-                        try {
-                            opened = openedOrOpen(bvid);
-                        } catch (Throwable error) {
-                            setPhase(bvid, generation, "ready");
-                            return;
-                        }
-                        enrichLoop(bvid, opened, generation, config, peaksText);
-                    } finally {
-                        releaseEnrichment(bvid, generation);
-                    }
-                }
-            });
-        } catch (Throwable error) {
-            releaseEnrichment(bvid, generation);
         }
     }
 
@@ -3992,17 +4538,16 @@ final class SidebarAiService {
             chat.openedTitle = opened.title == null ? "" : opened.title;
             if (model != null && !model.isEmpty()) chat.model = model;
             try {
+                // Sidebar history never stores a system prompt: only user /
+                // assistant turns live in chat.messages.
                 JSONArray messages = new JSONArray();
-                boolean hasSystem = chat.messages != null && chat.messages.length() > 0
-                    && chat.messages.optJSONObject(0) != null
-                    && "system".equals(chat.messages.optJSONObject(0).optString("role", ""));
-                if (!hasSystem) {
-                    messages.put(new JSONObject().put("role", "system").put("content", SIDEBAR_ASK_SYSTEM));
-                }
                 if (chat.messages != null) {
                     for (int i = 0; i < chat.messages.length(); i += 1) {
                         Object raw = chat.messages.opt(i);
-                        if (raw instanceof JSONObject) messages.put(new JSONObject(raw.toString()));
+                        if (!(raw instanceof JSONObject)) continue;
+                        JSONObject copy = new JSONObject(raw.toString());
+                        if ("system".equals(copy.optString("role", ""))) continue;
+                        messages.put(copy);
                     }
                 }
                 messages.put(new JSONObject().put("role", "user").put("content", question.trim()));
@@ -4010,9 +4555,7 @@ final class SidebarAiService {
                 chat.messages = messages;
             } catch (Throwable ignored) {
             }
-            if (chat.systemPrompt == null || chat.systemPrompt.trim().isEmpty()) {
-                chat.systemPrompt = SIDEBAR_ASK_SYSTEM;
-            }
+            chat.systemPrompt = "";
             int turn = 1;
             for (AgentModels.Step step : chat.steps) {
                 if (step != null && "user".equals(step.kind)) turn += 1;

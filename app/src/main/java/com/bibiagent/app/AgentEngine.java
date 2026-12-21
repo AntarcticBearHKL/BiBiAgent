@@ -145,6 +145,51 @@ final class AgentEngine {
         }
     }
 
+    /** Lightweight live-update notification used while sidebar text streams in. */
+    void notifySidebarLiveChanged(String chatId) {
+        boolean focused;
+        synchronized (lock) {
+            focused = current != null && chatId != null && chatId.equals(current.id);
+        }
+        if (focused) notifyChanged();
+    }
+
+    private static String sidebarBvidForChat(AgentModels.Chat chat) {
+        if (chat == null || chat.id == null || !chat.id.startsWith("sidebar-")) return "";
+        if (chat.openedBvid != null && !chat.openedBvid.trim().isEmpty()) return chat.openedBvid.trim();
+        return chat.id.substring("sidebar-".length());
+    }
+
+    private String currentSidebarBvidLocked() {
+        return sidebarBvidForChat(current);
+    }
+
+    /**
+     * Make one sidebar conversation the focused Agent thread when no ordinary
+     * main-chat turn owns the slot, mirroring desktop sidebar_install_live_chat.
+     * Returns false when the main chat is busy or the history row does not exist.
+     */
+    boolean focusSidebarChat(String chatId) {
+        if (chatId == null || chatId.isEmpty()) return false;
+        boolean changed = false;
+        synchronized (lock) {
+            if (busy) return false;
+            AgentModels.Chat chosen = store.get(chatId);
+            if (chosen == null) return false;
+            if (current == null || !chatId.equals(current.id) || chosen != current) {
+                prepareLoadedChat(chosen);
+                current = chosen;
+                store.setCurrent(chatId);
+                changed = true;
+            }
+        }
+        if (changed) {
+            notifyChanged();
+            notifyChatsChanged();
+        }
+        return true;
+    }
+
     private void toast(String message, boolean error) {
         for (Listener l : listeners) {
             if (l != null) l.onToast(message, error);
@@ -168,19 +213,18 @@ final class AgentEngine {
 
     private void prepareLoadedChat(AgentModels.Chat chat) {
         chat.busy = false;
-        chat.state = "idle";
-        chat.note = "等你说话。";
         if (chat.id != null && chat.id.startsWith("sidebar-")) {
             chat.systemPrompt = "";
             if (sidebar != null && sidebar.prepareSavedHistory(chat)) {
                 store.saveFromSidebar(chat);
             }
-            // Live sidebar loops keep updating their own running rows; only
-            // mark rows stale when no loop owns this video right now.
-            String bvid = chat.openedBvid != null && !chat.openedBvid.trim().isEmpty()
-                ? chat.openedBvid.trim() : chat.id.substring("sidebar-".length());
+            // Live sidebar loops keep updating their own running rows and note;
+            // only mark rows stale when no loop owns this video right now.
+            String bvid = sidebarBvidForChat(chat);
             if (sidebar != null && sidebar.isLoopActive(bvid)) return;
         }
+        chat.state = "idle";
+        chat.note = "等你说话。";
         synchronized (store) {
             for (int i = 0; i < chat.steps.size(); i += 1) {
                 AgentModels.Step step = chat.steps.get(i);
@@ -214,7 +258,10 @@ final class AgentEngine {
                 snap.model = chat.model == null || chat.model.isEmpty() ? configuredModel() : chat.model;
                 snap.note = chat.note == null ? "" : chat.note;
                 snap.state = chat.state == null ? "idle" : chat.state;
-                snap.busy = busy || chat.busy;
+                String sidebarBvid = sidebarBvidForChat(chat);
+                boolean sidebarRunning = !sidebarBvid.isEmpty() && sidebar != null
+                    && sidebar.isLoopRunning(sidebarBvid);
+                snap.busy = busy || chat.busy || sidebarRunning;
                 snap.tokensIn = chat.tokensIn;
                 snap.tokensOut = chat.tokensOut;
                 snap.tokensCached = chat.tokensCached;
@@ -226,9 +273,19 @@ final class AgentEngine {
         }
     }
 
+    /** True only while the ordinary main-chat turn owns the composer / model loop. */
     boolean isBusy() {
         synchronized (lock) {
             return busy;
+        }
+    }
+
+    /** True when the currently focused conversation (main chat or sidebar loop) is generating. */
+    boolean isCurrentRunning() {
+        synchronized (lock) {
+            if (busy) return true;
+            String bvid = currentSidebarBvidLocked();
+            return !bvid.isEmpty() && sidebar != null && sidebar.isLoopRunning(bvid);
         }
     }
 
@@ -326,19 +383,33 @@ final class AgentEngine {
     }
 
     void cancel() {
+        boolean mainBusy;
         synchronized (lock) {
-            if (!busy) return;
-            if (cancelFlag != null) cancelFlag.set(true);
-            if (askHandle != null) {
-                askHandle.cancelled = true;
-                try {
-                    if (askHandle.call != null) askHandle.call.cancel();
-                } catch (Throwable ignored) {
+            mainBusy = busy;
+            if (mainBusy) {
+                if (cancelFlag != null) cancelFlag.set(true);
+                if (askHandle != null) {
+                    askHandle.cancelled = true;
+                    try {
+                        if (askHandle.call != null) askHandle.call.cancel();
+                    } catch (Throwable ignored) {
+                    }
                 }
+                if (current != null) current.note = "正在停止…";
             }
-            if (current != null) current.note = "正在停止…";
         }
-        notifyChanged();
+        if (mainBusy) {
+            notifyChanged();
+            return;
+        }
+        // Main chat is idle: route Stop to the focused sidebar conversation's
+        // active generation loop, equivalent to desktop sidebar_cancel_active.
+        String sidebarBvid;
+        synchronized (lock) {
+            sidebarBvid = currentSidebarBvidLocked();
+        }
+        if (sidebarBvid.isEmpty() || sidebar == null) return;
+        if (sidebar.cancelActive(sidebarBvid)) notifyChanged();
     }
 
     void newChat() {

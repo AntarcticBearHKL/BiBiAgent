@@ -1036,17 +1036,24 @@ final class ProviderClient {
                 boolean eventStream = contentType != null && contentType.toLowerCase(Locale.ROOT).contains("text/event-stream");
                 boolean interactions = "google-interactions".equals(cfg.protocol);
                 if (eventStream) {
-                    readStream(cfg.protocol, rbBody, listener, result, started);
+                    readStream(cfg.protocol, rbBody, listener, result, started, handle, cancelFlag);
                 } else if (stream || interactions) {
                     String raw = rbBody.string();
                     if (raw.trim().startsWith("data:") || raw.contains("\ndata:")) {
-                        parseSseText(cfg.protocol, raw, listener, result, started);
+                        parseSseText(cfg.protocol, raw, listener, result, started, handle, cancelFlag);
                     } else {
                         parseNonStream(cfg.protocol, new JSONObject(raw), result);
                     }
                 } else {
                     String raw = rbBody.string();
                     parseNonStream(cfg.protocol, new JSONObject(raw), result);
+                }
+                if (isCancelled(handle, cancelFlag)) {
+                    result.aborted = true;
+                    result.ok = false;
+                    result.error = error("cancelled", 0, "已取消", false);
+                    result.durationMs = System.currentTimeMillis() - started;
+                    return result;
                 }
                 result.durationMs = System.currentTimeMillis() - started;
                 if (stream) finalizeStreamMetrics(result);
@@ -1111,10 +1118,12 @@ final class ProviderClient {
     // ---------------------------------------------------------------- parsing
 
     private static void readStream(String protocol, ResponseBody body, DeltaListener listener,
-                                   Result result, long started) throws Exception {
+                                   Result result, long started, CallHandle handle,
+                                   AtomicBooleanFlag cancelFlag) throws Exception {
         BufferedSource source = body.source();
         String line;
         while ((line = source.readUtf8Line()) != null) {
+            if (isCancelled(handle, cancelFlag)) throw new IOException("已取消");
             String t = line.trim();
             if (!t.startsWith("data:")) continue;
             String data = t.substring(5).trim();
@@ -1130,8 +1139,10 @@ final class ProviderClient {
     }
 
     private static void parseSseText(String protocol, String text, DeltaListener listener,
-                                     Result result, long started) {
+                                     Result result, long started, CallHandle handle,
+                                     AtomicBooleanFlag cancelFlag) {
         for (String line : text.split("\n")) {
+            if (isCancelled(handle, cancelFlag)) return;
             String t = line.trim();
             if (!t.startsWith("data:")) continue;
             String data = t.substring(5).trim();

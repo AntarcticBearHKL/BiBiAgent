@@ -159,6 +159,45 @@ final class AgentLlm {
     }
 
     /** Generic non-streaming model call used by the AI sidebar (prompt or tool loop). */
+    /**
+     * Streaming model call used by the sidebar Agent loops: streams reasoning /
+     * content deltas to the listener while supporting cancellation through the
+     * cancel flag and HTTP handle.
+     */
+    AgentModels.Ask askRawStreaming(ProviderStore.Config config, JSONArray messages, JSONArray tools,
+                                    int maxTokens, double temperature, DeltaListener listener,
+                                    AtomicBoolean cancelFlag, AskHandle handle) throws Exception {
+        if (config == null || !config.usable()) {
+            throw new IOException("还没有配置模型 API Key，先在 Agent 设置里填写");
+        }
+        ProviderClient.CallConfig cfg = ProviderClient.fromStore(config);
+        cfg.retries = 0; // sidebar retry loop lives in SidebarAiService.
+        if (cfg.modelId == null || cfg.modelId.trim().isEmpty()) {
+            throw new IOException("缺少模型 ID");
+        }
+        ProviderClient.CallHandle token = bridgeHandle(handle, cancelFlag);
+        ProviderClient.DeltaListener adapter = null;
+        if (listener != null) {
+            adapter = new ProviderClient.DeltaListener() {
+                @Override
+                public void onDelta(String channel, String text) {
+                    if (text == null || text.isEmpty()) return;
+                    if ("reasoning".equals(channel)) listener.onDelta(text, "");
+                    else listener.onDelta("", text);
+                }
+            };
+        }
+        ProviderClient.Result result = ProviderClient.generate(cfg, messages, tools,
+            Math.max(64, maxTokens), true, adapter, token, null, temperatureFor(config, temperature));
+        if (isCancelled(handle, cancelFlag) || result.aborted) {
+            throw new CancelledException("已取消");
+        }
+        if (!result.ok) throw toException(result.error, config.timeoutSec);
+        AgentModels.Ask ask = fromResult(config, result);
+        ask.response = result.text == null ? "" : result.text;
+        return ask;
+    }
+
     AgentModels.Ask askRaw(ProviderStore.Config config, JSONArray messages, JSONArray tools,
                            int maxTokens, double temperature, boolean jsonMode) throws Exception {
         if (config == null || !config.usable()) {

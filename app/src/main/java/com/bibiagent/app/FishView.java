@@ -408,7 +408,7 @@ final class FishView extends FrameLayout {
             @Override
             public void onClick(View view) {
                 Haptics.tap(view);
-                if (engine.isBusy()) {
+                if (engine.isCurrentRunning()) {
                     engine.cancel();
                 } else {
                     sendCurrent();
@@ -1599,7 +1599,7 @@ final class FishView extends FrameLayout {
     // ------------------------------------------------------------- composer
 
     private void updateComposerButton() {
-        boolean busy = engine.isBusy();
+        boolean busy = engine.isCurrentRunning();
         if (busy) {
             sendButton.setText("■");
             sendButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);

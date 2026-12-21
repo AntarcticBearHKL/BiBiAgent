@@ -750,6 +750,8 @@ final class AiTabView extends FrameLayout {
         }
 
         List<View> sections = new ArrayList<>();
+        String phase = bundle == null ? "" : bundle.optString("phase", "");
+        boolean generating = "draft".equals(phase) || "enriching".equals(phase);
         if (bundle != null) {
             String warning = bundle.optString("agent_warning", "");
             if (warning != null && !warning.trim().isEmpty()) {
@@ -759,6 +761,10 @@ final class AiTabView extends FrameLayout {
         List<JsonBlock> blocks = overviewOf(bundle);
         if (bundle != null && !blocks.isEmpty()) {
             sections.add(buildHeroSection(blocks));
+        } else if (bundle != null && generating) {
+            // Content is tool-only: the placeholder bundle stays empty until the
+            // Agent's overview_add / clips_set calls land, so show a skeleton.
+            sections.add(buildSkeletonCard("视频速览"));
         }
         JsonInsights insights = insightsOf(bundle);
         if (insights != null) {
@@ -768,11 +774,13 @@ final class AiTabView extends FrameLayout {
             sections.add(buildErrorCard());
         }
         if (bundle == null && bundleLoaded && !(!analyzeError.isEmpty() && !analyzing)) {
-            sections.add(buildSkeletonCard());
+            sections.add(buildSkeletonCard("视频速览"));
         }
         List<JsonClip> clips = clipsOf(bundle);
         if (bundle != null && !clips.isEmpty()) {
             sections.add(buildClipsSection(clips));
+        } else if (bundle != null && generating) {
+            sections.add(buildSkeletonCard("片段导引"));
         }
         if (ratingCardShown) {
             sections.add(buildRateSection());
@@ -1041,10 +1049,10 @@ final class AiTabView extends FrameLayout {
         return sec;
     }
 
-    private View buildSkeletonCard() {
+    private View buildSkeletonCard(String sectionName) {
         LinearLayout sec = baseSection();
         sec.setMinimumHeight(dp(112f));
-        LinearLayout title = sectionTitle("视频速览", null);
+        LinearLayout title = sectionTitle(sectionName, null);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
         titleParams.bottomMargin = 0;
         sec.addView(title, titleParams);
