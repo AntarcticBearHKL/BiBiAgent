@@ -253,6 +253,21 @@ final class AgentStore {
         return copy;
     }
 
+    synchronized int chatCount() {
+        return chats.size();
+    }
+
+    /** Copy only one page of chat metadata for the lazily loaded history drawer. */
+    synchronized List<AgentModels.Chat> chatsPage(int offset, int limit) {
+        List<AgentModels.Chat> copy = new ArrayList<>();
+        if (limit <= 0) return copy;
+        int start = Math.max(0, offset);
+        if (start >= chats.size()) return copy;
+        int end = Math.min(chats.size(), start + limit);
+        for (int i = start; i < end; i += 1) copy.add(chats.get(i).copyMeta());
+        return copy;
+    }
+
     synchronized AgentModels.Chat get(String id) {
         for (AgentModels.Chat chat : chats) {
             if (chat.id != null && chat.id.equals(id)) return chat;

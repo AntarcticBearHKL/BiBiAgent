@@ -236,6 +236,14 @@ final class AgentEngine {
         return store.chats();
     }
 
+    List<AgentModels.Chat> listChatsPage(int offset, int limit) {
+        return store.chatsPage(offset, limit);
+    }
+
+    int chatCount() {
+        return store.chatCount();
+    }
+
     static int messageCount(AgentModels.Chat chat) {
         if (chat == null) return 0;
         int count = 0;

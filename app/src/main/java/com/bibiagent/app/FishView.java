@@ -44,6 +44,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -124,7 +127,9 @@ final class FishView extends FrameLayout {
     private final LinearLayout drawerSheet;
     private final FrameLayout drawerComposerSlot;
     private final LinearLayout drawerHistory;
-    private final LinearLayout drawerHistoryList;
+    private final RecyclerView drawerHistoryRecycler;
+    private final LinearLayoutManager drawerHistoryLayout;
+    private final DrawerHistoryAdapter drawerHistoryAdapter;
     private final View drawerScrim;
     private final View drawerGripWrap;
     private final FrostedBackdropView topBlur;
@@ -153,6 +158,16 @@ final class FishView extends FrameLayout {
     private boolean emptyUiShown;
     private boolean chatUiShown;
     private final int drawerCollapsedHeight;
+    // Lazily paged RecyclerView state for the expanded history drawer.
+    private static final int HISTORY_PAGE_SIZE = 20;
+    private static final int HISTORY_PREFETCH_ROWS = 5;
+    private final List<HistoryRow> drawerHistoryItems = new ArrayList<>();
+    private String drawerHistoryActiveId = "";
+    private int drawerHistoryNextOffset;
+    private boolean drawerHistoryHasMore;
+    private boolean drawerHistoryLoading;
+    private boolean drawerHistoryLoadQueued;
+    private boolean drawerHistoryDirty;
     private String latestUserAnchor = "";
 
     // Rendering state
@@ -257,6 +272,7 @@ final class FishView extends FrameLayout {
 
             @Override
             public void onChatsChanged() {
+                drawerHistoryDirty = true;
                 scheduleRender();
             }
 
@@ -452,14 +468,29 @@ final class FishView extends FrameLayout {
         drawerHistory.setOrientation(LinearLayout.VERTICAL);
         drawerHistory.setVisibility(GONE);
 
-        ScrollView historyScroll = new ScrollView(context);
-        historyScroll.setVerticalScrollBarEnabled(false);
-        historyScroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
-        this.drawerHistoryList = new LinearLayout(context);
-        drawerHistoryList.setOrientation(LinearLayout.VERTICAL);
-        drawerHistoryList.setPadding(dp(10), 0, dp(10), dp(16));
-        historyScroll.addView(drawerHistoryList, new FrameLayout.LayoutParams(-1, -2));
-        drawerHistory.addView(historyScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        this.drawerHistoryLayout = new LinearLayoutManager(context);
+        this.drawerHistoryRecycler = new RecyclerView(context);
+        drawerHistoryRecycler.setLayoutManager(drawerHistoryLayout);
+        drawerHistoryRecycler.setHasFixedSize(true);
+        drawerHistoryRecycler.setItemAnimator(null);
+        drawerHistoryRecycler.setVerticalScrollBarEnabled(false);
+        drawerHistoryRecycler.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        drawerHistoryRecycler.setClipToPadding(false);
+        drawerHistoryRecycler.setPadding(dp(10), 0, dp(10), dp(16));
+        this.drawerHistoryAdapter = new DrawerHistoryAdapter();
+        drawerHistoryRecycler.setAdapter(drawerHistoryAdapter);
+        drawerHistoryRecycler.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
+                if (dy <= 0 || !drawerExpanded) return;
+                if (drawerHistoryLoading || drawerHistoryLoadQueued || !drawerHistoryHasMore) return;
+                int count = drawerHistoryItems.size();
+                if (count <= 0) return;
+                int last = drawerHistoryLayout.findLastVisibleItemPosition();
+                if (last >= count - HISTORY_PREFETCH_ROWS) scheduleDrawerHistoryPage();
+            }
+        });
+        drawerHistory.addView(drawerHistoryRecycler, new LinearLayout.LayoutParams(-1, 0, 1f));
         drawerSheet.addView(drawerHistory, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // ---- status bar gradient blur + floating settings ----
@@ -745,7 +776,7 @@ final class FishView extends FrameLayout {
 
     private void showDrawerHistoryPanel() {
         if (drawerHistory.getVisibility() != VISIBLE) {
-            renderDrawerHistory(engine.snapshot());
+            reloadDrawerHistory(engine.snapshot());
             drawerHistory.setVisibility(VISIBLE);
         }
         if (drawerComposerSlot.getVisibility() != GONE) drawerComposerSlot.setVisibility(GONE);
@@ -1122,7 +1153,7 @@ final class FishView extends FrameLayout {
                         return;
                     }
                     engine.deleteChat(chat.id);
-                    if (drawerExpanded) renderDrawerHistory(engine.snapshot());
+                    if (drawerExpanded) reloadDrawerHistory(engine.snapshot());
                 }
             }).show();
     }
@@ -1140,7 +1171,7 @@ final class FishView extends FrameLayout {
                 @Override
                 public void onClick(android.content.DialogInterface dialog, int which) {
                     engine.clearChats();
-                    if (drawerExpanded) renderDrawerHistory(engine.snapshot());
+                    if (drawerExpanded) reloadDrawerHistory(engine.snapshot());
                 }
             }).show();
     }
@@ -1168,32 +1199,202 @@ final class FishView extends FrameLayout {
         return count;
     }
 
-    private void renderDrawerHistory(AgentModels.Snapshot snap) {
-        if (drawerHistoryList == null) return;
-        drawerHistoryList.removeAllViews();
-        List<AgentModels.Chat> chats = engine.listChats();
-        if (chats.isEmpty()) {
-            TextView empty = new TextView(context);
-            empty.setText("还没有对话记录");
-            empty.setTextColor(NativeTheme.secondary(context));
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(0, dp(42), 0, dp(42));
-            drawerHistoryList.addView(empty, new LinearLayout.LayoutParams(-1, -2));
-            return;
+    private void reloadDrawerHistory(AgentModels.Snapshot snap) {
+        drawerHistoryDirty = false;
+        drawerHistoryActiveId = snap == null || snap.chatId == null ? "" : snap.chatId;
+        drawerHistoryItems.clear();
+        drawerHistoryNextOffset = 0;
+        drawerHistoryHasMore = true;
+        drawerHistoryLoading = false;
+        drawerHistoryLoadQueued = false;
+        fetchDrawerHistoryPage();
+        if (drawerHistoryAdapter != null) drawerHistoryAdapter.notifyDataSetChanged();
+        if (!drawerHistoryItems.isEmpty()) drawerHistoryRecycler.scrollToPosition(0);
+    }
+
+    private int fetchDrawerHistoryPage() {
+        if (drawerHistoryLoading) return 0;
+        drawerHistoryLoading = true;
+        int offset = drawerHistoryNextOffset;
+        int before = drawerHistoryItems.size();
+        List<AgentModels.Chat> page = engine.listChatsPage(offset, HISTORY_PAGE_SIZE);
+        for (int i = 0; i < page.size(); i += 1) {
+            AgentModels.Chat chat = page.get(i);
+            if (chat != null) drawerHistoryItems.add(buildHistoryRow(chat));
         }
-        String activeId = snap == null ? "" : snap.chatId;
-        for (int i = 0; i < chats.size(); i += 1) {
-            final AgentModels.Chat chat = chats.get(i);
-            final boolean active = chat.id != null && chat.id.equals(activeId);
+        drawerHistoryNextOffset = offset + page.size();
+        drawerHistoryHasMore = page.size() >= HISTORY_PAGE_SIZE
+            && drawerHistoryNextOffset < engine.chatCount();
+        drawerHistoryLoading = false;
+        return drawerHistoryItems.size() - before;
+    }
+
+    private void scheduleDrawerHistoryPage() {
+        if (drawerHistoryLoading || drawerHistoryLoadQueued || !drawerHistoryHasMore) return;
+        drawerHistoryLoadQueued = true;
+        drawerHistoryRecycler.post(new Runnable() {
+            @Override
+            public void run() {
+                drawerHistoryLoadQueued = false;
+                if (destroyed || drawerHistoryLoading || !drawerHistoryHasMore) return;
+                int before = drawerHistoryItems.size();
+                int added = fetchDrawerHistoryPage();
+                if (added > 0) drawerHistoryAdapter.notifyItemRangeInserted(before, added);
+            }
+        });
+    }
+
+    private void updateDrawerHistoryActive(AgentModels.Snapshot snap) {
+        String next = snap == null || snap.chatId == null ? "" : snap.chatId;
+        if (next.equals(drawerHistoryActiveId)) return;
+        String prev = drawerHistoryActiveId;
+        drawerHistoryActiveId = next;
+        for (int i = 0; i < drawerHistoryItems.size(); i += 1) {
+            String id = drawerHistoryItems.get(i).chat.id;
+            if ((prev != null && !prev.isEmpty() && prev.equals(id)) || next.equals(id)) {
+                drawerHistoryAdapter.notifyItemChanged(i);
+            }
+        }
+    }
+
+    private HistoryRow buildHistoryRow(AgentModels.Chat chat) {
+        String title = chat.title == null || chat.title.trim().isEmpty() ? "新对话" : chat.title;
+        String time = chatTime(chat.updatedAt);
+        String turns = userTurnCount(chat) + " 轮对话";
+        String meta = time == null || time.isEmpty() ? turns : time + " · " + turns;
+        return new HistoryRow(chat, title, lastUserPreview(chat), meta,
+            String.format(Locale.US, "¥%.4f", chat.costCny));
+    }
+
+    private static final class HistoryRow {
+        final AgentModels.Chat chat;
+        final String title;
+        final String preview;
+        final String meta;
+        final String price;
+
+        HistoryRow(AgentModels.Chat chat, String title, String preview, String meta, String price) {
+            this.chat = chat;
+            this.title = title;
+            this.preview = preview;
+            this.meta = meta;
+            this.price = price;
+        }
+    }
+
+    private final class DrawerHistoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private static final int TYPE_EMPTY = 0;
+        private static final int TYPE_ROW = 1;
+
+        @Override
+        public int getItemCount() {
+            return drawerHistoryItems.isEmpty() ? 1 : drawerHistoryItems.size();
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return drawerHistoryItems.isEmpty() ? TYPE_EMPTY : TYPE_ROW;
+        }
+
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            if (viewType == TYPE_EMPTY) {
+                TextView empty = new TextView(context);
+                empty.setText("还没有对话记录");
+                empty.setTextColor(NativeTheme.secondary(context));
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(0, dp(42), 0, dp(42));
+                empty.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+                return new RecyclerView.ViewHolder(empty) {
+                };
+            }
             LinearLayout row = new LinearLayout(context);
             row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(dp(14), dp(11), dp(14), dp(11));
-            row.setBackground(NativeTheme.rounded(active ? accentSoft() : 0, dp(13)));
+            RecyclerView.LayoutParams rowLp = new RecyclerView.LayoutParams(-1, -2);
+            rowLp.bottomMargin = dp(2);
+            row.setLayoutParams(rowLp);
+
+            // Three lines, full width: title, subtitle, then time + price.
+            TextView name = new TextView(context);
+            name.setTextColor(NativeTheme.foreground(context));
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            name.setTypeface(NativeTheme.titleTypeface());
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(name, new LinearLayout.LayoutParams(-1, -2));
+
+            TextView sub = new TextView(context);
+            sub.setTextColor(NativeTheme.secondary(context));
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            sub.setTypeface(NativeTheme.bodyTypeface());
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
+            subLp.topMargin = dp(4);
+            row.addView(sub, subLp);
+
+            LinearLayout metaRow = new LinearLayout(context);
+            metaRow.setOrientation(LinearLayout.HORIZONTAL);
+            metaRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView meta = new TextView(context);
+            meta.setTextColor(NativeTheme.tertiary(context));
+            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            meta.setTypeface(NativeTheme.bodyTypeface());
+            meta.setSingleLine(true);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            metaRow.addView(meta, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            TextView costTag = new TextView(context);
+            costTag.setTextColor(accentText());
+            costTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            costTag.setTypeface(NativeTheme.titleTypeface());
+            costTag.setGravity(Gravity.CENTER);
+            costTag.setBackground(NativeTheme.rounded(accentSoft(), dp(6)));
+            costTag.setPadding(dp(6), dp(2), dp(6), dp(2));
+            costTag.setSingleLine(true);
+            LinearLayout.LayoutParams costLp = new LinearLayout.LayoutParams(-2, -2);
+            costLp.leftMargin = dp(8);
+            metaRow.addView(costTag, costLp);
+            LinearLayout.LayoutParams metaRowLp = new LinearLayout.LayoutParams(-1, -2);
+            metaRowLp.topMargin = dp(6);
+            row.addView(metaRow, metaRowLp);
+            return new HistoryHolder(row, name, sub, meta, costTag);
+        }
+
+        @Override
+        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (!(holder instanceof HistoryHolder)) return;
+            if (position < 0 || position >= drawerHistoryItems.size()) return;
+            HistoryRow item = drawerHistoryItems.get(position);
+            boolean active = item.chat != null && item.chat.id != null && item.chat.id.equals(drawerHistoryActiveId);
+            ((HistoryHolder) holder).bind(item, active);
+        }
+    }
+
+    private final class HistoryHolder extends RecyclerView.ViewHolder {
+        final LinearLayout row;
+        final TextView name;
+        final TextView sub;
+        final TextView meta;
+        final TextView costTag;
+        AgentModels.Chat boundChat;
+
+        HistoryHolder(LinearLayout row, TextView name, TextView sub, TextView meta, TextView costTag) {
+            super(row);
+            this.row = row;
+            this.name = name;
+            this.sub = sub;
+            this.meta = meta;
+            this.costTag = costTag;
             row.setClickable(true);
+            row.setFocusable(true);
             row.setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View view) {
+                    AgentModels.Chat chat = boundChat;
+                    if (chat == null) return;
                     if (engine.isBusy()) {
                         Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
                         return;
@@ -1208,65 +1409,20 @@ final class FishView extends FrameLayout {
             row.setOnLongClickListener(new OnLongClickListener() {
                 @Override
                 public boolean onLongClick(View view) {
-                    confirmDeleteChat(chat);
+                    AgentModels.Chat chat = boundChat;
+                    if (chat != null) confirmDeleteChat(chat);
                     return true;
                 }
             });
+        }
 
-            // Three lines, full width: title, subtitle, then time + price.
-            TextView name = new TextView(context);
-            name.setText(chat.title == null || chat.title.trim().isEmpty() ? "新对话" : chat.title);
-            name.setTextColor(NativeTheme.foreground(context));
-            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-            name.setTypeface(NativeTheme.titleTypeface());
-            name.setSingleLine(true);
-            name.setEllipsize(TextUtils.TruncateAt.END);
-            row.addView(name, new LinearLayout.LayoutParams(-1, -2));
-
-            TextView sub = new TextView(context);
-            sub.setText(lastUserPreview(chat));
-            sub.setTextColor(NativeTheme.secondary(context));
-            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            sub.setTypeface(NativeTheme.bodyTypeface());
-            sub.setSingleLine(true);
-            sub.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
-            subParams.topMargin = dp(4);
-            row.addView(sub, subParams);
-
-            LinearLayout metaRow = new LinearLayout(context);
-            metaRow.setOrientation(LinearLayout.HORIZONTAL);
-            metaRow.setGravity(Gravity.CENTER_VERTICAL);
-            TextView meta = new TextView(context);
-            String time = chatTime(chat.updatedAt);
-            String turns = userTurnCount(chat) + " 轮对话";
-            meta.setText(time.isEmpty() ? turns : time + " · " + turns);
-            meta.setTextColor(NativeTheme.tertiary(context));
-            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            meta.setTypeface(NativeTheme.bodyTypeface());
-            meta.setSingleLine(true);
-            meta.setEllipsize(TextUtils.TruncateAt.END);
-            metaRow.addView(meta, new LinearLayout.LayoutParams(0, -2, 1f));
-
-            TextView costTag = new TextView(context);
-            costTag.setText(String.format(Locale.US, "¥%.4f", chat.costCny));
-            costTag.setTextColor(accentText());
-            costTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            costTag.setTypeface(NativeTheme.titleTypeface());
-            costTag.setGravity(Gravity.CENTER);
-            costTag.setBackground(NativeTheme.rounded(accentSoft(), dp(6)));
-            costTag.setPadding(dp(6), dp(2), dp(6), dp(2));
-            costTag.setSingleLine(true);
-            LinearLayout.LayoutParams costParams = new LinearLayout.LayoutParams(-2, -2);
-            costParams.leftMargin = dp(8);
-            metaRow.addView(costTag, costParams);
-            LinearLayout.LayoutParams metaRowParams = new LinearLayout.LayoutParams(-1, -2);
-            metaRowParams.topMargin = dp(6);
-            row.addView(metaRow, metaRowParams);
-
-            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
-            rowParams.bottomMargin = dp(2);
-            drawerHistoryList.addView(row, rowParams);
+        void bind(HistoryRow item, boolean active) {
+            boundChat = item.chat;
+            row.setBackground(NativeTheme.rounded(active ? accentSoft() : 0, dp(13)));
+            name.setText(item.title);
+            sub.setText(item.preview);
+            meta.setText(item.meta);
+            costTag.setText(item.price);
         }
     }
 
@@ -1827,7 +1983,10 @@ final class FishView extends FrameLayout {
         updateComposerButton();
         prefetchVideoCards(snap.steps);
         renderSteps(snap);
-        if (drawerExpanded) renderDrawerHistory(snap);
+        if (drawerExpanded) {
+            if (drawerHistoryDirty) reloadDrawerHistory(snap);
+            else updateDrawerHistoryActive(snap);
+        }
         if (historyOpen) renderHistory(snap);
     }
 
