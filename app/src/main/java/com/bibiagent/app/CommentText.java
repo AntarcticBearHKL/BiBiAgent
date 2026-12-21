@@ -91,6 +91,11 @@ final class CommentText {
                 String url = emotes.get(matched);
                 if (url != null && !url.isEmpty()) {
                     EmoteDrawable drawable = new EmoteDrawable(context, host, size);
+                    // ImageSpan(Drawable, ...) measures itself from the drawable's
+                    // bounds (DynamicDrawableSpan.getSize uses Rect.right/bottom),
+                    // so the bounds must be set up front or the span collapses to
+                    // zero width and the emoji disappears from the text.
+                    drawable.setBounds(0, 0, size, size);
                     int start2 = out.length();
                     out.append((char) 65532);
                     out.setSpan(new ImageSpan(drawable, 1), start2, start2 + 1, 33);
@@ -118,22 +123,34 @@ final class CommentText {
         if (cached != null) {
             drawable.setImage(cached);
         } else {
-            Glide.with(context).load(ImageGlideModule.imageHost(url)).override(size, size).into(new CustomTarget<Drawable>(size, size) {
+            CustomTarget<Drawable> target = new CustomTarget<Drawable>(size, size) {
                 @Override // com.bumptech.glide.request.target.Target
                 public void onResourceReady(Drawable resource, Transition<? super Drawable> transition) {
                     CommentText.CACHE.put(url, resource);
+                    drawable.loadTarget = null;
                     drawable.setImage(resource);
                 }
 
                 @Override // com.bumptech.glide.request.target.Target
                 public void onLoadCleared(Drawable placeholder) {
+                    if (drawable.loadTarget == this) drawable.loadTarget = null;
                 }
-            });
+
+                @Override // com.bumptech.glide.request.target.Target
+                public void onLoadFailed(Drawable errorDrawable) {
+                    if (drawable.loadTarget == this) drawable.loadTarget = null;
+                }
+            };
+            // Glide only keeps a weak reference to CustomTarget; hold it on the
+            // drawable until the request finishes so the image actually arrives.
+            drawable.loadTarget = target;
+            Glide.with(context).load(ImageGlideModule.imageHost(url)).override(size, size).into(target);
         }
     }
 
     private static final class EmoteDrawable extends Drawable {
-        private Drawable image;
+        Drawable image;
+        Object loadTarget;
         private final TextView host;
         private final int placeholderColor;
         private final int size;
@@ -158,6 +175,12 @@ final class CommentText {
                 }
             }
             invalidateSelf();
+            if (this.host != null) {
+                try {
+                    this.host.invalidate();
+                } catch (Throwable th) {
+                }
+            }
         }
 
         @Override // android.graphics.drawable.Drawable
