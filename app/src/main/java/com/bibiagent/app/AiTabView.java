@@ -783,11 +783,9 @@ final class AiTabView extends FrameLayout {
 
     private void ensureFrames() {
         if (destroyed || !isUiActive() || bvid.isEmpty() || bundle == null || sidebar == null) return;
-        // Do not spin up extra decoders while AI is still rewriting clips: the
-        // tab waits for the settled bundle, so draft/final tool rounds never
-        // compete with video playback.
-        String phase = bundle.optString("phase", "");
-        if ("draft".equals(phase) || "enriching".equals(phase)) return;
+        // Load previews as soon as clips exist (quick draft or final). The
+        // single background worker and gentle pacing keep decoding from
+        // competing with playback; a hidden tab still does no work.
         String bundleBvid = bundle.optString("bvid", "");
         if (!bundleBvid.isEmpty() && !bundleBvid.equals(bvid)) return;
         List<JsonClip> clips = clipsOf(bundle);
@@ -881,7 +879,7 @@ final class AiTabView extends FrameLayout {
             // worker gentle so preview decoding never steals decoder time.
             if (playing) {
                 try {
-                    Thread.sleep(450L);
+                    Thread.sleep(200L);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 }
@@ -926,6 +924,11 @@ final class AiTabView extends FrameLayout {
         clipPassedFlags = new boolean[0];
         lastAppliedSecond = Long.MIN_VALUE;
         thumbsByMs.clear();
+        // A changed clip list invalidates in-flight preview jobs from the old
+        // chapter boundaries; completed frames remain in the disk cache.
+        frameEpoch += 1L;
+        requestedFrames.clear();
+        frames.clear();
     }
 
     private SectionEntry obtainSection(String key, String signature, SectionFactory factory) {
