@@ -69,7 +69,7 @@ final class PageTourView extends FrameLayout {
     static final String TOUR_MY = "my";
 
     static final String[] REPLAY_KEYS = {
-        TOUR_FEED, TOUR_FAVORITES, TOUR_HISTORY,
+        TOUR_FEED, TOUR_FAVORITES,
         TOUR_WATCH_LATER, TOUR_MESSAGES
     };
 

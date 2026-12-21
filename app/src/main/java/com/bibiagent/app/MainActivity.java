@@ -1723,7 +1723,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             case "favorites":
                 return PageTourView.TOUR_FAVORITES;
             case "history":
-                return PageTourView.TOUR_HISTORY;
+                return "";
             case "watch_later":
                 return PageTourView.TOUR_WATCH_LATER;
             case "messages":
@@ -1739,7 +1739,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             case FAVORITES:
                 return PageTourView.TOUR_FAVORITES;
             case HISTORY:
-                return PageTourView.TOUR_HISTORY;
+                return "";
             case WATCH_LATER:
                 return PageTourView.TOUR_WATCH_LATER;
             case MESSAGES:
@@ -1970,10 +1970,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 addModuleTourSteps(steps, key, title,
                     "收藏的视频都在下方列表中，上下滑动浏览，滑到底自动加载更多；点任意一行直接播放。");
                 break;
-            case PageTourView.TOUR_HISTORY:
-                addModuleTourSteps(steps, key, title,
-                    "看过的视频按时间排列在下方，显示封面、UP 主和观看进度；点任意一条接着看，滑到底加载更早记录。");
-                break;
             case PageTourView.TOUR_WATCH_LATER:
                 addModuleTourSteps(steps, key, title,
                     "想晚点看的视频都收在下方列表里，点任意一条直接播放，滑到底自动加载更多。");
@@ -2143,9 +2139,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
         } else if (PageTourView.TOUR_FAVORITES.equals(key)) {
             openHomeModuleView(ModuleView.Type.FAVORITES, "收藏夹", R.drawable.ic_nav_favorite);
-            maybeShowPageTour(key, "");
-        } else if (PageTourView.TOUR_HISTORY.equals(key)) {
-            openHomeModuleView(ModuleView.Type.HISTORY, "播放历史", R.drawable.ic_nav_history);
             maybeShowPageTour(key, "");
         } else if (PageTourView.TOUR_WATCH_LATER.equals(key)) {
             openHomeModuleView(ModuleView.Type.WATCH_LATER, "稍后再看", R.drawable.ic_nav_watch_later);
