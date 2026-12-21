@@ -30,6 +30,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.animation.DecelerateInterpolator;
@@ -39,7 +40,6 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -145,7 +145,6 @@ final class FishView extends FrameLayout {
     private EditText settingsKey;
     private EditText settingsModel;
     private View lightbox;
-    private PopupWindow quickMenu;
 
     // Drawer / empty state
     private boolean drawerExpanded;
@@ -335,12 +334,12 @@ final class FishView extends FrameLayout {
         plus.setTypeface(NativeTheme.bodyTypeface());
         plus.setGravity(Gravity.CENTER);
         plus.setBackground(NativeTheme.circle(NativeTheme.isDark(context) ? 0x1FFFFFFF : 0xFFF1F3F6));
-        plus.setContentDescription("快捷功能");
+        plus.setContentDescription("新建会话");
         plus.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View view) {
                 Haptics.tap(view);
-                showQuickMenu(view);
+                startNewChat();
             }
         });
         LinearLayout.LayoutParams plusParams = new LinearLayout.LayoutParams(dp(36), dp(36));
@@ -348,8 +347,6 @@ final class FishView extends FrameLayout {
         composerPanel.addView(plus, plusParams);
 
         this.composer = new EditText(context);
-        composer.setHint("给 AI 发消息…");
-        composer.setHintTextColor(NativeTheme.tertiary(context));
         composer.setTextColor(NativeTheme.foreground(context));
         composer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         composer.setTypeface(NativeTheme.bodyTypeface());
@@ -360,6 +357,14 @@ final class FishView extends FrameLayout {
         composer.setBackgroundColor(0);
         composer.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION);
         composer.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        // Show the IME only for a completed tap, never while an upward drawer swipe starts on the field.
+        composer.setShowSoftInputOnFocus(false);
+        composer.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showKeyboard();
+            }
+        });
         composer.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -438,7 +443,7 @@ final class FishView extends FrameLayout {
         drawerSheet.addView(gripWrap, new LinearLayout.LayoutParams(-1, dp(20)));
         installDrawerGripTouch(gripWrap);
 
-        this.drawerComposerSlot = new FrameLayout(context);
+        this.drawerComposerSlot = new DrawerComposerSlot(context);
         drawerComposerSlot.setPadding(dp(14), dp(2), dp(14), dp(14) + navBarHeight);
         drawerSheet.addView(drawerComposerSlot, new LinearLayout.LayoutParams(-1, -2));
 
@@ -865,6 +870,102 @@ final class FishView extends FrameLayout {
         if (!drawerExpanded && drawerAnimator == null) return;
         hideKeyboard();
         setDrawerExpanded(false, animate);
+    }
+
+    /**
+     * Collapsed composer tray. An upward swipe anywhere on the tray drags the
+     * history drawer open (and never focuses the input/IME); a plain tap still
+     * reaches the EditText or buttons inside.
+     */
+    private final class DrawerComposerSlot extends FrameLayout {
+        private final int touchSlop;
+        private float downRawX;
+        private float downRawY;
+        private float startHeight;
+        private boolean active;
+        private boolean dragging;
+
+        DrawerComposerSlot(Context context) {
+            super(context);
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        private void begin(MotionEvent event) {
+            downRawX = event.getRawX();
+            downRawY = event.getRawY();
+            startHeight = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerCollapsedHeight;
+            dragging = false;
+            active = chatUiShown && !drawerExpanded && drawerSheet.getVisibility() == VISIBLE;
+        }
+
+        private boolean canStartDrag(MotionEvent event) {
+            if (!active || dragging) return dragging;
+            float dy = event.getRawY() - downRawY;
+            float dx = event.getRawX() - downRawX;
+            return dy < -touchSlop && Math.abs(dy) > Math.abs(dx);
+        }
+
+        private void startDrag(MotionEvent event) {
+            dragging = true;
+            cancelDrawerAnimator();
+            hideKeyboard();
+            applyDrawerHeight(startHeight - (event.getRawY() - downRawY));
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    begin(event);
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    if (canStartDrag(event)) {
+                        startDrag(event);
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    active = false;
+                    dragging = false;
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (!active) begin(event);
+                    return active;
+                case MotionEvent.ACTION_MOVE:
+                    if (!active) return false;
+                    if (!dragging && canStartDrag(event)) startDrag(event);
+                    else if (dragging) applyDrawerHeight(startHeight - (event.getRawY() - downRawY));
+                    return active;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    if (!active) return false;
+                    boolean wasDragging = dragging;
+                    active = false;
+                    dragging = false;
+                    if (!wasDragging) return false;
+                    float dy = event.getRawY() - downRawY;
+                    int mid = (drawerCollapsedHeight + drawerExpandedHeight()) / 2;
+                    boolean expand;
+                    if (dy < -dp(24)) expand = true;
+                    else if (dy > dp(24)) expand = false;
+                    else expand = drawerSheet.getHeight() > mid;
+                    if (expand) hideKeyboard();
+                    setDrawerExpanded(expand, true);
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        }
     }
 
     private void installDrawerGripTouch(View handle) {
@@ -1329,48 +1430,6 @@ final class FishView extends FrameLayout {
         scheduleRender();
     }
 
-    private void showQuickMenu(View anchor) {
-        LinearLayout menu = new LinearLayout(context);
-        menu.setOrientation(LinearLayout.VERTICAL);
-        menu.setPadding(dp(6), dp(6), dp(6), dp(6));
-        menu.setBackground(NativeTheme.rounded(NativeTheme.isDark(context) ? 0xFF1C1C1E : 0xFFFFFFFF, dp(14)));
-        menu.setElevation(dp(12));
-        int width = dp(190);
-        for (int i = 0; i < QUICK_LABELS.length; i += 1) {
-            final String prompt = QUICK_PROMPTS[i];
-            TextView item = new TextView(context);
-            item.setText(QUICK_LABELS[i]);
-            item.setTextColor(NativeTheme.foreground(context));
-            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-            item.setTypeface(NativeTheme.bodyTypeface());
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(dp(12), dp(10), dp(12), dp(10));
-            item.setOnClickListener(new OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    if (quickMenu != null) quickMenu.dismiss();
-                    if (engine.isBusy()) {
-                        Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    composer.setText(prompt);
-                    composer.setSelection(composer.getText().length());
-                    composer.requestFocus();
-                }
-            });
-            menu.addView(item, new LinearLayout.LayoutParams(width - dp(12), -2));
-        }
-        quickMenu = new PopupWindow(menu, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        quickMenu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
-        quickMenu.setOutsideTouchable(true);
-        quickMenu.setElevation(dp(12));
-        if (chatUiShown) {
-            quickMenu.showAtLocation(this, Gravity.BOTTOM | Gravity.START, dp(12), drawerCollapsedHeight + dp(6));
-        } else {
-            quickMenu.showAsDropDown(anchor, 0, dp(6));
-        }
-    }
-
     // -------------------------------------------------------------- history
 
     private void ensureHistoryPage() {
@@ -1713,7 +1772,6 @@ final class FishView extends FrameLayout {
             threadStack.removeAllViews();
             stick = true;
         }
-        updateComposerPlaceholder(snap);
         if (!snap.chatId.isEmpty() && engine.storeRef().get(snap.chatId) != null) {
             sidebarAutoSelectSuppressed = false;
         }
@@ -1746,14 +1804,6 @@ final class FishView extends FrameLayout {
         engine.selectChat(chatId);
         stick = true;
         scheduleRender();
-    }
-
-    private void updateComposerPlaceholder(AgentModels.Snapshot snap) {
-        if (composer == null) return;
-        String hint = snap != null && isSidebarChatId(snap.chatId)
-            ? "随时插话：补充修改要求或提问，Agent 会继续回应并更新速览…"
-            : "给 AI 发消息…";
-        if (!hint.equals(composer.getHint())) composer.setHint(hint);
     }
 
     private void updateHeader(AgentModels.Snapshot snap) {
@@ -3815,6 +3865,25 @@ final class FishView extends FrameLayout {
         return view;
     }
 
+    private void showKeyboard() {
+        try {
+            composer.requestFocus();
+        } catch (Throwable ignored) {
+        }
+        composer.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed || !composer.hasFocus()) return;
+                try {
+                    android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.showSoftInput(composer, 0);
+                } catch (Throwable ignored) {
+                }
+            }
+        }, 80L);
+    }
+
     private void hideKeyboard() {
         try {
             composer.clearFocus();
@@ -4242,10 +4311,6 @@ final class FishView extends FrameLayout {
             hideSettings();
             return true;
         }
-        if (quickMenu != null && quickMenu.isShowing()) {
-            quickMenu.dismiss();
-            return true;
-        }
         if (drawerExpanded) {
             collapseDrawer(true);
             return true;
@@ -4260,10 +4325,6 @@ final class FishView extends FrameLayout {
     void destroy() {
         if (destroyed) return;
         destroyed = true;
-        try {
-            if (quickMenu != null) quickMenu.dismiss();
-        } catch (Throwable ignored) {
-        }
         main.removeCallbacksAndMessages(null);
         try {
             cardPool.shutdownNow();

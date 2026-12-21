@@ -10,8 +10,8 @@ android {
         applicationId 'com.bibiagent.app'
         minSdk 26
         targetSdk 35
-        versionCode 534
-        versionName '0.12.12'
+        versionCode 535
+        versionName '0.12.13'
     }
 
     buildTypes {
