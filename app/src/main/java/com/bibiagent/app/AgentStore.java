@@ -14,9 +14,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 
-/** File-backed persistence for Agent chats, images, knowledge and work dirs. */
+/** Persistence for Agent chats (SQLite backend) plus images, knowledge and work dirs. */
 final class AgentStore {
     private final Context context;
     private final File root;
@@ -24,6 +29,24 @@ final class AgentStore {
     private final List<AgentModels.Chat> chats = new ArrayList<>();
     private String currentId = "";
     private boolean loaded;
+
+    private final AgentChatDb db;
+    private final ExecutorService dbWriter;
+    private final Object syncLock = new Object();
+    private final Map<String, PendingSync> pendingSyncs = new LinkedHashMap<>();
+    private boolean syncScheduled;
+
+    private static final class PendingSync {
+        final AgentModels.Chat snapshot;
+        final boolean includeMessages;
+        final boolean includeBundle;
+
+        PendingSync(AgentModels.Chat snapshot, boolean includeMessages, boolean includeBundle) {
+            this.snapshot = snapshot;
+            this.includeMessages = includeMessages;
+            this.includeBundle = includeBundle;
+        }
+    }
 
     private static AgentStore shared;
 
@@ -36,6 +59,16 @@ final class AgentStore {
         this.context = context.getApplicationContext();
         this.root = new File(this.context.getFilesDir(), "agent");
         this.chatsFile = new File(root, "chats.json");
+        this.db = new AgentChatDb(this.context);
+        this.dbWriter = Executors.newSingleThreadExecutor(new ThreadFactory() {
+            @Override
+            public Thread newThread(Runnable task) {
+                Thread t = new Thread(task, "bibiagent-agent-db");
+                t.setDaemon(true);
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                return t;
+            }
+        });
     }
 
     // ---------------------------------------------------------------- load
@@ -45,7 +78,21 @@ final class AgentStore {
         loaded = true;
         chats.clear();
         currentId = "";
-        if (!chatsFile.exists()) return;
+        List<AgentModels.Chat> fromDb = db.loadChats();
+        if (!fromDb.isEmpty()) {
+            chats.addAll(fromDb);
+            sortChats();
+            String savedCurrent = db.readCurrent();
+            if (savedCurrent != null && !savedCurrent.isEmpty() && findChat(savedCurrent) != null) {
+                currentId = savedCurrent;
+            }
+            return;
+        }
+        // One-time migration of the legacy JSON store into SQLite.
+        if (!chatsFile.exists()) {
+            currentId = db.readCurrent();
+            return;
+        }
         try {
             String raw = readText(chatsFile);
             JSONObject json = new JSONObject(raw);
@@ -59,10 +106,122 @@ final class AgentStore {
                 }
             }
             sortChats();
+            for (AgentModels.Chat chat : chats) {
+                db.syncSnapshot(snapshotForDb(chat, true, true), true, true);
+            }
+            db.setCurrent(currentId);
         } catch (Throwable ignored) {
             chats.clear();
             currentId = "";
         }
+    }
+
+    private AgentModels.Chat findChat(String id) {
+        if (id == null) return null;
+        for (AgentModels.Chat chat : chats) {
+            if (chat.id != null && chat.id.equals(id)) return chat;
+        }
+        return null;
+    }
+
+    static AgentModels.Chat snapshotForDb(AgentModels.Chat src, boolean includeMessages, boolean includeBundle) {
+        if (src == null) return null;
+        AgentModels.Chat out = new AgentModels.Chat();
+        out.id = src.id;
+        out.title = src.title;
+        out.model = src.model;
+        out.systemPrompt = src.systemPrompt;
+        out.note = src.note;
+        out.state = src.state;
+        out.createdAt = src.createdAt;
+        out.updatedAt = src.updatedAt;
+        out.tokensIn = src.tokensIn;
+        out.tokensOut = src.tokensOut;
+        out.tokensCached = src.tokensCached;
+        out.costCny = src.costCny;
+        out.modelMs = src.modelMs;
+        out.openedBvid = src.openedBvid;
+        out.openedTitle = src.openedTitle;
+        out.clipCount = src.clipCount;
+        out.busy = src.busy;
+        if (includeMessages) {
+            try {
+                out.messages = src.messages == null ? new JSONArray() : new JSONArray(src.messages.toString());
+            } catch (Throwable ignored) {
+                out.messages = new JSONArray();
+            }
+        } else {
+            out.messages = null;
+        }
+        out.sidebarBundle = includeBundle ? src.sidebarBundle : null;
+        List<AgentModels.Step> steps = new ArrayList<>();
+        if (src.steps != null) {
+            for (AgentModels.Step step : src.steps) {
+                if (step != null) steps.add(step.copy());
+            }
+        }
+        out.steps = steps;
+        return out;
+    }
+
+    // ---------------------------------------------------------------- db writer
+
+    void enqueueSnapshot(AgentModels.Chat snapshot, boolean includeMessages, boolean includeBundle) {
+        if (snapshot == null || snapshot.id == null || snapshot.id.isEmpty()) return;
+        synchronized (syncLock) {
+            pendingSyncs.put(snapshot.id, new PendingSync(snapshot, includeMessages, includeBundle));
+            if (!syncScheduled) {
+                syncScheduled = true;
+                try {
+                    dbWriter.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            drainSyncQueue();
+                        }
+                    });
+                } catch (Throwable ignored) {
+                    syncScheduled = false;
+                }
+            }
+        }
+    }
+
+    private void drainSyncQueue() {
+        Map<String, PendingSync> batch;
+        synchronized (syncLock) {
+            batch = new LinkedHashMap<>(pendingSyncs);
+            pendingSyncs.clear();
+        }
+        for (PendingSync task : batch.values()) {
+            try {
+                db.syncSnapshot(task.snapshot, task.includeMessages, task.includeBundle);
+            } catch (Throwable ignored) {
+            }
+        }
+        synchronized (syncLock) {
+            syncScheduled = false;
+            if (!pendingSyncs.isEmpty()) {
+                syncScheduled = true;
+                try {
+                    dbWriter.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            drainSyncQueue();
+                        }
+                    });
+                } catch (Throwable ignored) {
+                    syncScheduled = false;
+                }
+            }
+        }
+    }
+
+    JSONObject pollCurrentChat(String knownChatId, long sinceRev) {
+        return db.pollCurrent(knownChatId, sinceRev);
+    }
+
+    synchronized boolean hasChat(String id) {
+        return findChat(id) != null;
     }
 
     private static AgentModels.Chat parseChat(JSONObject obj) {
@@ -173,7 +332,20 @@ final class AgentStore {
         if (!replaced) chats.add(chat);
         sortChats();
         currentId = chat.id;
-        writeStore();
+        enqueueSnapshot(snapshotForDb(chat, true, true), true, true);
+        final String activeId = currentId;
+        try {
+            dbWriter.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        db.setCurrent(activeId);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Persist a chat updated by the AI sidebar without hijacking the active chat slot. */
@@ -192,12 +364,24 @@ final class AgentStore {
         }
         if (!replaced) chats.add(chat);
         sortChats();
-        writeStore();
+        enqueueSnapshot(snapshotForDb(chat, true, true), true, true);
     }
 
     synchronized void setCurrent(String id) {
         currentId = id == null ? "" : id;
-        writeStore();
+        final String value = currentId;
+        try {
+            dbWriter.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        db.setCurrent(value);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     synchronized void delete(String id) {
@@ -212,7 +396,23 @@ final class AgentStore {
         if (id.equals(currentId)) {
             currentId = chats.isEmpty() ? "" : chats.get(0).id;
         }
-        writeStore();
+        final String nextCurrent = currentId;
+        synchronized (syncLock) {
+            pendingSyncs.remove(id);
+        }
+        try {
+            dbWriter.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        db.deleteChat(id);
+                        db.setCurrent(nextCurrent);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
         deleteTree(imageDir(id));
         deleteTree(workDir(id));
         if (found != null) found.busy = false;
@@ -223,23 +423,24 @@ final class AgentStore {
         for (AgentModels.Chat chat : chats) ids.add(chat.id);
         chats.clear();
         currentId = "";
-        writeStore();
+        synchronized (syncLock) {
+            pendingSyncs.clear();
+        }
+        try {
+            dbWriter.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        db.clearChats();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
         for (String id : ids) {
             deleteTree(imageDir(id));
             deleteTree(workDir(id));
-        }
-    }
-
-    private synchronized void writeStore() {
-        try {
-            if (!root.exists()) root.mkdirs();
-            JSONObject json = new JSONObject();
-            json.put("current", currentId);
-            JSONArray array = new JSONArray();
-            for (AgentModels.Chat chat : chats) array.put(chatJson(chat));
-            json.put("chats", array);
-            writeText(chatsFile, json.toString());
-        } catch (Throwable ignored) {
         }
     }
 

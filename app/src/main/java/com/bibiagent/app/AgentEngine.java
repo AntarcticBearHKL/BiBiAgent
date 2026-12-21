@@ -98,6 +98,7 @@ final class AgentEngine {
         if (chosen == null) chosen = newChatObject();
         prepareLoadedChat(chosen);
         this.current = chosen;
+        publishCurrentChatToDb();
     }
 
     SidebarAiService sidebar() {
@@ -126,9 +127,32 @@ final class AgentEngine {
     }
 
     private void notifyChanged() {
+        publishCurrentChatToDb();
         for (Listener l : listeners) {
             if (l != null) l.onAgentChanged();
         }
+    }
+
+    /**
+     * Mirror the current in-memory conversation into the SQLite backend store.
+     * The chat UI is a separate frontend that polls those rows and never reads
+     * the live engine state directly.
+     */
+    private void publishCurrentChatToDb() {
+        AgentModels.Chat snapshot;
+        synchronized (lock) {
+            AgentModels.Chat chat = current;
+            if (chat == null || chat.id == null || chat.id.isEmpty()) return;
+            synchronized (store) {
+                if (!store.hasChat(chat.id)) return;
+                String sidebarBvid = sidebarBvidForChat(chat);
+                boolean sidebarRunning = !sidebarBvid.isEmpty() && sidebar != null
+                    && sidebar.isLoopRunning(sidebarBvid);
+                snapshot = AgentStore.snapshotForDb(chat, false, false);
+                snapshot.busy = busy || chat.busy || sidebarRunning;
+            }
+        }
+        store.enqueueSnapshot(snapshot, false, false);
     }
 
     private void notifyChatsChanged() {

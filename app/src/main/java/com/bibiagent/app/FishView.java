@@ -57,6 +57,7 @@ import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -193,6 +194,32 @@ final class FishView extends FrameLayout {
     private boolean sidebarAutoSelectSuppressed;
     private volatile boolean hostActive = true;
 
+    // Conversation frontend: the UI only paints rows polled from the SQLite
+    // backend. The engine is a command/control API, not a UI render source.
+    private final ExecutorService dbPollPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "bibiagent-chat-poll");
+            thread.setDaemon(true);
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            return thread;
+        }
+    });
+    private final Map<String, AgentModels.Step> dbSteps = new LinkedHashMap<>();
+    private final List<String> dbOrder = new ArrayList<>();
+    private AgentModels.Snapshot dbSnapshot = new AgentModels.Snapshot();
+    private String dbChatId = "";
+    private long dbRevision = 0L;
+    private String dbMetaSig = "";
+    private boolean dbPollInFlight;
+    private boolean dbPollHasResult;
+    private final Runnable dbPollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            runDbPoll();
+        }
+    };
+
     // ---- video card markdown (```video ... ```) ----
     private static final Pattern BVID_PATTERN = Pattern.compile("BV[0-9A-Za-z]{10}");
     private final Map<String, VideoItem> cardCache = new HashMap<>();
@@ -268,13 +295,23 @@ final class FishView extends FrameLayout {
         this.engine.setListener(new AgentEngine.Listener() {
             @Override
             public void onAgentChanged() {
-                scheduleRender();
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!destroyed) scheduleDbPoll(0L);
+                    }
+                });
             }
 
             @Override
             public void onChatsChanged() {
                 drawerHistoryDirty = true;
-                scheduleRender();
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!destroyed && drawerExpanded) scheduleRender();
+                    }
+                });
             }
 
             @Override
@@ -1600,7 +1637,8 @@ final class FishView extends FrameLayout {
     // ------------------------------------------------------------- composer
 
     private void updateComposerButton() {
-        boolean busy = engine.isCurrentRunning();
+        AgentModels.Snapshot snap = dbSnapshot;
+        boolean busy = snap != null && (snap.busy || "running".equals(snap.state));
         if (busy) {
             sendButton.setText("■");
             sendButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
@@ -1632,7 +1670,7 @@ final class FishView extends FrameLayout {
         composer.setText("");
         stick = true;
         engine.send(text);
-        scheduleRender();
+        scheduleDbPoll(0L);
     }
 
     // -------------------------------------------------------------- history
@@ -1972,24 +2010,196 @@ final class FishView extends FrameLayout {
     void setHostActive(boolean active) {
         if (hostActive == active) return;
         hostActive = active;
-        if (active) scheduleRender();
+        if (active) {
+            scheduleRender();
+            scheduleDbPoll(0L);
+        } else {
+            main.removeCallbacks(dbPollRunnable);
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        scheduleDbPoll(0L);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        main.removeCallbacks(dbPollRunnable);
+        super.onDetachedFromWindow();
     }
 
     @Override
     public void onVisibilityAggregated(boolean isVisible) {
         super.onVisibilityAggregated(isVisible);
-        if (isVisible) scheduleRender();
+        if (isVisible) {
+            scheduleRender();
+            scheduleDbPoll(0L);
+        } else {
+            main.removeCallbacks(dbPollRunnable);
+        }
     }
 
     @Override
     public void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (visibility == VISIBLE) scheduleRender();
+        if (visibility == VISIBLE) {
+            scheduleRender();
+            scheduleDbPoll(0L);
+        } else {
+            main.removeCallbacks(dbPollRunnable);
+        }
+    }
+
+    private void scheduleDbPoll(long delayMs) {
+        if (destroyed || !computeUiActive()) return;
+        main.removeCallbacks(dbPollRunnable);
+        if (delayMs <= 0L) main.post(dbPollRunnable);
+        else main.postDelayed(dbPollRunnable, delayMs);
+    }
+
+    private void runDbPoll() {
+        if (destroyed || !computeUiActive() || dbPollInFlight) return;
+        final AgentStore store = engine.storeRef();
+        if (store == null) return;
+        dbPollInFlight = true;
+        final String knownChat = dbChatId;
+        final long since = dbRevision;
+        try {
+            dbPollPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject result = null;
+                    try {
+                        result = store.pollCurrentChat(knownChat, since);
+                    } catch (Throwable ignored) {
+                    }
+                    final JSONObject res = result;
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            dbPollInFlight = false;
+                            if (destroyed || !computeUiActive()) return;
+                            applyDbPoll(res);
+                        }
+                    });
+                }
+            });
+        } catch (Throwable ignored) {
+            dbPollInFlight = false;
+        }
+    }
+
+    private void applyDbPoll(JSONObject res) {
+        if (res == null) {
+            scheduleDbPoll(600L);
+            return;
+        }
+        String current = res.optString("current", "");
+        String chatId = res.optString("chat_id", "");
+        boolean changed = false;
+        if (current.isEmpty() || chatId.isEmpty()) {
+            if (!dbChatId.isEmpty() || dbRevision != 0L || !dbOrder.isEmpty() || !dbSteps.isEmpty() || !dbPollHasResult) {
+                dbChatId = "";
+                dbRevision = 0L;
+                dbOrder.clear();
+                dbSteps.clear();
+                dbMetaSig = "";
+                dbSnapshot = new AgentModels.Snapshot();
+                changed = true;
+            }
+            dbPollHasResult = true;
+            if (changed) scheduleRender();
+            scheduleDbPoll(300L);
+            return;
+        }
+        boolean serverReset = res.optBoolean("reset", false);
+        if (!chatId.equals(dbChatId)) {
+            dbChatId = chatId;
+            dbRevision = 0L;
+            dbOrder.clear();
+            dbSteps.clear();
+            dbMetaSig = "";
+            serverReset = true;
+            changed = true;
+        }
+        if (serverReset) {
+            dbOrder.clear();
+            dbSteps.clear();
+        }
+        JSONArray deleted = res.optJSONArray("deleted");
+        if (deleted != null) {
+            for (int i = 0; i < deleted.length(); i += 1) {
+                String id = deleted.optString(i, "");
+                if (!id.isEmpty() && dbSteps.remove(id) != null) changed = true;
+            }
+        }
+        JSONArray upserts = res.optJSONArray("upserts");
+        if (upserts != null) {
+            for (int i = 0; i < upserts.length(); i += 1) {
+                JSONObject obj = upserts.optJSONObject(i);
+                if (obj == null) continue;
+                try {
+                    AgentModels.Step step = AgentModels.Step.fromJson(obj);
+                    if (step != null && step.id != null && !step.id.isEmpty()) {
+                        dbSteps.put(step.id, step);
+                        changed = true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        JSONArray orderArr = res.optJSONArray("order");
+        if (orderArr != null) {
+            List<String> nextOrder = new ArrayList<>(orderArr.length());
+            for (int i = 0; i < orderArr.length(); i += 1) {
+                String id = orderArr.optString(i, "");
+                if (id != null && !id.isEmpty()) nextOrder.add(id);
+            }
+            if (!nextOrder.equals(dbOrder)) {
+                dbOrder.clear();
+                dbOrder.addAll(nextOrder);
+                changed = true;
+            }
+        }
+        JSONObject meta = res.optJSONObject("meta");
+        String metaSig = meta == null ? "" : meta.toString();
+        if (!metaSig.equals(dbMetaSig)) {
+            dbMetaSig = metaSig;
+            changed = true;
+        }
+        long rev = res.optLong("revision", 0L);
+        if (rev != dbRevision) dbRevision = rev;
+
+        AgentModels.Snapshot snap = new AgentModels.Snapshot();
+        snap.chatId = chatId;
+        if (meta != null) {
+            snap.title = meta.optString("title", "");
+            snap.model = meta.optString("model", "");
+            snap.note = meta.optString("note", "");
+            snap.state = meta.optString("state", "idle");
+            snap.busy = meta.optInt("busy", 0) != 0;
+            snap.tokensIn = meta.optLong("tokens_in", 0L);
+            snap.tokensOut = meta.optLong("tokens_out", 0L);
+            snap.tokensCached = meta.optLong("tokens_cached", 0L);
+            snap.costCny = meta.optDouble("cost_cny", 0.0);
+            snap.modelMs = meta.optLong("model_ms", 0L);
+        }
+        for (int i = 0; i < dbOrder.size(); i += 1) {
+            AgentModels.Step step = dbSteps.get(dbOrder.get(i));
+            if (step != null) snap.steps.add(step);
+        }
+        dbSnapshot = snap;
+        dbPollHasResult = true;
+        if (changed) scheduleRender();
+        long delay = snap.busy || "running".equals(snap.state) || changed ? 110L : 250L;
+        scheduleDbPoll(delay);
     }
 
     private void renderNow() {
         if (!computeUiActive()) return;
-        AgentModels.Snapshot snap = engine.snapshot();
+        AgentModels.Snapshot snap = dbSnapshot != null ? dbSnapshot : new AgentModels.Snapshot();
         if (!renderedChatId.equals(snap.chatId)) {
             renderedChatId = snap.chatId;
             rows.clear();
@@ -2002,7 +2212,7 @@ final class FishView extends FrameLayout {
             threadStack.removeAllViews();
             stick = true;
         }
-        if (!snap.chatId.isEmpty() && engine.storeRef().get(snap.chatId) != null) {
+        if (!snap.chatId.isEmpty()) {
             sidebarAutoSelectSuppressed = false;
         }
         updateHeader(snap);
@@ -4559,10 +4769,17 @@ final class FishView extends FrameLayout {
         if (destroyed) return;
         destroyed = true;
         main.removeCallbacksAndMessages(null);
+        main.removeCallbacks(dbPollRunnable);
         try {
             cardPool.shutdownNow();
         } catch (Throwable ignored) {
         }
+        try {
+            dbPollPool.shutdownNow();
+        } catch (Throwable ignored) {
+        }
+        dbSteps.clear();
+        dbOrder.clear();
         engine.destroy();
         bitmaps.evictAll();
     }
