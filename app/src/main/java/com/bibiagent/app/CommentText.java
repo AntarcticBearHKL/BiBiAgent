@@ -4,17 +4,16 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.text.Html;
 import android.text.SpannableStringBuilder;
-import android.text.style.ImageSpan;
+import android.text.style.ReplacementSpan;
 import android.text.style.TypefaceSpan;
 import android.util.LruCache;
 import android.widget.TextView;
 import androidx.media3.common.C;
-import androidx.media3.ui.DefaultTimeBar;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.request.target.CustomTarget;
 import com.bumptech.glide.request.transition.Transition;
@@ -90,15 +89,11 @@ final class CommentText {
             } else {
                 String url = emotes.get(matched);
                 if (url != null && !url.isEmpty()) {
-                    EmoteDrawable drawable = new EmoteDrawable(context, host, size);
-                    // ImageSpan(Drawable, ...) measures itself from the drawable's
-                    // bounds (DynamicDrawableSpan.getSize uses Rect.right/bottom),
-                    // so the bounds must be set up front or the span collapses to
-                    // zero width and the emoji disappears from the text.
+                    EmoteDrawable drawable = new EmoteDrawable(host, size);
                     drawable.setBounds(0, 0, size, size);
                     int start2 = out.length();
                     out.append((char) 65532);
-                    out.setSpan(new ImageSpan(drawable, 1), start2, start2 + 1, 33);
+                    out.setSpan(new EmoteSpan(drawable, size), start2, start2 + 1, 33);
                     load(context, url, drawable, size);
                     index += matched.length();
                 } else {
@@ -148,19 +143,73 @@ final class CommentText {
         }
     }
 
+    /**
+     * Replacement span that keeps the emote inside the line box. ImageSpan with
+     * ALIGN_BASELINE anchors the image to the baseline, and JustifiedTextView
+     * clips every line to its line box, so taller emotes were cut off. This span
+     * leaves the text line metrics alone and vertically centers the emote
+     * between the text's glyph top/bottom, shrinking only if the line is too
+     * short to hold it.
+     */
+    private static final class EmoteSpan extends ReplacementSpan {
+        private final EmoteDrawable drawable;
+        private final int size;
+
+        EmoteSpan(EmoteDrawable drawable, int size) {
+            this.drawable = drawable;
+            this.size = size;
+        }
+
+        @Override // android.text.style.ReplacementSpan
+        public int getSize(Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
+            // Do not report the image height through fm: reporting it as the
+            // run's ascent made emoji lines grow taller than the surrounding
+            // text. The draw pass below fits the emote inside the line instead.
+            return this.size;
+        }
+
+        @Override // android.text.style.ReplacementSpan
+        public void draw(Canvas canvas, CharSequence text, int start, int end, float x,
+                         int top, int y, int bottom, Paint paint) {
+            int side = this.size;
+            int available = bottom - top;
+            if (available > 0 && side > available) {
+                side = available;
+            }
+            if (side <= 0) {
+                return;
+            }
+            Paint.FontMetricsInt fm = paint.getFontMetricsInt();
+            float centerY = y + ((fm.ascent + fm.descent) * 0.5f);
+            float drawTop = centerY - (side * 0.5f);
+            if (drawTop < top) {
+                drawTop = top;
+            }
+            if (drawTop + side > bottom) {
+                drawTop = bottom - side;
+            }
+            int save = canvas.save();
+            canvas.translate(x, drawTop);
+            if (side != this.size) {
+                float scale = side / (float) this.size;
+                canvas.scale(scale, scale);
+            }
+            this.drawable.setBounds(0, 0, this.size, this.size);
+            this.drawable.draw(canvas);
+            canvas.restoreToCount(save);
+        }
+    }
+
     private static final class EmoteDrawable extends Drawable {
         Drawable image;
         Object loadTarget;
         private final TextView host;
-        private final int placeholderColor;
         private final int size;
-        private final Paint paint = new Paint(3);
-        private final RectF rect = new RectF();
+        private final Rect bounds = new Rect();
 
-        EmoteDrawable(Context context, TextView host, int size) {
+        EmoteDrawable(TextView host, int size) {
             this.host = host;
             this.size = size;
-            this.placeholderColor = NativeTheme.isDark(context) ? DefaultTimeBar.DEFAULT_UNPLAYED_COLOR : 436207616;
         }
 
         void setImage(Drawable value) {
@@ -185,31 +234,32 @@ final class CommentText {
 
         @Override // android.graphics.drawable.Drawable
         public void draw(Canvas canvas) {
-            Rect bounds = getBounds();
-            this.paint.setColor(this.placeholderColor);
-            float r = this.size * 0.22f;
-            this.rect.set(bounds);
-            canvas.drawRoundRect(this.rect, r, r, this.paint);
-            if (this.image == null) {
+            Drawable value = this.image;
+            if (value == null) {
                 return;
             }
-            this.image.setBounds(bounds);
-            this.image.draw(canvas);
+            this.bounds.set(getBounds());
+            value.setBounds(this.bounds);
+            value.draw(canvas);
         }
 
         @Override // android.graphics.drawable.Drawable
         public void setAlpha(int alpha) {
-            this.paint.setAlpha(alpha);
+            if (this.image != null) {
+                this.image.setAlpha(alpha);
+            }
         }
 
         @Override // android.graphics.drawable.Drawable
         public void setColorFilter(ColorFilter colorFilter) {
-            this.paint.setColorFilter(colorFilter);
+            if (this.image != null) {
+                this.image.setColorFilter(colorFilter);
+            }
         }
 
         @Override // android.graphics.drawable.Drawable
         public int getOpacity() {
-            return -3;
+            return PixelFormat.TRANSLUCENT;
         }
 
         @Override // android.graphics.drawable.Drawable
