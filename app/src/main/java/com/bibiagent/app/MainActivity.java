@@ -819,12 +819,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     void setBottomBarHidden(boolean hidden) {
+        // The bottom drawer is permanent; only full-page overlays/search hide it.
         updateTabBarStyle();
-        this.toolbarHidden = hidden;
+        this.toolbarHidden = false;
         if (this.searchVisible) {
             return;
         }
-        this.tabBar.setHidden(hidden, true);
+        this.tabBar.setHidden(false, true);
     }
 
     /* JADX INFO: Access modifiers changed from: private */

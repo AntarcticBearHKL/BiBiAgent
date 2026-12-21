@@ -118,7 +118,6 @@ final class DynamicView extends FrameLayout {
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$new$0(View v, int sx, int sy, int oldX, int oldY) {
         final DynamicView f$0 = DynamicView.this;
-        updateToolbar(sy - oldY, sy);
         if (this.loading || !this.hasMore || this.items.isEmpty()) {
             return;
         }

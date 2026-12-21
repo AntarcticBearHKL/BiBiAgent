@@ -329,18 +329,6 @@ final class FeedView extends FrameLayout {
                 if (FeedView.this.immersiveMode) {
                     return;
                 }
-                if (FeedView.this.isFrictionless()) {
-                    if (!FeedView.this.toolbarHidden) {
-                        FeedView.this.toolbarHidden = true;
-                        host.onToolbarHidden(true);
-                    }
-                } else if (dy > 4 && !FeedView.this.toolbarHidden) {
-                    FeedView.this.toolbarHidden = true;
-                    host.onToolbarHidden(true);
-                } else if (dy < -4 && FeedView.this.toolbarHidden) {
-                    FeedView.this.toolbarHidden = false;
-                    host.onToolbarHidden(false);
-                }
                 if (!FeedView.this.isFrictionless()) {
                     FeedView.this.maybeLoadMore();
                 }

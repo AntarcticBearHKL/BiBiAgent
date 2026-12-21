@@ -1353,14 +1353,95 @@ final class CommentsPanelView extends FrameLayout {
             this.host = value;
         }
 
-        @Override // android.view.ViewGroup
-        public boolean onInterceptTouchEvent(MotionEvent event) {
-            if (event.getPointerCount() > 1) {
-                return false;
+        private void beginDrag(MotionEvent event) {
+            this.dragging = true;
+            animate().cancel();
+            setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            Haptics.tap(this);
+        }
+
+        private void cancelChildTouch(MotionEvent source) {
+            try {
+                MotionEvent cancel = MotionEvent.obtain(source);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+            } catch (Throwable ignored) {
             }
-            switch (event.getActionMasked()) {
-                case 0:
+        }
+
+        private void updateDrag(MotionEvent event) {
+            float dy = Math.max(0.0f, event.getY() - this.downY);
+            float progress = Math.min(1.0f, dy / Math.max(1.0f, getHeight()));
+            setTranslationY(dy);
+            float scale = 1.0f - 0.22f * progress;
+            setScaleX(scale);
+            setScaleY(scale);
+            setAlpha(Math.max(0.28f, 1.0f - (dy / this.fadeDistance)));
+        }
+
+        private void finishDrag(MotionEvent event) {
+            float velocity = 0.0f;
+            if (this.tracker != null) {
+                this.tracker.addMovement(event);
+                this.tracker.computeCurrentVelocity(1000);
+                velocity = this.tracker.getYVelocity();
+            }
+            float dy = Math.max(0.0f, event.getY() - this.downY);
+            this.dragging = false;
+            recycleTracker();
+            if (dy > this.threshold || velocity > this.fling) {
+                performHapticFeedback(1);
+                final float targetY = Math.max(getHeight() * 0.86f, dy + getHeight() * 0.24f);
+                float remaining = Math.max(0.05f, (targetY - dy) / Math.max(1.0f, targetY));
+                animate().cancel();
+                animate().translationY(targetY).scaleX(0.86f).scaleY(0.86f).alpha(0.0f)
+                    .setDuration(DrawerMotion.durationFor(false, remaining))
+                    .setInterpolator(DrawerMotion.easeOut())
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            setLayerType(View.LAYER_TYPE_NONE, null);
+                            if (DismissRoot.this.host != null) DismissRoot.this.host.dismiss();
+                        }
+                    }).start();
+            } else {
+                settleBack();
+            }
+        }
+
+        private void settleBack() {
+            if (this.dragging || getTranslationY() != 0.0f || getScaleX() != 1.0f || getAlpha() != 1.0f) {
+                this.dragging = false;
+                recycleTracker();
+                float dy = Math.max(0.0f, getTranslationY());
+                float height = Math.max(1.0f, getHeight());
+                animate().cancel();
+                animate().translationY(0.0f).scaleX(1.0f).scaleY(1.0f).alpha(1.0f)
+                    .setDuration(DrawerMotion.settleDuration(Math.min(1.0f, dy / height)))
+                    .setInterpolator(DrawerMotion.easeOut())
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            setLayerType(View.LAYER_TYPE_NONE, null);
+                        }
+                    }).start();
+            } else {
+                setLayerType(View.LAYER_TYPE_NONE, null);
+            }
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (event.getPointerCount() > 1) {
+                if (this.dragging) settleBack();
+                return super.dispatchTouchEvent(event);
+            }
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
                     animate().cancel();
+                    setLayerType(View.LAYER_TYPE_NONE, null);
                     setTranslationY(0.0f);
                     setScaleX(1.0f);
                     setScaleY(1.0f);
@@ -1369,77 +1450,41 @@ final class CommentsPanelView extends FrameLayout {
                     this.downY = event.getY();
                     this.dragging = false;
                     recycleTracker();
-                    break;
-                case 2:
-                    if (!this.dragging) {
-                        float dx = event.getX() - this.downX;
-                        float dy = event.getY() - this.downY;
-                        if (dy > this.slop && dy > Math.abs(dx) * 1.15f && (this.host == null || this.host.canDismiss())) {
-                            this.dragging = true;
-                            Haptics.tap(this);
-                            this.tracker = VelocityTracker.obtain();
-                            this.tracker.addMovement(event);
-                            return true;
-                        }
+                    this.tracker = VelocityTracker.obtain();
+                    this.tracker.addMovement(event);
+                    return super.dispatchTouchEvent(event);
+                case MotionEvent.ACTION_MOVE:
+                    if (this.tracker != null) this.tracker.addMovement(event);
+                    float dx = event.getX() - this.downX;
+                    float dy = event.getY() - this.downY;
+                    if (!this.dragging && dy > this.slop && dy > Math.abs(dx) * 1.15f
+                        && (this.host == null || this.host.canDismiss())) {
+                        beginDrag(event);
+                        cancelChildTouch(event);
+                        updateDrag(event);
+                        return true;
                     }
-                    break;
-            }
-            return super.onInterceptTouchEvent(event);
-        }
-
-        @Override // android.view.View
-        public boolean onTouchEvent(MotionEvent event) {
-            if (!this.dragging) {
-                return super.onTouchEvent(event);
-            }
-            if (this.tracker != null) {
-                this.tracker.addMovement(event);
-            }
-            switch (event.getActionMasked()) {
-                case 1:
-                    float velocity = 0.0f;
-                    if (this.tracker != null) {
-                        this.tracker.computeCurrentVelocity(1000);
-                        velocity = this.tracker.getYVelocity();
+                    if (this.dragging) {
+                        updateDrag(event);
+                        return true;
                     }
-                    float dy = Math.max(0.0f, event.getY() - this.downY);
-                    if (dy > this.threshold || velocity > this.fling) {
-                        performHapticFeedback(1);
-                        animate().translationY(Math.max(dy, getHeight() * 0.55f)).scaleX(0.7f).scaleY(0.7f).alpha(0.0f).setDuration(220L).withEndAction(new Runnable() {
-        final DismissRoot f$0 = DismissRoot.this; // from class: com.bibiagent.app.CommentsPanelView$DismissRoot$$ExternalSyntheticLambda0
-                            @Override // java.lang.Runnable
-                            public final void run() {
-                                this.f$0.lambda$onTouchEvent$0();
-                            }
-                        }).start();
-                    } else {
-                        animate().translationY(0.0f).scaleX(1.0f).scaleY(1.0f).alpha(1.0f).setDuration(220L).start();
+                    return super.dispatchTouchEvent(event);
+                case MotionEvent.ACTION_UP:
+                    if (this.dragging) {
+                        finishDrag(event);
+                        return true;
                     }
-                    this.dragging = false;
                     recycleTracker();
-                    return true;
-                case 2:
-                    float dy2 = Math.max(0.0f, (event.getY() - this.downY) - this.slop);
-                    float scale = Math.max(0.72f, 1.0f - ((dy2 / Math.max(1, getHeight())) * 0.55f));
-                    setTranslationY(dy2);
-                    setScaleX(scale);
-                    setScaleY(scale);
-                    setAlpha(Math.max(0.25f, 1.0f - (dy2 / this.fadeDistance)));
-                    return true;
-                case 3:
-                    animate().translationY(0.0f).scaleX(1.0f).scaleY(1.0f).alpha(1.0f).setDuration(220L).start();
-                    this.dragging = false;
+                    return super.dispatchTouchEvent(event);
+                case MotionEvent.ACTION_CANCEL:
+                    if (this.dragging) {
+                        settleBack();
+                        return true;
+                    }
                     recycleTracker();
-                    return true;
+                    return super.dispatchTouchEvent(event);
                 default:
-                    return true;
-            }
-        }
-
-        /* JADX INFO: Access modifiers changed from: private */
-        public /* synthetic */ void lambda$onTouchEvent$0() {
-            if (this.host != null) {
-                this.host.dismiss();
+                    return super.dispatchTouchEvent(event);
             }
         }
 
@@ -1448,6 +1493,14 @@ final class CommentsPanelView extends FrameLayout {
                 this.tracker.recycle();
                 this.tracker = null;
             }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            animate().cancel();
+            recycleTracker();
+            setLayerType(View.LAYER_TYPE_NONE, null);
+            super.onDetachedFromWindow();
         }
     }
 

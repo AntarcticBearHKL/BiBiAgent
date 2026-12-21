@@ -195,7 +195,6 @@ final class ModuleView extends FrameLayout {
         final ModuleView f$0 = ModuleView.this; // from class: com.bibiagent.app.ModuleView.1
             @Override // androidx.recyclerview.widget.RecyclerView.OnScrollListener
             public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
-                ModuleView.this.updateToolbar(dy, recyclerView.computeVerticalScrollOffset());
                 if (!recyclerView.canScrollVertically(1)) {
                     ModuleView.this.load(false);
                 }

@@ -4052,24 +4052,8 @@ final class PlayerOverlay extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void contentScrolled(int delta, int position) {
+        // The tab/drawer dock is persistent; vertical scrolling never hides it.
         this.contentScrollPosition = position;
-        if (Math.abs(delta) < 8) {
-            return;
-        }
-        long now = System.currentTimeMillis();
-        if ((delta > 0) != (this.dockAccumulator > 0)) {
-            this.dockAccumulator = 0;
-        }
-        this.dockAccumulator += delta;
-        if (delta > 0 && !this.dockHidden && position > NativeTheme.dp(getContext(), 24.0f) && this.dockAccumulator > NativeTheme.dp(getContext(), 44.0f) && now - this.dockLastChange > 240) {
-            this.dockAccumulator = 0;
-            this.dockLastChange = now;
-            setDockHidden(true, true);
-        } else if (delta < 0 && this.dockHidden && this.dockAccumulator < (-NativeTheme.dp(getContext(), 16.0f)) && now - this.dockLastChange > 180) {
-            this.dockAccumulator = 0;
-            this.dockLastChange = now;
-            setDockHidden(false, true);
-        }
     }
 
     private void setDockHidden(boolean hidden, boolean animate) {
