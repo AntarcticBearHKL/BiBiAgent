@@ -447,57 +447,17 @@ final class FishView extends FrameLayout {
         drawerComposerSlot.setPadding(dp(14), dp(2), dp(14), dp(14) + navBarHeight);
         drawerSheet.addView(drawerComposerSlot, new LinearLayout.LayoutParams(-1, -2));
 
-        this.drawerHistory = new LinearLayout(context);
+        // Expanded drawer is only chat history: the composer is removed while open.
+        this.drawerHistory = new DrawerHistoryPanel(context);
         drawerHistory.setOrientation(LinearLayout.VERTICAL);
         drawerHistory.setVisibility(GONE);
-        View sep = new View(context);
-        sep.setBackgroundColor(NativeTheme.hairline(context));
-        drawerHistory.addView(sep, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f))));
-
-        LinearLayout historyHead = new LinearLayout(context);
-        historyHead.setOrientation(LinearLayout.HORIZONTAL);
-        historyHead.setGravity(Gravity.CENTER_VERTICAL);
-        historyHead.setPadding(dp(16), dp(12), dp(16), dp(8));
-        TextView historyTitle = new TextView(context);
-        historyTitle.setText("聊天记录");
-        historyTitle.setTextColor(NativeTheme.foreground(context));
-        historyTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        historyTitle.setTypeface(NativeTheme.titleTypeface());
-        historyTitle.setContentDescription("长按清空全部聊天记录");
-        historyTitle.setOnLongClickListener(new OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View view) {
-                confirmClearHistory();
-                return true;
-            }
-        });
-        historyHead.addView(historyTitle, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView newChatPill = new TextView(context);
-        newChatPill.setText("＋ 新对话");
-        newChatPill.setTextColor(NativeTheme.navBlue(context));
-        newChatPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        newChatPill.setTypeface(NativeTheme.titleTypeface());
-        newChatPill.setGravity(Gravity.CENTER);
-        GradientDrawable pillBg = NativeTheme.rounded(accentSoft(), dp(999));
-        newChatPill.setBackground(pillBg);
-        newChatPill.setPadding(dp(11), dp(6), dp(11), dp(6));
-        newChatPill.setContentDescription("新对话");
-        newChatPill.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                Haptics.tap(view);
-                startNewChat();
-            }
-        });
-        historyHead.addView(newChatPill, new LinearLayout.LayoutParams(-2, -2));
-        drawerHistory.addView(historyHead, new LinearLayout.LayoutParams(-1, -2));
 
         ScrollView historyScroll = new ScrollView(context);
         historyScroll.setVerticalScrollBarEnabled(false);
         historyScroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
         this.drawerHistoryList = new LinearLayout(context);
         drawerHistoryList.setOrientation(LinearLayout.VERTICAL);
-        drawerHistoryList.setPadding(dp(10), 0, dp(10), dp(14));
+        drawerHistoryList.setPadding(dp(10), 0, dp(10), dp(16));
         historyScroll.addView(drawerHistoryList, new FrameLayout.LayoutParams(-1, -2));
         drawerHistory.addView(historyScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         drawerSheet.addView(drawerHistory, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -777,11 +737,23 @@ final class FishView extends FrameLayout {
         if (frac > 0.01f) {
             drawerScrim.setVisibility(VISIBLE);
             drawerScrim.setAlpha(frac);
-            if (drawerHistory.getVisibility() != VISIBLE) drawerHistory.setVisibility(VISIBLE);
         } else {
             drawerScrim.setVisibility(GONE);
             drawerScrim.setAlpha(0f);
         }
+    }
+
+    private void showDrawerHistoryPanel() {
+        if (drawerHistory.getVisibility() != VISIBLE) {
+            renderDrawerHistory(engine.snapshot());
+            drawerHistory.setVisibility(VISIBLE);
+        }
+        if (drawerComposerSlot.getVisibility() != GONE) drawerComposerSlot.setVisibility(GONE);
+    }
+
+    private void showDrawerComposerPanel() {
+        if (drawerHistory.getVisibility() != GONE) drawerHistory.setVisibility(GONE);
+        if (drawerComposerSlot.getVisibility() != VISIBLE) drawerComposerSlot.setVisibility(VISIBLE);
     }
 
     private void cancelDrawerAnimator() {
@@ -798,10 +770,11 @@ final class FishView extends FrameLayout {
             drawerExpanded = false;
             return;
         }
-        if (drawerExpanded == expand && drawerAnimator == null && drawerSheet.getVisibility() == VISIBLE) {
+        int target = expand ? drawerExpandedHeight() : drawerCollapsedHeight;
+        if (drawerExpanded == expand && drawerAnimator == null && drawerSheet.getVisibility() == VISIBLE
+            && drawerSheet.getHeight() == target) {
             if (expand) {
-                renderDrawerHistory(engine.snapshot());
-                drawerHistory.setVisibility(VISIBLE);
+                showDrawerHistoryPanel();
                 drawerScrim.setVisibility(VISIBLE);
                 drawerScrim.setAlpha(1f);
                 applyDrawerHeight(drawerExpandedHeight());
@@ -811,18 +784,18 @@ final class FishView extends FrameLayout {
         drawerExpanded = expand;
         cancelDrawerAnimator();
         if (expand) {
-            renderDrawerHistory(engine.snapshot());
-            drawerHistory.setVisibility(VISIBLE);
+            showDrawerHistoryPanel();
         }
         int from = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerCollapsedHeight;
-        int to = expand ? drawerExpandedHeight() : drawerCollapsedHeight;
+        int to = target;
         if (!animate || from == to) {
             applyDrawerHeight(to);
             if (expand) {
+                showDrawerHistoryPanel();
                 drawerScrim.setVisibility(VISIBLE);
                 drawerScrim.setAlpha(1f);
             } else {
-                drawerHistory.setVisibility(GONE);
+                showDrawerComposerPanel();
                 drawerScrim.setVisibility(GONE);
                 drawerScrim.setAlpha(0f);
             }
@@ -849,11 +822,11 @@ final class FishView extends FrameLayout {
                 drawerAnimator = null;
                 drawerAnimating = false;
                 if (expand) {
-                    drawerHistory.setVisibility(VISIBLE);
+                    showDrawerHistoryPanel();
                     drawerScrim.setVisibility(VISIBLE);
                     drawerScrim.setAlpha(1f);
                 } else {
-                    drawerHistory.setVisibility(GONE);
+                    showDrawerComposerPanel();
                     drawerScrim.setVisibility(GONE);
                     drawerScrim.setAlpha(0f);
                 }
@@ -909,6 +882,7 @@ final class FishView extends FrameLayout {
             dragging = true;
             cancelDrawerAnimator();
             hideKeyboard();
+            showDrawerHistoryPanel();
             applyDrawerHeight(startHeight - (event.getRawY() - downRawY));
         }
 
@@ -960,6 +934,95 @@ final class FishView extends FrameLayout {
                     else expand = drawerSheet.getHeight() > mid;
                     if (expand) hideKeyboard();
                     setDrawerExpanded(expand, true);
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        }
+    }
+
+    /** Expanded drawer body: a downward swipe closes the drawer right away. */
+    private final class DrawerHistoryPanel extends LinearLayout {
+        private final int touchSlop;
+        private float downRawX;
+        private float downRawY;
+        private float startHeight;
+        private boolean active;
+        private boolean dragging;
+
+        DrawerHistoryPanel(Context context) {
+            super(context);
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        private void begin(MotionEvent event) {
+            downRawX = event.getRawX();
+            downRawY = event.getRawY();
+            startHeight = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerCollapsedHeight;
+            dragging = false;
+            active = chatUiShown && drawerExpanded && drawerHistory.getVisibility() == VISIBLE;
+        }
+
+        private boolean canStartDrag(MotionEvent event) {
+            if (!active || dragging) return dragging;
+            float dy = event.getRawY() - downRawY;
+            float dx = event.getRawX() - downRawX;
+            return dy > touchSlop && Math.abs(dy) > Math.abs(dx);
+        }
+
+        private void startDrag(MotionEvent event) {
+            dragging = true;
+            cancelDrawerAnimator();
+            hideKeyboard();
+            applyDrawerHeight(startHeight - (event.getRawY() - downRawY));
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    begin(event);
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    if (canStartDrag(event)) {
+                        startDrag(event);
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    active = false;
+                    dragging = false;
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (!active) begin(event);
+                    return active;
+                case MotionEvent.ACTION_MOVE:
+                    if (!active) return false;
+                    if (!dragging && canStartDrag(event)) startDrag(event);
+                    else if (dragging) applyDrawerHeight(startHeight - (event.getRawY() - downRawY));
+                    return active;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    if (!active) return false;
+                    boolean wasDragging = dragging;
+                    active = false;
+                    dragging = false;
+                    if (!wasDragging) return false;
+                    float dy = event.getRawY() - downRawY;
+                    int mid = (drawerCollapsedHeight + drawerExpandedHeight()) / 2;
+                    boolean close = dy > dp(24) || drawerSheet.getHeight() < mid;
+                    if (close) hideKeyboard();
+                    setDrawerExpanded(!close, true);
                     return true;
                 }
                 default:
@@ -1120,14 +1183,12 @@ final class FishView extends FrameLayout {
             return;
         }
         String activeId = snap == null ? "" : snap.chatId;
-        int maxTitle = Math.max(dp(110), getResources().getDisplayMetrics().widthPixels - dp(214));
         for (int i = 0; i < chats.size(); i += 1) {
             final AgentModels.Chat chat = chats.get(i);
             final boolean active = chat.id != null && chat.id.equals(activeId);
             LinearLayout row = new LinearLayout(context);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.TOP);
-            row.setPadding(dp(10), dp(10), dp(10), dp(10));
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(14), dp(11), dp(14), dp(11));
             row.setBackground(NativeTheme.rounded(active ? accentSoft() : 0, dp(13)));
             row.setClickable(true);
             row.setOnClickListener(new OnClickListener() {
@@ -1152,34 +1213,40 @@ final class FishView extends FrameLayout {
                 }
             });
 
-            ImageView icon = new ImageView(context);
-            icon.setImageResource(R.drawable.ic_comment_bubble);
-            icon.setColorFilter(active ? 0xFFFFFFFF : NativeTheme.secondary(context));
-            icon.setPadding(dp(7), dp(7), dp(7), dp(7));
-            icon.setBackground(NativeTheme.rounded(active ? NativeTheme.navBlue(context)
-                : (NativeTheme.isDark(context) ? 0x14FFFFFF : 0x0A000000), dp(10)));
-            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(29), dp(29));
-            iconParams.rightMargin = dp(10);
-            iconParams.topMargin = dp(1);
-            row.addView(icon, iconParams);
-
-            LinearLayout main = new LinearLayout(context);
-            main.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams mainParams = new LinearLayout.LayoutParams(0, -2, 1f);
-            row.addView(main, mainParams);
-
-            LinearLayout top = new LinearLayout(context);
-            top.setOrientation(LinearLayout.HORIZONTAL);
-            top.setGravity(Gravity.CENTER_VERTICAL);
+            // Three lines, full width: title, subtitle, then time + price.
             TextView name = new TextView(context);
             name.setText(chat.title == null || chat.title.trim().isEmpty() ? "新对话" : chat.title);
             name.setTextColor(NativeTheme.foreground(context));
-            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             name.setTypeface(NativeTheme.titleTypeface());
             name.setSingleLine(true);
             name.setEllipsize(TextUtils.TruncateAt.END);
-            name.setMaxWidth(maxTitle);
-            top.addView(name, new LinearLayout.LayoutParams(-2, -2));
+            row.addView(name, new LinearLayout.LayoutParams(-1, -2));
+
+            TextView sub = new TextView(context);
+            sub.setText(lastUserPreview(chat));
+            sub.setTextColor(NativeTheme.secondary(context));
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            sub.setTypeface(NativeTheme.bodyTypeface());
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
+            subParams.topMargin = dp(4);
+            row.addView(sub, subParams);
+
+            LinearLayout metaRow = new LinearLayout(context);
+            metaRow.setOrientation(LinearLayout.HORIZONTAL);
+            metaRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView meta = new TextView(context);
+            String time = chatTime(chat.updatedAt);
+            String turns = userTurnCount(chat) + " 轮对话";
+            meta.setText(time.isEmpty() ? turns : time + " · " + turns);
+            meta.setTextColor(NativeTheme.tertiary(context));
+            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            meta.setTypeface(NativeTheme.bodyTypeface());
+            meta.setSingleLine(true);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            metaRow.addView(meta, new LinearLayout.LayoutParams(0, -2, 1f));
 
             TextView costTag = new TextView(context);
             costTag.setText(String.format(Locale.US, "¥%.4f", chat.costCny));
@@ -1191,31 +1258,11 @@ final class FishView extends FrameLayout {
             costTag.setPadding(dp(6), dp(2), dp(6), dp(2));
             costTag.setSingleLine(true);
             LinearLayout.LayoutParams costParams = new LinearLayout.LayoutParams(-2, -2);
-            costParams.leftMargin = dp(6);
-            top.addView(costTag, costParams);
-            main.addView(top, new LinearLayout.LayoutParams(-1, -2));
-
-            TextView sub = new TextView(context);
-            sub.setText(lastUserPreview(chat));
-            sub.setTextColor(NativeTheme.secondary(context));
-            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            sub.setTypeface(NativeTheme.bodyTypeface());
-            sub.setSingleLine(true);
-            sub.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
-            subParams.topMargin = dp(3);
-            main.addView(sub, subParams);
-
-            TextView meta = new TextView(context);
-            String time = chatTime(chat.updatedAt);
-            String turns = userTurnCount(chat) + " 轮对话";
-            meta.setText(time.isEmpty() ? turns : time + " · " + turns);
-            meta.setTextColor(NativeTheme.tertiary(context));
-            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            meta.setTypeface(NativeTheme.bodyTypeface());
-            LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(-1, -2);
-            metaParams.topMargin = dp(2);
-            main.addView(meta, metaParams);
+            costParams.leftMargin = dp(8);
+            metaRow.addView(costTag, costParams);
+            LinearLayout.LayoutParams metaRowParams = new LinearLayout.LayoutParams(-1, -2);
+            metaRowParams.topMargin = dp(6);
+            row.addView(metaRow, metaRowParams);
 
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
             rowParams.bottomMargin = dp(2);
@@ -1231,6 +1278,7 @@ final class FishView extends FrameLayout {
             drawerScrim.setVisibility(GONE);
             drawerScrim.setAlpha(0f);
             drawerHistory.setVisibility(GONE);
+            drawerComposerSlot.setVisibility(VISIBLE);
             if (drawerExpanded) {
                 drawerExpanded = false;
                 cancelDrawerAnimator();
@@ -1253,7 +1301,7 @@ final class FishView extends FrameLayout {
                     drawerSheet.setLayoutParams(lp);
                     drawerScrim.setVisibility(GONE);
                     drawerScrim.setAlpha(0f);
-                    drawerHistory.setVisibility(GONE);
+                    showDrawerComposerPanel();
                 }
             }
             emptyUiShown = false;
