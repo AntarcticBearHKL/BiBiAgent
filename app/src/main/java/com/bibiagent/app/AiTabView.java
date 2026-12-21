@@ -20,7 +20,6 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
-import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 import android.util.Base64;
 import android.util.TypedValue;
@@ -179,7 +178,8 @@ final class AiTabView extends FrameLayout {
         super(context);
         this.context = context;
         boolean dark = NativeTheme.isDark(context);
-        this.colBg = dark ? 0xFF0F1013 : 0xFFF3EFE7;
+        // Keep the AI tab on the same flat surface color as the other player tabs.
+        this.colBg = NativeTheme.surface(context);
         this.colSurface = dark ? 0xFF18191E : 0xFFFFFCF6;
         this.colSurface2 = dark ? 0xFF1F2026 : 0xFFF7F2E9;
         this.colSurface3 = dark ? 0xFF27282F : 0xFFEEE8DD;
@@ -1175,7 +1175,7 @@ final class AiTabView extends FrameLayout {
         for (int i = 0; i < count; i += 1) {
             ClipRow row = clipRows.get(i);
             if (row.root.getParent() != rowsBox) continue;
-            float y = row.root.getTop() + row.contentRow.getTop() + row.thumb.getTop() + row.thumb.getHeight() / 2f;
+            float y = row.root.getTop() + row.timeView.getTop() + row.timeView.getHeight() / 2f;
             tops[i] = y;
         }
         timelineTops = tops;
@@ -1205,36 +1205,32 @@ final class AiTabView extends FrameLayout {
         root.setFocusable(true);
         int padTop = first ? dp(4f) : dp(10f);
         int padBottom = last ? dp(0f) : dp(10f);
-        root.setPadding(0, 0, 0, padBottom);
+        root.setPadding(dp(18f), 0, 0, padBottom);
         row.root = root;
 
         if (!first) {
             View divider = new View(context);
             divider.setBackgroundColor(colLine);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f)));
-            dlp.leftMargin = dp(86f);
             root.addView(divider, dlp);
         }
+
+        row.timeView = new TextView(context);
+        row.timeView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        row.timeView.setSingleLine(true);
+        row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        row.timeView.setIncludeFontPadding(false);
+        row.timeView.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(-1, -2);
+        timeLp.topMargin = padTop;
+        timeLp.bottomMargin = dp(5f);
+        root.addView(row.timeView, timeLp);
 
         LinearLayout contentRow = new LinearLayout(context);
         contentRow.setOrientation(LinearLayout.HORIZONTAL);
         contentRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(-1, -2);
-        topLp.topMargin = padTop;
-        root.addView(contentRow, topLp);
+        root.addView(contentRow, new LinearLayout.LayoutParams(-1, -2));
         row.contentRow = contentRow;
-
-        row.timeView = new TextView(context);
-        row.timeView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        row.timeView.setSingleLine(true);
-        row.timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        row.timeView.setIncludeFontPadding(false);
-        row.timeView.setPadding(0, 0, dp(3f), 0);
-        row.timeView.setLayoutParams(new LinearLayout.LayoutParams(dp(64f), -2));
-        contentRow.addView(row.timeView);
-
-        View axis = new View(context);
-        contentRow.addView(axis, new LinearLayout.LayoutParams(dp(22f), dp(43f)));
 
         row.thumb = new ThumbView(context);
         contentRow.addView(row.thumb, new LinearLayout.LayoutParams(dp(76f), dp(43f)));
@@ -1278,7 +1274,7 @@ final class AiTabView extends FrameLayout {
             reason.setMaxLines(3);
             reason.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-            rlp.leftMargin = dp(94f);
+            rlp.leftMargin = dp(8f);
             rlp.topMargin = dp(6f);
             root.addView(reason, rlp);
         }
@@ -1621,21 +1617,12 @@ final class AiTabView extends FrameLayout {
 
         void applyPassed() {
             if (timeView == null) return;
-            String sep = "–";
             SpannableStringBuilder sb = new SpannableStringBuilder();
-            if (continuesPrev) {
-                int s = sb.length();
-                sb.append("→");
-                sb.setSpan(new ForegroundColorSpan(colTextFaint), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new RelativeSizeSpan(0.86f), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.append(" ").append(clock(endS));
-            } else {
-                sb.append(clock(startS));
-                int s = sb.length();
-                sb.append(sep);
-                sb.setSpan(new ForegroundColorSpan(colTextFaint), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.append(clock(endS));
-            }
+            sb.append(clock(startS));
+            int s = sb.length();
+            sb.append("–");
+            sb.setSpan(new ForegroundColorSpan(colTextFaint), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.append(clock(endS));
             timeView.setText(sb);
             timeView.setTextColor(passed ? colAccent : colTextDim);
             timeView.setTypeface(passed ? NativeTheme.boldTypeface() : NativeTheme.bodyTypeface());
@@ -1728,7 +1715,7 @@ final class AiTabView extends FrameLayout {
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             if (tops.length == 0) return;
-            float x = dp(75f);
+            float x = dp(6f);
             float lineW = dp(2f);
             float radius = dp(1f);
             if (trackHeight > 0.1f) {
