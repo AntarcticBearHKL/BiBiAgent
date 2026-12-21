@@ -4481,7 +4481,8 @@ final class PlayerOverlay extends FrameLayout {
                         PlayerOverlay.this.aiView.updatePlayback(target, PlayerOverlay.this.durationMs,
                             PlayerOverlay.this.engine.isPlaying());
                     }
-                    PlayerOverlay.this.showControls();
+                    // Jumping from an AI sidebar clip must not surface the player
+                    // controls / seek progress bar.
                 }
             });
         this.contentHost.addView(this.aiView, 0, new FrameLayout.LayoutParams(-1, -1));
