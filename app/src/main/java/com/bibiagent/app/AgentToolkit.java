@@ -57,10 +57,12 @@ import okhttp3.ResponseBody;
 final class AgentToolkit {
     private static final String UA =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
+    // 6x5 contact sheet tuned to DeepSeek's ~1300x1300 (1.69M pixel) image
+    // preprocessing budget: 6*316 x 5*178 = 1896x890 = 1,687,440 pixels.
     private static final int SHEET_COLS = 6;
     private static final int SHEET_ROWS = 5;
-    private static final int CELL_W = 256;
-    private static final int CELL_H = 144;
+    private static final int CELL_W = 316;
+    private static final int CELL_H = 178;
     private static final String TAG = "BiBiAgentToolkit";
     private static final int MEDIA_RANGE_BLOCK = 512 * 1024;
     private static final int MEDIA_RANGE_MEM_BLOCKS = 24;
@@ -2899,7 +2901,7 @@ final class AgentToolkit {
             File parent = outFile.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
             try (FileOutputStream out = new FileOutputStream(outFile)) {
-                sheet.compress(Bitmap.CompressFormat.JPEG, 76, out);
+                sheet.compress(Bitmap.CompressFormat.JPEG, 80, out);
             }
             result.file = outFile;
             pruneMediaRangeCache();
