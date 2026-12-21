@@ -1054,91 +1054,14 @@ final class FishView extends FrameLayout {
         }
     }
 
-    /** Expanded drawer body: a downward swipe closes the drawer right away. */
+    /**
+     * Expanded drawer body: scrolls history records normally. Downward swipes
+     * never close here because they conflict with reading the list; the top grip
+     * tap/chevron/scrim collapse the drawer instead.
+     */
     private final class DrawerHistoryPanel extends LinearLayout {
-        private final int touchSlop;
-        private float downRawX;
-        private float downRawY;
-        private float startProgress;
-        private boolean active;
-        private boolean dragging;
-
         DrawerHistoryPanel(Context context) {
             super(context);
-            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        }
-
-        private void begin(MotionEvent event) {
-            downRawX = event.getRawX();
-            downRawY = event.getRawY();
-            startProgress = drawerProgress();
-            dragging = false;
-            active = chatUiShown && drawerExpanded && drawerHistory.getVisibility() == VISIBLE;
-        }
-
-        private boolean canStartDrag(MotionEvent event) {
-            if (!active || dragging) return dragging;
-            float dy = event.getRawY() - downRawY;
-            float dx = event.getRawX() - downRawX;
-            return dy > touchSlop && Math.abs(dy) > Math.abs(dx);
-        }
-
-        private void startDrag(MotionEvent event) {
-            dragging = true;
-            cancelDrawerAnimator();
-            hideKeyboard();
-            applyDrawerProgress(startProgress - (event.getRawY() - downRawY) / drawerSlideSpan());
-        }
-
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent event) {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    begin(event);
-                    return false;
-                case MotionEvent.ACTION_MOVE:
-                    if (canStartDrag(event)) {
-                        startDrag(event);
-                        return true;
-                    }
-                    return false;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    active = false;
-                    dragging = false;
-                    return false;
-                default:
-                    return false;
-            }
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent event) {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    if (!active) begin(event);
-                    return active;
-                case MotionEvent.ACTION_MOVE:
-                    if (!active) return false;
-                    if (!dragging && canStartDrag(event)) startDrag(event);
-                    else if (dragging) applyDrawerProgress(startProgress - (event.getRawY() - downRawY) / drawerSlideSpan());
-                    return active;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL: {
-                    if (!active) return false;
-                    boolean wasDragging = dragging;
-                    active = false;
-                    dragging = false;
-                    if (!wasDragging) return false;
-                    float dy = event.getRawY() - downRawY;
-                    boolean close = dy > dp(24) || drawerProgress() < 0.5f;
-                    if (close) hideKeyboard();
-                    setDrawerExpanded(!close, true);
-                    return true;
-                }
-                default:
-                    return false;
-            }
         }
     }
 

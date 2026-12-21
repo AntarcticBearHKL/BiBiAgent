@@ -4,6 +4,11 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -1160,7 +1165,7 @@ final class SidebarAiService {
         if (imageLabel != null && !imageLabel.trim().isEmpty()) {
             user.append("\n\n## 圈选画面（图片输入）\n");
             user.append("用户随这条提问附上了一张从当前视频截取的圈选画面（").append(imageLabel.trim())
-                .append("），已作为图片附在本消息中。请先看这张图片再回答或处理，不要忽略图片，也不要声称看不到图片。");
+                .append("），图片上已保留用户画出的圈选笔迹，并已作为图片附在本消息中。请先看这张图片再回答或处理，不要忽略图片，也不要声称看不到图片。");
         }
         user.append("\n\n请按上面的规则处理用户补充；需要回复时只用 1 句以内尽可能简短的 Markdown 中文回复用户，不要展开或解释过程。");
         return user.toString();
@@ -1740,7 +1745,9 @@ final class SidebarAiService {
      * normalized region the user circled with two fingers, and persist it as a
      * small JPEG attachment for the LLM.
      */
-    String captureFrameRegion(String bvid, long cid, double seconds, float left, float top, float right, float bottom) throws Exception {
+    String captureFrameRegion(String bvid, long cid, double seconds,
+                              float left, float top, float right, float bottom,
+                              Path normalizedStrokePath) throws Exception {
         String id = bvid == null ? "" : bvid.trim();
         if (id.isEmpty() || cid <= 0) throw new IllegalStateException("缺少视频信息");
         float l = Math.max(0f, Math.min(1f, Math.min(left, right)));
@@ -1764,25 +1771,59 @@ final class SidebarAiService {
             int cw = Math.min(sw - x1, x2 - x1);
             int ch = Math.min(sh - y1, y2 - y1);
             if (cw <= 0 || ch <= 0) throw new IllegalStateException("选区无效");
-            Bitmap crop = Bitmap.createBitmap(src, x1, y1, cw, ch);
+            int outW = cw;
+            int outH = ch;
+            if (cw > 900) {
+                outW = 900;
+                outH = Math.max(1, Math.round(ch * (outW / (float) cw)));
+            }
+            Bitmap output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
             try {
-                if (crop.getWidth() > 900) {
-                    int nw = 900;
-                    int nh = Math.max(1, Math.round(crop.getHeight() * (nw / (float) crop.getWidth())));
-                    Bitmap scaled = Bitmap.createScaledBitmap(crop, nw, nh, true);
-                    try {
-                        return writeFrameFile(id, scaled);
-                    } finally {
-                        if (scaled != crop) scaled.recycle();
-                    }
+                Canvas canvas = new Canvas(output);
+                Paint blit = new Paint(Paint.FILTER_BITMAP_FLAG);
+                canvas.drawBitmap(src, new Rect(x1, y1, x1 + cw, y1 + ch), new Rect(0, 0, outW, outH), blit);
+                if (normalizedStrokePath != null) {
+                    drawArStroke(canvas, normalizedStrokePath, sw, sh, x1, y1, cw, ch, outW, outH);
                 }
-                return writeFrameFile(id, crop);
+                return writeFrameFile(id, output);
             } finally {
-                try { crop.recycle(); } catch (Throwable ignored) {}
+                try { output.recycle(); } catch (Throwable ignored) {}
             }
         } finally {
             try { src.recycle(); } catch (Throwable ignored) {}
         }
+    }
+
+    /** Draw the user's smoothed AR ring onto the cropped frame exactly where it sat on screen. */
+    private void drawArStroke(Canvas canvas, Path normalizedPath, int srcW, int srcH,
+                              int cropX, int cropY, int cropW, int cropH, int outW, int outH) {
+        Matrix matrix = new Matrix();
+        float sx = srcW * (outW / (float) cropW);
+        float sy = srcH * (outH / (float) cropH);
+        matrix.setScale(sx, sy);
+        matrix.postTranslate(-cropX * (outW / (float) cropW), -cropY * (outH / (float) cropH));
+        Path mapped = new Path();
+        normalizedPath.transform(matrix, mapped);
+        int accent = NativeTheme.isDark(context) ? 0xFF8AA7FF : 0xFF2F5BEA;
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor((accent & 0x00FFFFFF) | 0x1A000000);
+        canvas.drawPath(mapped, fill);
+        float base = Math.max(4f, outW * 0.0075f);
+        Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
+        halo.setStyle(Paint.Style.STROKE);
+        halo.setStrokeCap(Paint.Cap.ROUND);
+        halo.setStrokeJoin(Paint.Join.ROUND);
+        halo.setStrokeWidth(base * 2.2f);
+        halo.setColor(0xEFFFFFFF);
+        canvas.drawPath(mapped, halo);
+        Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(base);
+        stroke.setColor(accent);
+        canvas.drawPath(mapped, stroke);
     }
 
     private String writeFrameFile(String bvid, Bitmap bitmap) throws Exception {

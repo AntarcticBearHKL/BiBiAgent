@@ -2,6 +2,7 @@ package com.bibiagent.app;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -121,6 +122,19 @@ final class ArCircleOverlayView extends View {
 
     boolean isActive() {
         return drawing || finished;
+    }
+
+    /** Smoothed closed stroke path in 0..1 video-content coordinates, or null. */
+    Path normalizedStrokePath() {
+        if (points.isEmpty() || videoRect.isEmpty() || videoRect.width() <= 0f || videoRect.height() <= 0f) {
+            return null;
+        }
+        Matrix matrix = new Matrix();
+        matrix.setScale(1f / videoRect.width(), 1f / videoRect.height());
+        matrix.postTranslate(-videoRect.left / videoRect.width(), -videoRect.top / videoRect.height());
+        Path out = new Path();
+        path.transform(matrix, out);
+        return out;
     }
 
     /** Normalized bounds inside the visible video content rect, or null when invalid. */

@@ -578,7 +578,7 @@ class ChatDrawerOverlay extends FrameLayout {
         this.historyEmpty.setVisibility(GONE);
 
         TextView hint = new TextView(context);
-        hint.setText("下滑收起 · 点击任意对话直接展开");
+        hint.setText("点右上角收起 · 点击任意对话直接展开");
         hint.setTextColor(NativeTheme.tertiary(context));
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         hint.setGravity(Gravity.CENTER);
@@ -1841,7 +1841,6 @@ class ChatDrawerOverlay extends FrameLayout {
         private float downY;
         private long downAt;
         private boolean dragging;
-        private float dragDy;
 
         DrawerSheet(Context ctx) {
             super(ctx);
@@ -1857,21 +1856,17 @@ class ChatDrawerOverlay extends FrameLayout {
                 downY = ev.getRawY();
                 downAt = SystemClock.uptimeMillis();
                 dragging = false;
-                dragDy = 0f;
                 return false;
             }
-            if (action == MotionEvent.ACTION_MOVE && !dragging && mode != MODE_HIDDEN) {
+            // Only the collapsed peek reacts to an upward swipe. Expanded panels
+            // (history / chat / ask) leave all vertical gestures to their scroll
+            // views and never close on a downward swipe.
+            if (action == MotionEvent.ACTION_MOVE && !dragging && mode == MODE_COLLAPSED) {
                 float dy = ev.getRawY() - downY;
                 float dx = ev.getRawX() - downX;
-                if (Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx) * 1.15f) {
-                    if (mode == MODE_COLLAPSED && dy < 0f) {
-                        startDrag();
-                        return true;
-                    }
-                    if (mode != MODE_COLLAPSED && dy > 0f) {
-                        startDrag();
-                        return true;
-                    }
+                if (dy < -touchSlop && Math.abs(dy) > Math.abs(dx) * 1.15f) {
+                    startDrag();
+                    return true;
                 }
             }
             return false;
@@ -1879,12 +1874,10 @@ class ChatDrawerOverlay extends FrameLayout {
 
         private void startDrag() {
             dragging = true;
-            dragDy = 0f;
             if (sheetAnimator != null) {
                 sheetAnimator.cancel();
                 sheetAnimator = null;
             }
-            hideKeyboard();
         }
 
         @Override
@@ -1898,22 +1891,13 @@ class ChatDrawerOverlay extends FrameLayout {
                 return true;
             }
             if (action == MotionEvent.ACTION_MOVE) {
+                if (mode != MODE_COLLAPSED) return true;
                 float dy = ev.getRawY() - downY;
-                if (!dragging) {
-                    if (mode == MODE_COLLAPSED && dy < -touchSlop) startDrag();
-                    else if (mode != MODE_COLLAPSED && dy > touchSlop) startDrag();
-                }
+                if (!dragging && dy < -touchSlop) startDrag();
                 if (dragging) {
-                    dragDy = dy;
-                    float applied;
-                    if (mode == MODE_COLLAPSED) {
-                        // Keep the peek anchored to the bottom edge while swiping up;
-                        // the opening slide starts once the gesture is released.
-                        applied = 0f;
-                    } else {
-                        applied = Math.max(0f, dy);
-                    }
-                    sheet.setTranslationY(applied);
+                    // Keep the peek anchored to the bottom edge while swiping up;
+                    // the opening slide starts once the gesture is released.
+                    sheet.setTranslationY(0f);
                     updateShadowForSheet();
                 }
                 return true;
@@ -1932,21 +1916,7 @@ class ChatDrawerOverlay extends FrameLayout {
                     } else {
                         updateShadowForSheet();
                     }
-                } else {
-                    if (action == MotionEvent.ACTION_UP && (dy > dp(64) || velocity > 520f)) {
-                        // Keep the drag offset so setMode's closing animation continues from the finger.
-                        closeDrawer();
-                    } else {
-                        sheet.animate().translationY(0f).setDuration(DrawerMotion.SETTLE_MS)
-                            .setInterpolator(DrawerMotion.easeOut()).withEndAction(new Runnable() {
-                            @Override
-                            public void run() {
-                                updateShadowForSheet();
-                            }
-                        }).start();
-                    }
                 }
-                dragDy = 0f;
                 return true;
             }
             return super.onTouchEvent(ev);

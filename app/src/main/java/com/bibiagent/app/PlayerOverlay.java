@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Path;
 import android.graphics.RenderEffect;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -1308,9 +1309,11 @@ final class PlayerOverlay extends FrameLayout {
         this.arDispatchActive = false;
         boolean selected = false;
         float[] region = null;
+        Path strokePath = null;
         if (!cancelled && this.arOverlay != null) {
             selected = this.arOverlay.finish();
             region = selected ? this.arOverlay.normalizedSelection() : null;
+            strokePath = selected ? this.arOverlay.normalizedStrokePath() : null;
         } else if (this.arOverlay != null) {
             this.arOverlay.cancel();
         }
@@ -1328,6 +1331,7 @@ final class PlayerOverlay extends FrameLayout {
         final float t = region[1];
         final float r = region[2];
         final float b = region[3];
+        final Path stroke = strokePath;
         final long cid = this.currentPageCid > 0 ? this.currentPageCid : (this.item.cid > 0 ? this.item.cid : 0L);
         final long positionMs = Math.max(0L, this.engine.player().getCurrentPosition());
         final double seconds = positionMs / 1000.0;
@@ -1347,7 +1351,7 @@ final class PlayerOverlay extends FrameLayout {
                 String path = "";
                 String failure = "";
                 try {
-                    path = agentEngine.sidebar().captureFrameRegion(bvid, cid, seconds, l, t, r, b);
+                    path = agentEngine.sidebar().captureFrameRegion(bvid, cid, seconds, l, t, r, b, stroke);
                 } catch (Throwable error) {
                     failure = AgentEngine.messageOf(error);
                 }
