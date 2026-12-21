@@ -489,7 +489,7 @@ final class FishView extends FrameLayout {
         drawerSheet.setElevation(dp(14));
         drawerSheet.setClipChildren(true);
         drawerSheet.setClipToPadding(true);
-        FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, drawerCollapsedHeight);
+        FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, drawerExpandedHeight());
         sheetParams.gravity = Gravity.BOTTOM;
         addView(drawerSheet, sheetParams);
         drawerSheet.setVisibility(GONE);
@@ -508,11 +508,14 @@ final class FishView extends FrameLayout {
         drawerSheet.addView(gripWrap, new LinearLayout.LayoutParams(-1, dp(20)));
         installDrawerGripTouch(gripWrap);
 
-        this.drawerComposerSlot = new DrawerComposerSlot(context);
-        drawerComposerSlot.setPadding(dp(14), dp(2), dp(14), dp(14) + navBarHeight);
-        drawerSheet.addView(drawerComposerSlot, new LinearLayout.LayoutParams(-1, -2));
+        // The body stacks history behind the composer tray. The whole sheet keeps
+        // its expanded height and slides via translationY; the composer fades out
+        // as the history list is revealed, so drag/open/collapse stay on the UI
+        // thread without per-frame layout passes.
+        FrameLayout drawerBody = new FrameLayout(context);
+        drawerBody.setClipChildren(true);
 
-        // Expanded drawer is only chat history: the composer is removed while open.
+        // Expanded drawer is only chat history: the composer is hidden while open.
         this.drawerHistory = new DrawerHistoryPanel(context);
         drawerHistory.setOrientation(LinearLayout.VERTICAL);
         drawerHistory.setVisibility(GONE);
@@ -540,7 +543,13 @@ final class FishView extends FrameLayout {
             }
         });
         drawerHistory.addView(drawerHistoryRecycler, new LinearLayout.LayoutParams(-1, 0, 1f));
-        drawerSheet.addView(drawerHistory, new LinearLayout.LayoutParams(-1, 0, 1f));
+        drawerBody.addView(drawerHistory, new FrameLayout.LayoutParams(-1, -1));
+
+        this.drawerComposerSlot = new DrawerComposerSlot(context);
+        drawerComposerSlot.setPadding(dp(14), dp(2), dp(14), dp(14) + navBarHeight);
+        drawerComposerSlot.setBackgroundColor(NativeTheme.card(context));
+        drawerBody.addView(drawerComposerSlot, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        drawerSheet.addView(drawerBody, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // ---- status bar gradient blur + floating settings ----
         this.topBlur = new FrostedBackdropView(context);
@@ -798,47 +807,81 @@ final class FishView extends FrameLayout {
 
     // ------------------------------------------------------------ drawer + history
 
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (h > 0 && h != oldh && drawerSheet != null && chatUiShown) {
+            if (!drawerAnimating) {
+                applyDrawerProgress(drawerExpanded ? 1f : 0f);
+            } else {
+                ensureDrawerSheetHeight();
+            }
+        }
+    }
+
     private int drawerExpandedHeight() {
         int h = getHeight();
         if (h <= 0) h = context.getResources().getDisplayMetrics().heightPixels;
         return Math.max(drawerCollapsedHeight + dp(140), Math.round(h * 0.74f));
     }
 
-    private void applyDrawerHeight(float height) {
-        int max = drawerExpandedHeight();
-        int ih = Math.max(drawerCollapsedHeight, Math.min(max, Math.round(height)));
+    private void ensureDrawerSheetHeight() {
+        int target = drawerExpandedHeight();
         ViewGroup.LayoutParams lp = drawerSheet.getLayoutParams();
-        if (lp.height != ih) {
-            lp.height = ih;
+        if (lp != null && lp.height != target) {
+            lp.height = target;
             drawerSheet.setLayoutParams(lp);
         }
+    }
+
+    private int drawerSlideSpan() {
+        return Math.max(1, drawerExpandedHeight() - drawerCollapsedHeight);
+    }
+
+    private float drawerProgress() {
+        if (drawerSheet == null || drawerSheet.getVisibility() != VISIBLE) return drawerExpanded ? 1f : 0f;
+        float ty = drawerSheet.getTranslationY();
+        return Math.max(0f, Math.min(1f, 1f - ty / drawerSlideSpan()));
+    }
+
+    /** Drive the whole drawer transition from one 0..1 value. */
+    private void applyDrawerProgress(float progress) {
+        ensureDrawerSheetHeight();
+        float p = Math.max(0f, Math.min(1f, progress));
+        int expandedH = drawerExpandedHeight();
+        int collapsedH = drawerCollapsedHeight;
+        float ty = (expandedH - collapsedH) * (1f - p);
+        drawerSheet.setTranslationY(ty);
         if (drawerShadow != null) {
             boolean visible = drawerSheet.getVisibility() == VISIBLE;
             drawerShadow.setVisibility(visible ? VISIBLE : GONE);
-            if (visible) drawerShadow.setTranslationY(-(ih + drawerSheet.getTranslationY()));
+            if (visible) drawerShadow.setTranslationY(ty - expandedH);
         }
-        float span = Math.max(1f, max - drawerCollapsedHeight);
-        float frac = Math.max(0f, Math.min(1f, (ih - drawerCollapsedHeight) / span));
-        if (frac > 0.01f) {
-            drawerScrim.setVisibility(VISIBLE);
-            drawerScrim.setAlpha(frac);
-        } else {
-            drawerScrim.setVisibility(GONE);
-            drawerScrim.setAlpha(0f);
+        if (drawerScrim != null) {
+            if (p > 0.01f) {
+                drawerScrim.setVisibility(VISIBLE);
+                drawerScrim.setAlpha(p);
+            } else {
+                drawerScrim.setVisibility(GONE);
+                drawerScrim.setAlpha(0f);
+            }
+        }
+        if (drawerComposerSlot != null) {
+            float composerAlpha = 1f - Math.min(1f, p * 1.35f);
+            drawerComposerSlot.setAlpha(composerAlpha);
+            int visibility = composerAlpha > 0.01f ? VISIBLE : INVISIBLE;
+            if (drawerComposerSlot.getVisibility() != visibility) drawerComposerSlot.setVisibility(visibility);
+        }
+        if (drawerHistory != null) {
+            int visibility = drawerSheet.getVisibility() == VISIBLE ? VISIBLE : GONE;
+            if (drawerHistory.getVisibility() != visibility) drawerHistory.setVisibility(visibility);
         }
     }
 
-    private void showDrawerHistoryPanel() {
-        if (drawerHistory.getVisibility() != VISIBLE) {
+    private void prepareDrawerHistoryForReveal() {
+        if (drawerHistoryDirty || drawerHistoryItems.isEmpty()) {
             reloadDrawerHistory(engine.snapshot());
-            drawerHistory.setVisibility(VISIBLE);
         }
-        if (drawerComposerSlot.getVisibility() != GONE) drawerComposerSlot.setVisibility(GONE);
-    }
-
-    private void showDrawerComposerPanel() {
-        if (drawerHistory.getVisibility() != GONE) drawerHistory.setVisibility(GONE);
-        if (drawerComposerSlot.getVisibility() != VISIBLE) drawerComposerSlot.setVisibility(VISIBLE);
     }
 
     private void cancelDrawerAnimator() {
@@ -855,66 +898,51 @@ final class FishView extends FrameLayout {
             drawerExpanded = false;
             return;
         }
-        int target = expand ? drawerExpandedHeight() : drawerCollapsedHeight;
+        ensureDrawerSheetHeight();
+        float targetProgress = expand ? 1f : 0f;
+        float from = drawerProgress();
         if (drawerExpanded == expand && drawerAnimator == null && drawerSheet.getVisibility() == VISIBLE
-            && drawerSheet.getHeight() == target) {
-            if (expand) {
-                showDrawerHistoryPanel();
-                drawerScrim.setVisibility(VISIBLE);
-                drawerScrim.setAlpha(1f);
-                applyDrawerHeight(drawerExpandedHeight());
-            }
+            && Math.abs(from - targetProgress) < 0.001f) {
+            applyDrawerProgress(targetProgress);
             return;
         }
+        boolean wasExpanded = drawerExpanded;
         drawerExpanded = expand;
         cancelDrawerAnimator();
-        if (expand) {
-            showDrawerHistoryPanel();
+        if (expand && (!wasExpanded || drawerHistoryDirty)) {
+            reloadDrawerHistory(engine.snapshot());
         }
-        int from = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerCollapsedHeight;
-        int to = target;
-        if (!animate || from == to) {
-            applyDrawerHeight(to);
-            if (expand) {
-                showDrawerHistoryPanel();
-                drawerScrim.setVisibility(VISIBLE);
-                drawerScrim.setAlpha(1f);
-            } else {
-                showDrawerComposerPanel();
-                drawerScrim.setVisibility(GONE);
-                drawerScrim.setAlpha(0f);
-            }
+        if (!animate || Math.abs(from - targetProgress) < 0.001f) {
+            applyDrawerProgress(targetProgress);
+            if (!expand) hideKeyboard();
             return;
         }
         drawerAnimating = true;
-        if (expand) {
-            drawerScrim.setVisibility(VISIBLE);
-            drawerScrim.setAlpha(Math.max(0.05f, drawerScrim.getAlpha()));
-        }
-        drawerAnimator = ValueAnimator.ofFloat(from, to);
-        drawerAnimator.setDuration(280L);
-        drawerAnimator.setInterpolator(new DecelerateInterpolator());
+        drawerAnimator = ValueAnimator.ofFloat(from, targetProgress);
+        drawerAnimator.setDuration(DrawerMotion.durationFor(expand, Math.abs(targetProgress - from)));
+        drawerAnimator.setInterpolator(DrawerMotion.easeOut());
         drawerAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator animation) {
-                applyDrawerHeight((Float) animation.getAnimatedValue());
+                applyDrawerProgress((Float) animation.getAnimatedValue());
             }
         });
         drawerAnimator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
             @Override
             public void onAnimationEnd(Animator animation) {
                 if (drawerAnimator != animation) return;
                 drawerAnimator = null;
                 drawerAnimating = false;
-                if (expand) {
-                    showDrawerHistoryPanel();
-                    drawerScrim.setVisibility(VISIBLE);
-                    drawerScrim.setAlpha(1f);
-                } else {
-                    showDrawerComposerPanel();
-                    drawerScrim.setVisibility(GONE);
-                    drawerScrim.setAlpha(0f);
-                }
+                if (cancelled) return;
+                applyDrawerProgress(expand ? 1f : 0f);
+                if (!expand) hideKeyboard();
             }
         });
         drawerAnimator.start();
@@ -939,7 +967,7 @@ final class FishView extends FrameLayout {
         private final int touchSlop;
         private float downRawX;
         private float downRawY;
-        private float startHeight;
+        private float startProgress;
         private boolean active;
         private boolean dragging;
 
@@ -951,7 +979,7 @@ final class FishView extends FrameLayout {
         private void begin(MotionEvent event) {
             downRawX = event.getRawX();
             downRawY = event.getRawY();
-            startHeight = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerCollapsedHeight;
+            startProgress = drawerProgress();
             dragging = false;
             active = chatUiShown && !drawerExpanded && drawerSheet.getVisibility() == VISIBLE;
         }
@@ -967,8 +995,8 @@ final class FishView extends FrameLayout {
             dragging = true;
             cancelDrawerAnimator();
             hideKeyboard();
-            showDrawerHistoryPanel();
-            applyDrawerHeight(startHeight - (event.getRawY() - downRawY));
+            prepareDrawerHistoryForReveal();
+            applyDrawerProgress(startProgress - (event.getRawY() - downRawY) / drawerSlideSpan());
         }
 
         @Override
@@ -1002,7 +1030,7 @@ final class FishView extends FrameLayout {
                 case MotionEvent.ACTION_MOVE:
                     if (!active) return false;
                     if (!dragging && canStartDrag(event)) startDrag(event);
-                    else if (dragging) applyDrawerHeight(startHeight - (event.getRawY() - downRawY));
+                    else if (dragging) applyDrawerProgress(startProgress - (event.getRawY() - downRawY) / drawerSlideSpan());
                     return active;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
@@ -1012,11 +1040,10 @@ final class FishView extends FrameLayout {
                     dragging = false;
                     if (!wasDragging) return false;
                     float dy = event.getRawY() - downRawY;
-                    int mid = (drawerCollapsedHeight + drawerExpandedHeight()) / 2;
                     boolean expand;
                     if (dy < -dp(24)) expand = true;
                     else if (dy > dp(24)) expand = false;
-                    else expand = drawerSheet.getHeight() > mid;
+                    else expand = drawerProgress() > 0.5f;
                     if (expand) hideKeyboard();
                     setDrawerExpanded(expand, true);
                     return true;
@@ -1032,7 +1059,7 @@ final class FishView extends FrameLayout {
         private final int touchSlop;
         private float downRawX;
         private float downRawY;
-        private float startHeight;
+        private float startProgress;
         private boolean active;
         private boolean dragging;
 
@@ -1044,7 +1071,7 @@ final class FishView extends FrameLayout {
         private void begin(MotionEvent event) {
             downRawX = event.getRawX();
             downRawY = event.getRawY();
-            startHeight = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerCollapsedHeight;
+            startProgress = drawerProgress();
             dragging = false;
             active = chatUiShown && drawerExpanded && drawerHistory.getVisibility() == VISIBLE;
         }
@@ -1060,7 +1087,7 @@ final class FishView extends FrameLayout {
             dragging = true;
             cancelDrawerAnimator();
             hideKeyboard();
-            applyDrawerHeight(startHeight - (event.getRawY() - downRawY));
+            applyDrawerProgress(startProgress - (event.getRawY() - downRawY) / drawerSlideSpan());
         }
 
         @Override
@@ -1094,7 +1121,7 @@ final class FishView extends FrameLayout {
                 case MotionEvent.ACTION_MOVE:
                     if (!active) return false;
                     if (!dragging && canStartDrag(event)) startDrag(event);
-                    else if (dragging) applyDrawerHeight(startHeight - (event.getRawY() - downRawY));
+                    else if (dragging) applyDrawerProgress(startProgress - (event.getRawY() - downRawY) / drawerSlideSpan());
                     return active;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
@@ -1104,8 +1131,7 @@ final class FishView extends FrameLayout {
                     dragging = false;
                     if (!wasDragging) return false;
                     float dy = event.getRawY() - downRawY;
-                    int mid = (drawerCollapsedHeight + drawerExpandedHeight()) / 2;
-                    boolean close = dy > dp(24) || drawerSheet.getHeight() < mid;
+                    boolean close = dy > dp(24) || drawerProgress() < 0.5f;
                     if (close) hideKeyboard();
                     setDrawerExpanded(!close, true);
                     return true;
@@ -1119,7 +1145,7 @@ final class FishView extends FrameLayout {
     private void installDrawerGripTouch(View handle) {
         handle.setOnTouchListener(new OnTouchListener() {
             float downRawY;
-            float startHeight;
+            float startProgress;
             boolean moved;
             boolean active;
 
@@ -1129,20 +1155,18 @@ final class FishView extends FrameLayout {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         downRawY = event.getRawY();
-                        startHeight = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerCollapsedHeight;
+                        startProgress = drawerProgress();
                         moved = false;
                         active = true;
                         cancelDrawerAnimator();
-                        drawerScrim.setVisibility(drawerExpanded ? VISIBLE : GONE);
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         if (!active) return true;
                         float dy = event.getRawY() - downRawY;
                         if (Math.abs(dy) > dp(4)) moved = true;
                         if (moved) {
-                            float target = Math.max(drawerCollapsedHeight,
-                                Math.min(drawerExpandedHeight(), startHeight - dy));
-                            applyDrawerHeight(target);
+                            if (dy < 0f) prepareDrawerHistoryForReveal();
+                            applyDrawerProgress(startProgress - dy / drawerSlideSpan());
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
@@ -1151,7 +1175,6 @@ final class FishView extends FrameLayout {
                         active = false;
                         float dy2 = event.getRawY() - downRawY;
                         boolean expand;
-                        int mid = (drawerCollapsedHeight + drawerExpandedHeight()) / 2;
                         if (!moved) {
                             expand = !drawerExpanded;
                         } else if (dy2 < -dp(24)) {
@@ -1159,7 +1182,7 @@ final class FishView extends FrameLayout {
                         } else if (dy2 > dp(24)) {
                             expand = false;
                         } else {
-                            expand = drawerSheet.getHeight() > mid;
+                            expand = drawerProgress() > 0.5f;
                         }
                         if (!expand) hideKeyboard();
                         setDrawerExpanded(expand, true);
@@ -1490,6 +1513,7 @@ final class FishView extends FrameLayout {
             drawerScrim.setAlpha(0f);
             drawerHistory.setVisibility(GONE);
             drawerComposerSlot.setVisibility(VISIBLE);
+            drawerComposerSlot.setAlpha(1f);
             if (drawerExpanded) {
                 drawerExpanded = false;
                 cancelDrawerAnimator();
@@ -1507,14 +1531,12 @@ final class FishView extends FrameLayout {
             topBlur.setSource(threadScroll);
             attachComposer(drawerComposerSlot, false);
             if (!chatUiShown) {
-                if (!drawerExpanded) {
-                    ViewGroup.LayoutParams lp = drawerSheet.getLayoutParams();
-                    lp.height = drawerCollapsedHeight;
-                    drawerSheet.setLayoutParams(lp);
-                    drawerScrim.setVisibility(GONE);
-                    drawerScrim.setAlpha(0f);
-                    showDrawerComposerPanel();
-                }
+                ensureDrawerSheetHeight();
+                drawerScrim.setVisibility(GONE);
+                drawerScrim.setAlpha(0f);
+                applyDrawerProgress(drawerExpanded ? 1f : 0f);
+            } else if (!drawerAnimating) {
+                applyDrawerProgress(drawerExpanded ? 1f : 0f);
             }
             emptyUiShown = false;
             chatUiShown = true;

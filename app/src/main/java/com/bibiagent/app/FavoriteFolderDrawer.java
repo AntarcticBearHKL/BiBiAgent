@@ -118,19 +118,16 @@ final class FavoriteFolderDrawer {
         Context context = this.context;
         ScrollView scrollView = this.scroll;
         Objects.requireNonNull(sideLyingDialog);
-        DrawerRoot root = new DrawerRoot(context, sheet, scrollView, new Runnable() {
-        final FavoriteFolderDrawer f$0 = FavoriteFolderDrawer.this; // from class: com.bibiagent.app.FavoriteFolderDrawer$$ExternalSyntheticLambda10
+        final DrawerDragRoot root = new DrawerDragRoot(context, sheet, scrollView, new Runnable() {
             @Override // java.lang.Runnable
             public final void run() {
                 sideLyingDialog.dismiss();
             }
         });
-        root.setBackgroundColor(1795162112);
         root.setOnClickListener(new View.OnClickListener() {
-        final FavoriteFolderDrawer f$0 = FavoriteFolderDrawer.this; // from class: com.bibiagent.app.FavoriteFolderDrawer$$ExternalSyntheticLambda11
             @Override // android.view.View.OnClickListener
             public final void onClick(View view) {
-                sideLyingDialog.dismiss();
+                root.dismissAnimated();
             }
         });
         FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, -2);
@@ -160,11 +157,10 @@ final class FavoriteFolderDrawer {
         this.loading = true;
         this.loadError = null;
         rebuild();
-        sheet.post(new Runnable() {
-        final FavoriteFolderDrawer f$0 = FavoriteFolderDrawer.this; // from class: com.bibiagent.app.FavoriteFolderDrawer$$ExternalSyntheticLambda1
+        root.post(new Runnable() {
             @Override // java.lang.Runnable
             public final void run() {
-                sheet.animate().translationY(0.0f).setDuration(220L).start();
+                root.animateIn();
             }
         });
         loadFolders();

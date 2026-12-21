@@ -858,7 +858,7 @@ class ChatDrawerOverlay extends FrameLayout {
         }
         sheetAnimator = ValueAnimator.ofFloat(0f, 1f);
         sheetAnimator.setDuration(Math.max(80L, duration));
-        sheetAnimator.setInterpolator(new DecelerateInterpolator(1.8f));
+        sheetAnimator.setInterpolator(DrawerMotion.easeOut());
         sheetAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator animation) {
@@ -923,7 +923,9 @@ class ChatDrawerOverlay extends FrameLayout {
             float startY = Math.max(0f, sheet.getTranslationY());
             scrim.setVisibility(VISIBLE);
             scrim.setAlpha(Math.max(scrimAlpha, 0.35f));
-            animateSheetY(startY, slideHeight, scrimAlpha, 0f, 290L, new Runnable() {
+            float closeFraction = (slideHeight - startY) / Math.max(1f, slideHeight);
+            animateSheetY(startY, slideHeight, scrimAlpha, 0f,
+                DrawerMotion.durationFor(false, closeFraction), new Runnable() {
                 @Override
                 public void run() {
                     applyModePanels(mode);
@@ -949,7 +951,9 @@ class ChatDrawerOverlay extends FrameLayout {
             scrim.setVisibility(VISIBLE);
             scrim.setAlpha(scrimAlpha);
             updateShadowForSheet();
-            animateSheetY(startY, 0f, scrimAlpha, 1f, 290L, new Runnable() {
+            float openFraction = (startY - 0f) / Math.max(1f, target);
+            animateSheetY(startY, 0f, scrimAlpha, 1f,
+                DrawerMotion.durationFor(true, openFraction), new Runnable() {
                 @Override
                 public void run() {
                     scrimAlpha = 1f;
@@ -1004,7 +1008,7 @@ class ChatDrawerOverlay extends FrameLayout {
         boolean visible = sheet.getVisibility() == VISIBLE && h > 0 && translation < h - 1f;
         topShadow.setVisibility(visible ? VISIBLE : GONE);
         if (visible) {
-            topShadow.setTranslationY(-(h + translation));
+            topShadow.setTranslationY(translation - h);
             float reveal = Math.max(0f, Math.min(1f, 1f - Math.abs(translation) / Math.max(1f, h)));
             topShadow.setAlpha((mode == MODE_COLLAPSED ? 0.75f : 1f) * Math.max(0.2f, reveal));
         }
@@ -1933,7 +1937,8 @@ class ChatDrawerOverlay extends FrameLayout {
                         // Keep the drag offset so setMode's closing animation continues from the finger.
                         closeDrawer();
                     } else {
-                        sheet.animate().translationY(0f).setDuration(180L).withEndAction(new Runnable() {
+                        sheet.animate().translationY(0f).setDuration(DrawerMotion.SETTLE_MS)
+                            .setInterpolator(DrawerMotion.easeOut()).withEndAction(new Runnable() {
                             @Override
                             public void run() {
                                 updateShadowForSheet();

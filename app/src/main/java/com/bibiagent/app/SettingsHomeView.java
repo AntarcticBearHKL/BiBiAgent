@@ -1411,13 +1411,11 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             i3 = 0;
             i4 = 2;
         }
-        DrawerRoot drawerRoot = new DrawerRoot(this.context, linearLayout, close);
-        drawerRoot.setBackgroundColor(1795162112);
+        final DrawerDragRoot drawerRoot = new DrawerDragRoot(this.context, linearLayout, null, close);
         drawerRoot.setOnClickListener(new View.OnClickListener() {
-        final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda17
             @Override // android.view.View.OnClickListener
             public final void onClick(View view) {
-                close.run();
+                drawerRoot.dismissAnimated();
             }
         });
         FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, -2);
@@ -1439,11 +1437,10 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         if (window != null) {
             window.setLayout(i, i);
         }
-        linearLayout.post(new Runnable() {
-        final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda18
+        drawerRoot.post(new Runnable() {
             @Override // java.lang.Runnable
             public final void run() {
-                SettingsHomeView.lambda$showDrawer$27(linearLayout);
+                drawerRoot.animateIn();
             }
         });
     }
@@ -1455,6 +1452,10 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         }
         closed[0] = true;
         sheet.performHapticFeedback(1);
+        if (sheet.getParent() instanceof DrawerDragRoot) {
+            ((DrawerDragRoot) sheet.getParent()).dismissAnimated();
+            return;
+        }
         float target = Math.max(sheet.getHeight(), getResources().getDisplayMetrics().heightPixels);
         ViewPropertyAnimator interpolator = sheet.animate().translationY(target).setDuration(200L).setInterpolator(new DecelerateInterpolator(1.4f));
         Objects.requireNonNull(dialog);
