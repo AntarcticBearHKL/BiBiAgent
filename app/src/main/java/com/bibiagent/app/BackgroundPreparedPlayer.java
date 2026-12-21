@@ -209,6 +209,12 @@ final class BackgroundPreparedPlayer {
             return null;
         }
         JSONObject source = this.targetSource;
+        if (!source.optString(MimeTypes.BASE_TYPE_AUDIO, "").isEmpty()
+                && (engine.currentAudioUrl() == null || engine.currentAudioUrl().isEmpty())) {
+            Log.w(TAG, "bg prepared engine missing audio bvid=" + item.bvid);
+            clear();
+            return null;
+        }
         VideoEngine handed = this.engine;
         this.engine = null;
         this.targetSource = null;

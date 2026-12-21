@@ -19,6 +19,10 @@ import androidx.media3.exoplayer.dash.DashMediaSource;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.ui.PlayerView;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import okhttp3.OkHttpClient;
 import org.json.JSONObject;
@@ -27,6 +31,7 @@ import org.json.JSONObject;
 final class VideoEngine {
     private static final Object WARM_LOCK = new Object();
     private static VideoEngine warmEngine;
+    private static final List<WeakReference<VideoEngine>> LIVE = new ArrayList<>();
     private final Context context;
     private final CookieStore cookies;
     private JSONObject currentSource;
@@ -35,6 +40,7 @@ final class VideoEngine {
     private final ExoPlayer player;
     private final PlayerView playerView;
     private final boolean preview;
+    private final int audioFxSession;
     private final Handler main = new Handler(Looper.getMainLooper());
     private String currentUrl = "";
     private String currentAudioUrl = "";
@@ -89,6 +95,8 @@ final class VideoEngine {
             value.player.stop();
             value.player.clearMediaItems();
             value.currentSource = null;
+            value.currentUrl = "";
+            value.currentAudioUrl = "";
             value.pendingStartMs = 0L;
             value.wantPlay = false;
             value.firstFrameSeen = false;
@@ -131,21 +139,16 @@ final class VideoEngine {
         int maxBuffer = preview ? (preloadOnly ? 4000 : 15000) : 30000;
         this.player = new ExoPlayer.Builder(context).setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(minBuffer, maxBuffer, preview ? 120 : 200, preview ? 200 : 400).setPrioritizeTimeOverSizeThresholds(true).build()).build();
         AudioFxController audioFx = AudioFxController.get(this.context);
-        int audioFxSession = audioFx.ensureSession(this.context);
-        if (audioFxSession > 0) {
+        this.audioFxSession = audioFx.newSession(this.context);
+        if (this.audioFxSession > 0) {
             try {
-                this.player.setAudioSessionId(audioFxSession);
+                this.player.setAudioSessionId(this.audioFxSession);
             } catch (Throwable th) {
-            }
-            if (!preview) {
-                audioFx.bind(audioFxSession);
             }
         }
         this.player.setHandleAudioBecomingNoisy(true);
-        if (!preview) {
-            requestAudioFocus(this.player);
-        }
         this.player.setVolume(preview ? 0.0f : 1.0f);
+        registerLive();
         this.player.addListener(new Player.Listener() {
         final VideoEngine f$0 = VideoEngine.this; // from class: com.bibiagent.app.VideoEngine.2
             @Override // androidx.media3.common.Player.Listener
@@ -263,16 +266,11 @@ final class VideoEngine {
         this.pauseOnFirstFrame = false;
         setFitMode();
         MediaProxy.get(this.context).setActiveTrack(this.currentUrl, this.currentAudioUrl);
-        if (this.preview) {
-            AudioFxController audioFx = AudioFxController.get(this.context);
-            int session = audioFx.ensureSession(this.context);
-            if (session > 0) {
-                audioFx.bind(session);
-            }
-        }
+        bindEffects();
         requestAudioFocus(this.player);
         this.player.setVolume(1.0f);
         this.player.setRepeatMode(0);
+        becomeAudible();
     }
 
     private static void requestAudioFocus(ExoPlayer target) {
@@ -326,6 +324,52 @@ final class VideoEngine {
         load(url, backup, audio, audioBackup, autoplay, muted, loop, startMs, null);
     }
 
+    private void registerLive() {
+        synchronized (LIVE) {
+            Iterator<WeakReference<VideoEngine>> it = LIVE.iterator();
+            while (it.hasNext()) {
+                VideoEngine engine = it.next().get();
+                if (engine == null || engine.released) {
+                    it.remove();
+                }
+            }
+            LIVE.add(new WeakReference<>(this));
+        }
+    }
+
+    private void bindEffects() {
+        if (this.audioFxSession > 0) {
+            try {
+                AudioFxController.get(this.context).bind(this.audioFxSession);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** Only one engine may be audible at a time; silence any other unmuted engine. */
+    private void becomeAudible() {
+        synchronized (LIVE) {
+            Iterator<WeakReference<VideoEngine>> it = LIVE.iterator();
+            while (it.hasNext()) {
+                VideoEngine other = it.next().get();
+                if (other == null || other.released) {
+                    it.remove();
+                    continue;
+                }
+                if (other == this) {
+                    continue;
+                }
+                try {
+                    if (other.player.getVolume() > 0.0f) {
+                        other.wantPlay = false;
+                        other.player.setPlayWhenReady(false);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
     void load(String str, String str2, String str3, String str4, boolean z, boolean z2, boolean z3, long j, JSONObject jSONObject) {
         this.currentUrl = str == null ? "" : str;
         this.currentAudioUrl = str3 != null ? str3 : "";
@@ -336,6 +380,11 @@ final class VideoEngine {
         this.wantPlay = z;
         this.player.setRepeatMode(z3 ? 1 : 0);
         this.player.setVolume(z2 ? 0.0f : 1.0f);
+        if (!z2) {
+            requestAudioFocus(this.player);
+            bindEffects();
+            becomeAudible();
+        }
         this.main.removeCallbacks(this.ticker);
         this.main.postDelayed(this.ticker, 250L);
         startPrepare();
@@ -441,6 +490,11 @@ final class VideoEngine {
             this.player.seekTo(0L);
         }
         this.wantPlay = true;
+        if (this.player.getVolume() > 0.0f) {
+            requestAudioFocus(this.player);
+            bindEffects();
+            becomeAudible();
+        }
         this.player.setPlayWhenReady(true);
     }
 
@@ -472,6 +526,11 @@ final class VideoEngine {
 
     void setMuted(boolean muted) {
         this.player.setVolume(muted ? 0.0f : 1.0f);
+        if (!muted) {
+            requestAudioFocus(this.player);
+            bindEffects();
+            becomeAudible();
+        }
     }
 
     void primeFirstFrameForBackground() {

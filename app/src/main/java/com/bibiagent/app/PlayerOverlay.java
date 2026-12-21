@@ -456,11 +456,20 @@ final class PlayerOverlay extends FrameLayout {
         } else {
             bl = true;
         }
+        if (bl && handoff.bvid != null && !handoff.bvid.isEmpty()
+                && item.bvid != null && !item.bvid.equals(handoff.bvid)) {
+            Log.w("BiBiAgentStart", "reject mismatched handoff want=" + item.bvid + " got=" + handoff.bvid);
+            try {
+                handoff.engine.release();
+            } catch (Throwable ignored) {
+            }
+            bl = false;
+        }
         this.handedOff = bl;
-        if (this.handedOff && handoff.cid > 0) {
+        if (bl && handoff.cid > 0) {
             item.cid = handoff.cid;
         }
-        this.engine = this.handedOff ? handoff.engine : VideoEngine.acquire(context, cookies);
+        this.engine = bl ? handoff.engine : VideoEngine.acquire(context, cookies);
         float engineAspect = this.engine.videoAspect();
         if (engineAspect > 0.15f && engineAspect < 8.0f) {
             this.videoAspect = engineAspect;
@@ -2505,6 +2514,8 @@ final class PlayerOverlay extends FrameLayout {
         this.networkRetry = 0;
         String url = value.optString("url", value.optString("remote", ""));
         String audio = value.optString(MimeTypes.BASE_TYPE_AUDIO, "");
+        String backup = value.optString("backup", "");
+        String audioBackup = value.optString("audioBackup", "");
         if ((actualQn = value.optInt("quality", 0)) > 0) {
             this.qualityQn = NativeTheme.clampQuality(actualQn);
         }
@@ -2547,7 +2558,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         Log.i("BiBiAgentStart", "start cid=" + this.item.cid + " at=" + startMs + " started=" + this.started);
         this.mediaRequested = true;
-        this.engine.load(url, "", audio, "", !this.profilePaused && !this.tutorialPaused, false, this.loopOn, startMs, value);
+        this.engine.load(url, backup, audio, audioBackup, !this.profilePaused && !this.tutorialPaused, false, this.loopOn, startMs, value);
         if (this.detailView != null) {
             this.detailView.setPlaybackState(this.qualityQn, this.danmakuOn, this.loopOn);
         }

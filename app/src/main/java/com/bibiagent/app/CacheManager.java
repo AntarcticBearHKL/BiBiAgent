@@ -142,11 +142,46 @@ final class CacheManager {
         }, "bibiagent-cache-low").start();
     }
 
+    private static boolean isCurrentTrackName(String name) {
+        if (name == null || !name.startsWith("track-")) {
+            return false;
+        }
+        if (name.length() < 42 || name.charAt(38) != '-') {
+            return false;
+        }
+        for (int i = 6; i < 38; i++) {
+            char c = name.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!hex) {
+                return false;
+            }
+        }
+        int end = name.indexOf('.', 39);
+        if (end <= 39) {
+            return false;
+        }
+        for (int i = 39; i < end; i++) {
+            char c = name.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        String suffix = name.substring(end);
+        return ".bin".equals(suffix) || ".bin.done".equals(suffix) || ".bin.full".equals(suffix);
+    }
+
     static void trimLocalMedia(Context context, long maxBytes, long maxAgeMs) {
         File dir = localMediaDir(context);
         File[] files = dir.listFiles();
         if (files == null) {
             return;
+        }
+        // Remove files written by the legacy weak-hash naming scheme.
+        for (File file : files) {
+            String legacyName = file.getName();
+            if (legacyName.startsWith("track-") && !isCurrentTrackName(legacyName)) {
+                file.delete();
+            }
         }
         Set<String> active = MediaProxy.activeLocalMediaFiles();
         long now = System.currentTimeMillis();

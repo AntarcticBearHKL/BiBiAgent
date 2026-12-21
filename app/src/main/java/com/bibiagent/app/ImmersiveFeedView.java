@@ -704,18 +704,28 @@ final class ImmersiveFeedView extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public Handoff takeHandoff(ImmersivePageView page) {
-        if (this.engine == null || this.playerView == null || this.playerView.getParent() != page.mediaHost() || this.currentIndex < 0 || this.currentIndex >= this.items.size()) {
+        if (this.engine == null || this.playerView == null || page == null
+                || this.playerView.getParent() != page.mediaHost() || this.currentIndex < 0 || this.currentIndex >= this.items.size()) {
             return null;
         }
         stopSpeedBoost(null);
         saveCurrentProgress();
+        VideoItem activeItem = this.items.get(this.currentIndex);
+        VideoItem pageItem = page.currentItem;
+        if (pageItem == null || pageItem.bvid == null || pageItem.bvid.isEmpty()) {
+            pageItem = activeItem;
+        }
         Handoff handoff = new Handoff();
         handoff.engine = this.engine;
-        handoff.bvid = this.items.get(this.currentIndex).bvid;
+        handoff.bvid = pageItem.bvid;
         handoff.qualityLabel = this.currentQualityLabel;
         handoff.quality = this.currentQuality;
         handoff.availableQn = this.currentAvailableQn;
-        handoff.cid = this.currentCid > 0 ? this.currentCid : this.items.get(this.currentIndex).cid;
+        long pageCid = pageItem.cid;
+        if (pageCid <= 0 && pageItem == activeItem && this.currentCid > 0) {
+            pageCid = this.currentCid;
+        }
+        handoff.cid = pageCid > 0 ? pageCid : activeItem.cid;
         handoff.positionMs = Math.max(0L, this.engine.player().getCurrentPosition());
         handoff.durationMs = Math.max(0L, this.engine.player().getDuration());
         page.setLiveVideoSource(null);

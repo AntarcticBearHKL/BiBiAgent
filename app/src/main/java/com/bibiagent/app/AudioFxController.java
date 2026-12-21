@@ -70,6 +70,19 @@ final class AudioFxController {
         return this.sessionId;
     }
 
+    /** Each player gets its own AudioTrack session; effects bind to the active one. */
+    synchronized int newSession(Context context) {
+        try {
+            AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (audio != null) {
+                return audio.generateAudioSessionId();
+            }
+        } catch (Throwable th) {
+            Log.w(TAG, "generate session failed", th);
+        }
+        return 0;
+    }
+
     synchronized void bind(int session) {
         if (session <= 0 || Build.VERSION.SDK_INT < 28) {
             return;

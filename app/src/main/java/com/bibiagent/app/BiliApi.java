@@ -1223,87 +1223,52 @@ final class BiliApi {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void loadPersistedPlayCache() {
-        int loaded;
-        BiliApi biliApi = this;
-        if (biliApi.playCacheDir == null) {
+        if (this.playCacheDir == null) {
             return;
         }
         try {
-            File[] files = biliApi.playCacheDir.listFiles();
+            File[] files = this.playCacheDir.listFiles();
             if (files == null) {
                 return;
             }
             long now = System.currentTimeMillis();
-            int length = files.length;
-            int i = 0;
-            int loaded2 = 0;
-            int i2 = 0;
-            while (i2 < length) {
-                File file = files[i2];
-                if (loaded2 >= 256) {
-                    break;
-                }
+            int loaded = 0;
+            for (File file : files) {
                 if (file == null || !file.isFile()) {
-                    files = files;
-                    loaded = loaded2;
-                } else if (now - file.lastModified() > PLAY_CACHE_TTL_MS) {
-                    file.delete();
-                    files = files;
-                    loaded = loaded2;
-                } else {
-                    try {
-                        byte[] data = new byte[(int) Math.min(file.length(), 262144L)];
-                        FileInputStream in = new FileInputStream(file);
-                        int read = in.read(data);
-                        in.close();
-                        if (read <= 0) {
-                            files = files;
-                            loaded = loaded2;
-                        } else {
-                            JSONObject wrapper = new JSONObject(new String(data, i, read, StandardCharsets.UTF_8));
-                            String key = wrapper.optString("key", "");
-                            JSONObject value = wrapper.optJSONObject("v");
-                            loaded = loaded2;
-                            try {
-                                long at = wrapper.optLong("at", 0L);
-                                if (key.isEmpty() || value == null || now - at > PLAY_CACHE_TTL_MS) {
-                                    try {
-                                        file.delete();
-                                    } catch (Throwable th) {
-                                        loaded2 = loaded;
-                                    }
-                                } else {
-                                    files = files;
-                                    synchronized (biliApi.playCacheLock) {
-                                        try {
-                                            biliApi.playCache.put(key, new CachedPlay(value, at));
-                                        } catch (Throwable th2) {
-                                            throw th2;
-                                        }
-                                    }
-                                    loaded2 = loaded + 1;
-                                }
-                            } catch (Throwable th3) {
-                                files = files;
-                            }
-                            i2++;
-                            i = 0;
-                            biliApi = this;
-                            files = files;
-                        }
-                    } catch (Throwable th4) {
-                        files = files;
-                        loaded = loaded2;
-                    }
+                    continue;
                 }
-                loaded2 = loaded;
-                i2++;
-                i = 0;
-                biliApi = this;
-                files = files;
+                if (now - file.lastModified() > PLAY_CACHE_TTL_MS) {
+                    file.delete();
+                    continue;
+                }
+                try {
+                    byte[] data = new byte[(int) Math.min(file.length(), 262144L)];
+                    FileInputStream in = new FileInputStream(file);
+                    int read = in.read(data);
+                    in.close();
+                    if (read <= 0) {
+                        continue;
+                    }
+                    JSONObject wrapper = new JSONObject(new String(data, 0, read, StandardCharsets.UTF_8));
+                    String key = wrapper.optString("key", "");
+                    JSONObject value = wrapper.optJSONObject("v");
+                    long at = wrapper.optLong("at", 0L);
+                    if (key.isEmpty() || value == null || now - at > PLAY_CACHE_TTL_MS) {
+                        file.delete();
+                        continue;
+                    }
+                    synchronized (this.playCacheLock) {
+                        if (this.playCache.size() >= PLAY_CACHE_MAX) {
+                            break;
+                        }
+                        this.playCache.put(key, new CachedPlay(value, at));
+                    }
+                    loaded++;
+                } catch (Throwable ignored) {
+                }
             }
-            Log.i(TAG, "play cache loaded=" + loaded2);
-        } catch (Throwable th5) {
+            Log.i(TAG, "play cache loaded=" + loaded);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1475,6 +1440,10 @@ final class BiliApi {
             jSONObject.put(CmcdConfiguration.KEY_CONTENT_ID, cid);
             jSONObject.put("url", remote);
             jSONObject.put("remote", remote);
+            String videoBackup = backupDashUrl(video, remote);
+            if (!videoBackup.isEmpty()) {
+                jSONObject.put("backup", videoBackup);
+            }
             JSONObject audio = pickDashAudio(audios);
             String str3 = "id";
             if (audio != null) {
@@ -1482,6 +1451,10 @@ final class BiliApi {
                     String audioURL = primaryDashUrl(audio);
                     if (!audioURL.isEmpty()) {
                         jSONObject.put(MimeTypes.BASE_TYPE_AUDIO, audioURL);
+                        String audioBackup = backupDashUrl(audio, audioURL);
+                        if (!audioBackup.isEmpty()) {
+                            jSONObject.put("audioBackup", audioBackup);
+                        }
                         putSegmentBase(jSONObject, MimeTypes.BASE_TYPE_AUDIO, audio);
                         jSONObject.put("audioCodecs", audio.optString("codecs", ""));
                         jSONObject.put("audioBandwidth", audio.optLong("bandwidth", 0L));
@@ -1621,6 +1594,18 @@ final class BiliApi {
         }
         List<String> urls = dashUrls(track);
         return urls.isEmpty() ? "" : urls.get(0);
+    }
+
+    private static String backupDashUrl(JSONObject track, String primary) {
+        if (track == null || primary == null) {
+            return "";
+        }
+        for (String candidate : dashUrls(track)) {
+            if (!candidate.isEmpty() && !candidate.equals(primary)) {
+                return candidate;
+            }
+        }
+        return "";
     }
 
     private static void putSegmentBase(JSONObject out, String prefix, JSONObject track) {
