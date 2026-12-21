@@ -28,7 +28,7 @@
             android:exported="true"
             android:theme="@style/Theme.BiBiAgent.Home"
             android:resizeableActivity="true"
-            android:screenOrientation="unspecified"
+            android:screenOrientation="portrait"
             android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustPan">
             <intent-filter>
@@ -52,6 +52,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:label="模型提供商"
+            android:screenOrientation="portrait"
             android:theme="@style/Theme.BiBiAgent"
             android:windowSoftInputMode="adjustResize" />
     </application>

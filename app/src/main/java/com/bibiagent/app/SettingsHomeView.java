@@ -73,7 +73,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private TextView themeValue;
     private final String[] themeValues;
     private TextView providerValue;
-    private TextView timeValue;
     private TextView sourceValue;
 
     interface Host {
@@ -357,13 +356,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
             public final void onCheckedChanged(SettingsToggle settingsToggle, boolean z) {
                 this.f$0.lambda$rebuild$2(settingsToggle, z);
-            }
-        });
-        this.timeValue = addNavigation("时间筛选", FeedFilterSettings.timeTitle(this.context), new Runnable() {
-        final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda8
-            @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.showTimeFilterDrawer();
             }
         });
         addSection("弹幕");
@@ -1337,26 +1329,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                     Toast.LENGTH_SHORT).show();
             }
         });
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public void showTimeFilterDrawer() {
-        showDrawer(FeedFilterSettings.timeLabels, FeedFilterSettings.timeIndex(this.context), new Picker() {
-        final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda11
-            @Override // com.bibiagent.app.SettingsHomeView.Picker
-            public final void onPick(int i) {
-                this.f$0.lambda$showTimeFilterDrawer$22(i);
-            }
-        });
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$showTimeFilterDrawer$22(int index) {
-        FeedFilterSettings.setTimeIndex(this.context, index);
-        if (this.timeValue != null) {
-            this.timeValue.setText(FeedFilterSettings.timeLabels[index]);
-        }
-        this.host.settingsFeedFilterChanged();
     }
 
     private void showDrawer(String[] labels, int selected, final Picker picker) {
