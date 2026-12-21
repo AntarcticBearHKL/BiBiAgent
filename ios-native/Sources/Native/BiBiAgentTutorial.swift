@@ -59,7 +59,6 @@ enum TutorialGesture {
   case swipeLeft
   case swipeRight
   case drag
-  case twoFingerSwipeUp
   case scroll
 
   var badge: String {
@@ -73,7 +72,6 @@ enum TutorialGesture {
     case .swipeLeft: return "左滑"
     case .swipeRight: return "右滑"
     case .drag: return "左右拖"
-    case .twoFingerSwipeUp: return "双指上滑"
     case .scroll: return "滚动"
     }
   }
@@ -775,28 +773,6 @@ private final class TutorialGestureView: UIView {
         move.keyTimes = [0, 0.5, 1]
       }
       dot.layer.add(move, forKey: "move")
-    case .twoFingerSwipeUp:
-      dot.isHidden = false
-      dot2.isHidden = false
-      let bottom = CGPoint(x: center.x, y: bounds.height - 20)
-      let top = CGPoint(x: center.x, y: 20)
-      dot.center = CGPoint(x: center.x - 13, y: bottom.y)
-      dot2.center = CGPoint(x: center.x + 13, y: bottom.y)
-      let path = UIBezierPath()
-      path.move(to: CGPoint(x: center.x - 13, y: bottom.y))
-      path.addLine(to: CGPoint(x: center.x - 13, y: top.y))
-      path.move(to: CGPoint(x: center.x + 13, y: bottom.y))
-      path.addLine(to: CGPoint(x: center.x + 13, y: top.y))
-      arrow.path = path.cgPath
-      for (view, x) in [(dot, center.x - 13), (dot2, center.x + 13)] {
-        let move = CAKeyframeAnimation(keyPath: "position")
-        move.values = [NSValue(cgPoint: CGPoint(x: x, y: bottom.y)),
-                       NSValue(cgPoint: CGPoint(x: x, y: top.y))]
-        move.keyTimes = [0, 1]
-        move.duration = 1.2
-        move.repeatCount = .infinity
-        view.layer.add(move, forKey: "move")
-      }
     }
   }
 

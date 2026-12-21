@@ -20,13 +20,10 @@ final class MultiFingerGesture {
     private final Runnable longPressRunnable;
     private int maxPointers;
     private boolean moved;
-    private Runnable onTwoFingerSwipeUp;
     private final Runnable suppressResetRunnable;
     private boolean suppressSingleTap;
     private int suppressToken;
     private boolean swallowing;
-    private boolean swipeFired;
-    private final int swipeThreshold;
     private boolean tracking;
     private boolean triggered;
     private long twoFingerDownAt;
@@ -42,7 +39,6 @@ final class MultiFingerGesture {
         this.listener = listener;
         float density = context.getResources().getDisplayMetrics().density;
         this.holdSlop = Math.round(20.0f * density);
-        this.swipeThreshold = Math.round(48.0f * density);
         this.longPressRunnable = new Runnable() {
         final MultiFingerGesture f$0 = MultiFingerGesture.this; // from class: com.bibiagent.app.MultiFingerGesture$$ExternalSyntheticLambda1
             @Override // java.lang.Runnable
@@ -122,18 +118,6 @@ final class MultiFingerGesture {
                     cancelHold();
                 } else if (this.swallowing) {
                     int pointers = Math.min(event.getPointerCount(), 10);
-                    if (!this.triggered && !this.invalid && pointers == 2) {
-                        float up = ((this.startY[0] - event.getY(0)) + (this.startY[1] - event.getY(1))) / 2.0f;
-                        float sideways = (Math.abs(event.getX(0) - this.startX[0]) + Math.abs(event.getX(1) - this.startX[1])) / 2.0f;
-                        if (!this.swipeFired && up > this.swipeThreshold && up > 1.2f * sideways) {
-                            this.swipeFired = true;
-                            cancelHold();
-                            this.lastTapAt = 0L;
-                            if (this.onTwoFingerSwipeUp != null) {
-                                this.onTwoFingerSwipeUp.run();
-                            }
-                        }
-                    }
                     for (int i = 0; i < pointers; i++) {
                         float dx = event.getX(i) - this.startX[i];
                         float dy = event.getY(i) - this.startY[i];
@@ -183,8 +167,13 @@ final class MultiFingerGesture {
         }
     }
 
-    void setOnTwoFingerSwipeUp(Runnable value) {
-        this.onTwoFingerSwipeUp = value;
+    void cancel() {
+        this.handler.removeCallbacks(this.longPressRunnable);
+        this.handler.removeCallbacks(this.suppressResetRunnable);
+        this.suppressToken++;
+        this.suppressSingleTap = false;
+        this.lastTapAt = 0L;
+        resetGesture();
     }
 
     boolean isSuppressingTap() {
@@ -231,7 +220,6 @@ final class MultiFingerGesture {
         this.cancelChildPending = false;
         this.invalid = false;
         this.moved = false;
-        this.swipeFired = false;
         this.maxPointers = 0;
         this.twoFingerDownAt = 0L;
     }

@@ -229,10 +229,7 @@ final class PlayerOverlay extends FrameLayout {
     private boolean progressTicking;
     private float pullProgress;
     private boolean pulling;
-    private final LinearLayout qualityOptions;
     private int qualityQn;
-    private final LinearLayout qualityToolbar;
-    private boolean qualityToolbarVisible;
     private RelatedView relatedView;
     private boolean returningToFeed;
     private float scrubRatio;
@@ -256,8 +253,6 @@ final class PlayerOverlay extends FrameLayout {
     private long touchStartAt;
     private float touchStartX;
     private float touchStartY;
-    private float twoFingerStartY;
-    private boolean twoFingerTracking;
     private ChatDrawerOverlay chatDrawer;
     private ArCircleOverlayView arOverlay;
     private TextView arHint;
@@ -310,10 +305,7 @@ final class PlayerOverlay extends FrameLayout {
         this.handedBack = false;
         this.openingTransition = false;
         this.openingStarted = false;
-        this.qualityToolbarVisible = false;
-        this.twoFingerTracking = false;
         this.multiTouchGesture = false;
-        this.twoFingerStartY = 0.0f;
         this.cidResolveScheduled = false;
         this.cidResolveInFlight = false;
         this.cidResolveAttempts = 0;
@@ -885,51 +877,6 @@ final class PlayerOverlay extends FrameLayout {
         speedParams.gravity = 49;
         speedParams.topMargin = this.statusInset + NativeTheme.dp(context, 56.0f);
         addView(this.speedHint, speedParams);
-        this.qualityToolbar = new LinearLayout(context);
-        this.qualityToolbar.setOrientation(0);
-        this.qualityToolbar.setGravity(16);
-        this.qualityToolbar.setPadding(NativeTheme.dp(context, 10.0f), NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 6.0f));
-        GradientDrawable qualityBg = NativeTheme.rounded(-434891756, NativeTheme.dp(context, 8.0f));
-        qualityBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.5f)), 654311423);
-        this.qualityToolbar.setBackground(qualityBg);
-        this.qualityToolbar.setElevation(NativeTheme.dp(context, 10.0f));
-        this.qualityToolbar.setVisibility(8);
-        TextView qualityTitle = new TextView(context);
-        qualityTitle.setText("清晰度");
-        qualityTitle.setTextColor(-771751937);
-        qualityTitle.setTextSize(2, 11.0f);
-        qualityTitle.setTypeface(NativeTheme.bodyTypeface());
-        this.qualityToolbar.addView(qualityTitle, new LinearLayout.LayoutParams(-2, -2));
-        this.qualityOptions = new LinearLayout(context);
-        this.qualityOptions.setOrientation(0);
-        this.qualityOptions.setGravity(16);
-        HorizontalScrollView qualityScroller = new HorizontalScrollView(context);
-        qualityScroller.setHorizontalScrollBarEnabled(false);
-        qualityScroller.setOverScrollMode(2);
-        qualityScroller.addView(this.qualityOptions, new FrameLayout.LayoutParams(-2, -2));
-        LinearLayout.LayoutParams optionsParams = new LinearLayout.LayoutParams(0, -2, 1.0f);
-        optionsParams.leftMargin = NativeTheme.dp(context, 8.0f);
-        this.qualityToolbar.addView(qualityScroller, optionsParams);
-        TextView qualityClose = new TextView(context);
-        qualityClose.setText("×");
-        qualityClose.setTextColor(-1493172225);
-        qualityClose.setTextSize(2, 16.0f);
-        qualityClose.setGravity(17);
-        qualityClose.setPadding(NativeTheme.dp(context, 8.0f), 0, NativeTheme.dp(context, 4.0f), 0);
-        qualityClose.setOnClickListener(new View.OnClickListener() {
-        final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.bibiagent.app.PlayerOverlay$$ExternalSyntheticLambda26
-            @Override // android.view.View.OnClickListener
-            public final void onClick(View view) {
-                this.f$0.lambda$new$9(view);
-            }
-        });
-        this.qualityToolbar.addView(qualityClose, new LinearLayout.LayoutParams(NativeTheme.dp(context, 28.0f), NativeTheme.dp(context, 28.0f)));
-        FrameLayout.LayoutParams qualityParams = new FrameLayout.LayoutParams(-1, -2);
-        qualityParams.gravity = 81;
-        qualityParams.leftMargin = NativeTheme.dp(context, 16.0f);
-        qualityParams.rightMargin = NativeTheme.dp(context, 16.0f);
-        qualityParams.bottomMargin = NativeTheme.dp(context, 24.0f) + this.navInset;
-        addView(this.qualityToolbar, qualityParams);
         this.danmakuLogPanel = new LinearLayout(context);
         this.danmakuLogPanel.setOrientation(1);
         this.danmakuLogPanel.setPadding(NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 8.0f), NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 10.0f));
@@ -1183,7 +1130,6 @@ final class PlayerOverlay extends FrameLayout {
             public void onDrawerClosed() {
                 if (PlayerOverlay.this.arOverlay != null) PlayerOverlay.this.arOverlay.cancel();
                 PlayerOverlay.this.arGestureActive = false;
-                PlayerOverlay.this.twoFingerTracking = false;
                 PlayerOverlay.this.askDrawerActive = false;
                 PlayerOverlay.this.arCaptureToken++;
                 if (PlayerOverlay.this.arPausedWasPlaying) {
@@ -1217,8 +1163,7 @@ final class PlayerOverlay extends FrameLayout {
             }
             return true;
         }
-        boolean drawerExpanded = this.chatDrawer != null && this.chatDrawer.isExpanded();
-        boolean canAr = isFullscreenArStage() && !drawerExpanded && this.activeGuide == null && this.activeCoach == null;
+        boolean canAr = isArGestureEligible();
         if (canAr && !this.arDispatchActive && count >= 2
             && (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE)) {
             cancelUnderlyingTouch(ev);
@@ -1279,6 +1224,16 @@ final class PlayerOverlay extends FrameLayout {
         return event.getY();
     }
 
+    boolean isArGestureEligible() {
+        if (!isFullscreenArStage() || this.activeGuide != null || this.activeCoach != null) {
+            return false;
+        }
+        if (this.chatDrawer != null && this.chatDrawer.isExpanded()) {
+            return false;
+        }
+        return true;
+    }
+
     private boolean isFullscreenArStage() {
         if (this.pipMode || this.closing || this.destroyed) return false;
         return this.portraitFullscreen || this.portraitStageFraction >= 0.99f || this.landscapeStage || getWidth() > getHeight();
@@ -1325,13 +1280,6 @@ final class PlayerOverlay extends FrameLayout {
         return new RectF(left, top, left + size[0], top + size[1]);
     }
 
-    private float averagePointerX(MotionEvent event) {
-        int count = Math.max(1, event.getPointerCount());
-        float total = 0.0f;
-        for (int i = 0; i < count; i += 1) total += event.getX(i);
-        return total / count;
-    }
-
     private void startArGesture(float x, float y) {
         if (!isFullscreenArStage() || this.arGestureActive) return;
         this.arGestureActive = true;
@@ -1354,12 +1302,10 @@ final class PlayerOverlay extends FrameLayout {
 
     private void finishArGesture(boolean cancelled) {
         if (!this.arGestureActive) {
-            this.twoFingerTracking = false;
             return;
         }
         this.arGestureActive = false;
         this.arDispatchActive = false;
-        this.twoFingerTracking = false;
         boolean selected = false;
         float[] region = null;
         if (!cancelled && this.arOverlay != null) {
@@ -1493,12 +1439,6 @@ final class PlayerOverlay extends FrameLayout {
         final PlayerOverlay f$0 = PlayerOverlay.this;
         Haptics.tap(v);
         selectTab(index);
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$new$9(View v) {
-        final PlayerOverlay f$0 = PlayerOverlay.this;
-        hideQualityToolbar();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -2528,7 +2468,6 @@ final class PlayerOverlay extends FrameLayout {
                     this.availableQualities.add(Integer.valueOf(valueQn));
                 }
             }
-            refreshQualityToolbar();
         }
         if (!value.optString("title", "").isEmpty()) {
             this.item.title = value.optString("title");
@@ -2589,110 +2528,6 @@ final class PlayerOverlay extends FrameLayout {
             return "480P";
         }
         return "360P";
-    }
-
-    private void refreshQualityToolbar() {
-        if (this.qualityOptions == null) {
-            return;
-        }
-        this.qualityOptions.removeAllViews();
-        LinkedHashSet<Integer> unique = new LinkedHashSet<>(this.availableQualities);
-        ArrayList<Integer> values = new ArrayList<>();
-        for (Integer qn : unique) {
-            if (qn != null && qn.intValue() > 0 && qn.intValue() <= 116) {
-                values.add(qn);
-            }
-        }
-        int selected = NativeTheme.clampQuality(this.qualityQn);
-        if (selected > 0 && !values.contains(Integer.valueOf(selected))) {
-            values.add(Integer.valueOf(selected));
-        }
-        if (values.isEmpty()) {
-            for (int i : BiliApi.qualityLadder(NativeTheme.quality(getContext()))) {
-                values.add(Integer.valueOf(i));
-            }
-        }
-        Collections.sort(values, Collections.reverseOrder());
-        Iterator<Integer> object = values.iterator();
-        while (object.hasNext()) {
-            final int qn2 = object.next().intValue();
-            TextView button = new TextView(getContext());
-            button.setText(qualityLabel(qn2));
-            button.setTextSize(2, 11.0f);
-            button.setTypeface(NativeTheme.titleTypeface());
-            button.setGravity(17);
-            button.setPadding(NativeTheme.dp(getContext(), 8.0f), NativeTheme.dp(getContext(), 5.0f), NativeTheme.dp(getContext(), 8.0f), NativeTheme.dp(getContext(), 5.0f));
-            boolean active = qn2 == selected;
-            button.setTextColor(active ? -1 : -1275068417);
-            button.setBackground(NativeTheme.rounded(active ? 956301311 : 352321535, NativeTheme.dp(getContext(), 6.0f)));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-            params.leftMargin = NativeTheme.dp(getContext(), 4.0f);
-            button.setOnClickListener(new View.OnClickListener() {
-        final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.bibiagent.app.PlayerOverlay$$ExternalSyntheticLambda52
-                @Override // android.view.View.OnClickListener
-                public final void onClick(View view) {
-                    this.f$0.lambda$refreshQualityToolbar$21(qn2, view);
-                }
-            });
-            this.qualityOptions.addView(button, params);
-        }
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$refreshQualityToolbar$21(int target, View v) {
-        Haptics.tap(v);
-        hideQualityToolbar();
-        if (target != this.qualityQn) {
-            NativeTheme.setQuality(getContext(), target);
-            loadQuality(target);
-        }
-    }
-
-    private void toggleQualityToolbar() {
-        if (this.qualityToolbarVisible) {
-            hideQualityToolbar();
-        } else {
-            showQualityToolbar();
-        }
-    }
-
-    private void showQualityToolbar() {
-        if (this.closing || this.destroyed || this.qualityToolbar == null || !isFullscreenStage()) {
-            return;
-        }
-        refreshQualityToolbar();
-        hideControls();
-        this.qualityToolbarVisible = true;
-        this.qualityToolbar.setVisibility(0);
-        this.qualityToolbar.setAlpha(0.0f);
-        this.qualityToolbar.setTranslationY(NativeTheme.dp(getContext(), 10.0f));
-        this.qualityToolbar.bringToFront();
-        this.qualityToolbar.animate().alpha(1.0f).translationY(0.0f).setDuration(220L).start();
-    }
-
-    private void hideQualityToolbar() {
-        if (!this.qualityToolbarVisible || this.qualityToolbar == null) {
-            return;
-        }
-        this.qualityToolbarVisible = false;
-        this.qualityToolbar.animate().alpha(0.0f).translationY(NativeTheme.dp(getContext(), 8.0f)).setDuration(180L).withEndAction(new Runnable() {
-        final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.bibiagent.app.PlayerOverlay$$ExternalSyntheticLambda17
-            @Override // java.lang.Runnable
-            public final void run() {
-                this.f$0.lambda$hideQualityToolbar$22();
-            }
-        }).start();
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$hideQualityToolbar$22() {
-        if (!this.qualityToolbarVisible) {
-            this.qualityToolbar.setVisibility(8);
-        }
-    }
-
-    private boolean isFullscreenStage() {
-        return getWidth() > 0 && getHeight() > 0;
     }
 
     private Activity activity() {
@@ -3178,19 +3013,6 @@ final class PlayerOverlay extends FrameLayout {
 
     private AudioManager audioManager() {
         return (AudioManager) getContext().getSystemService(MimeTypes.BASE_TYPE_AUDIO);
-    }
-
-    void showQualityToolbarGesture() {
-        showQualityToolbar();
-    }
-
-    private float averagePointerY(MotionEvent event) {
-        int count = Math.max(1, event.getPointerCount());
-        float total = 0.0f;
-        for (int i = 0; i < count; i++) {
-            total += event.getY(i);
-        }
-        return total / count;
     }
 
     private String speedLabel() {
@@ -3808,7 +3630,6 @@ final class PlayerOverlay extends FrameLayout {
         this.pulling = false;
         this.edgeClosing = false;
         this.immersiveEdgeClose = false;
-        this.twoFingerTracking = false;
         this.sidePullLandscape = false;
         this.sidePullProgress = 0.0f;
         this.contentSwipePending = false;
@@ -3872,7 +3693,6 @@ final class PlayerOverlay extends FrameLayout {
                 return true;
             case 1:
             case 3:
-                this.twoFingerTracking = false;
                 cancelLongPressSpeed();
                 if (this.arGestureActive) {
                     finishArGesture(event.getActionMasked() == 3);
@@ -3963,18 +3783,6 @@ final class PlayerOverlay extends FrameLayout {
                 return true;
             case 2:
                 if (this.longPressed) {
-                    return true;
-                }
-                if (this.twoFingerTracking) {
-                    if (isFullscreenArStage()) {
-                        float ax = averagePointerX(event);
-                        float ay = averagePointerY(event);
-                        if (!this.arGestureActive) {
-                            startArGesture(ax, ay);
-                        } else if (this.arOverlay != null) {
-                            this.arOverlay.addPoint(ax, ay);
-                        }
-                    }
                     return true;
                 }
                 float moveDx = event.getX() - this.touchStartX;
@@ -4114,33 +3922,8 @@ final class PlayerOverlay extends FrameLayout {
                     this.portraitFullscreenReturnDrag = false;
                     animatePortraitStageTo(this.portraitStageFraction >= 0.5f ? 1.0f : 0.0f);
                 }
-                if (event.getPointerCount() >= 2 && isFullscreenArStage()) {
-                    this.dragging = false;
-                    this.pulling = false;
-                    this.edgeClosing = false;
-                    if (this.immersiveEdgeClose) {
-                        this.immersiveEdgeClose = false;
-                        cancelImmersiveEdgeClose();
-                    }
-                    this.twoFingerTracking = true;
-                    this.arGestureActive = false;
-                    this.twoFingerStartY = averagePointerY(event);
-                    // Two-finger drawing is the only multi-touch gesture in fullscreen;
-                    // the old two-finger swipe-up quality toolbar gesture is removed.
-                    cancelLongPressSpeed();
-                    this.main.removeCallbacks(this.longPressRunnable);
-                    if (this.chatDrawer != null && this.chatDrawer.isExpanded()) {
-                        this.twoFingerTracking = false;
-                    }
-                } else {
-                    this.twoFingerTracking = false;
-                }
                 return true;
             case 6:
-                if (this.arGestureActive) {
-                    finishArGesture(false);
-                }
-                this.twoFingerTracking = false;
                 return true;
         }
     }

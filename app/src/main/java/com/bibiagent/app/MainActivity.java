@@ -376,15 +376,24 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // android.app.Activity, android.view.Window.Callback
     public boolean dispatchTouchEvent(MotionEvent event) {
-        boolean swallow = this.sideLyingGesture != null && this.sideLyingGesture.onTouch(event);
-        if (swallow) {
-            if (this.sideLyingGesture.takeCancelRequest()) {
-                MotionEvent cancel = MotionEvent.obtain(event);
-                cancel.setAction(3);
-                super.dispatchTouchEvent(cancel);
-                cancel.recycle();
+        if (this.sideLyingGesture != null) {
+            boolean arStage = this.overlay != null && event.getPointerCount() >= 2
+                    && this.overlay.isArGestureEligible();
+            if (arStage) {
+                // Fullscreen two-finger drawing belongs to the player, never to the side-lying shortcut.
+                this.sideLyingGesture.cancel();
+            } else {
+                boolean swallow = this.sideLyingGesture.onTouch(event);
+                if (swallow) {
+                    if (this.sideLyingGesture.takeCancelRequest()) {
+                        MotionEvent cancel = MotionEvent.obtain(event);
+                        cancel.setAction(3);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                    }
+                    return true;
+                }
             }
-            return true;
         }
         return super.dispatchTouchEvent(event);
     }
@@ -1005,15 +1014,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.overlay = view;
             this.playerOpening = false;
             refreshSystemEdgeGestures();
-            if (this.sideLyingGesture != null) {
-                this.sideLyingGesture.setOnTwoFingerSwipeUp(new Runnable() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda29
-                    @Override // java.lang.Runnable
-                    public final void run() {
-                        this.f$0.lambda$openPlayer$14();
-                    }
-                });
-            }
             this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
             if (this.fish != null) {
                 this.fish.setHostActive(false);
@@ -1033,13 +1033,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     public /* synthetic */ void lambda$openPlayer$13(VideoItem value) {
         closeOverlay(false);
         lambda$showTab$7(value, null);
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$openPlayer$14() {
-        if (this.overlay != null) {
-            this.overlay.showQualityToolbarGesture();
-        }
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1074,9 +1067,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.playerLandscapeSuppressed = false;
         this.playerOpening = false;
         configurePip(false);
-        if (this.sideLyingGesture != null) {
-            this.sideLyingGesture.setOnTwoFingerSwipeUp(null);
-        }
         ImmersiveFeedView.Handoff handback = null;
         if (allowHandback && this.feed != null && this.feed.canAdoptImmersiveHandback(view.immersiveBvid())) {
             handback = view.takeImmersiveHandback();
