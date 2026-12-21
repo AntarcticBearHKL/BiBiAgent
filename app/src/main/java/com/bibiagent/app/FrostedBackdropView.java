@@ -26,6 +26,25 @@ final class FrostedBackdropView extends View {
     private static final long FRAME_INTERVAL_MS = 30;
     private static final int SAMPLE_DIV = 9;
     private static final long SURFACE_SEARCH_MS = 220;
+    private static int globalPauseCount = 0;
+
+    static void beginGlobalPause() {
+        synchronized (FrostedBackdropView.class) {
+            globalPauseCount += 1;
+        }
+    }
+
+    static void endGlobalPause() {
+        synchronized (FrostedBackdropView.class) {
+            if (globalPauseCount > 0) globalPauseCount -= 1;
+        }
+    }
+
+    private static boolean globallyPaused() {
+        synchronized (FrostedBackdropView.class) {
+            return globalPauseCount > 0;
+        }
+    }
     private float blurRadiusDp;
     private int[] blurTemp;
     private Bitmap blurred;
@@ -103,6 +122,10 @@ final class FrostedBackdropView extends View {
             @Override // android.view.Choreographer.FrameCallback
             public void doFrame(long frameTimeNanos) {
                 if (!FrostedBackdropView.this.isAttachedToWindow() || FrostedBackdropView.this.capturePaused) {
+                    return;
+                }
+                if (FrostedBackdropView.globallyPaused()) {
+                    Choreographer.getInstance().postFrameCallback(this);
                     return;
                 }
                 long now = frameTimeNanos / 1000000;
@@ -272,7 +295,7 @@ final class FrostedBackdropView extends View {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void capture() {
-        if (this.capturePaused || this.solidColor != 0) {
+        if (this.capturePaused || this.solidColor != 0 || globallyPaused()) {
             return;
         }
         View source = this.sourceView;

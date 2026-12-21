@@ -132,6 +132,12 @@ final class GlassTabBarView extends ChatDrawerOverlay {
                         if (onReselect != null) onReselect.reselect(ids[idx]);
                         return;
                     }
+                    if ("fish".equals(ids[idx])) {
+                        // AI has no separate page: the same bottom drawer lists all
+                        // conversations, so keep the current tab highlighted.
+                        if (onSelect != null) onSelect.select("fish");
+                        return;
+                    }
                     activeExtraId = isFixed(ids[idx]) ? "settings" : ids[idx];
                     selectedId = ids[idx];
                     rebuild();
@@ -219,7 +225,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     void setHidden(boolean shouldHide, boolean animate) {
         if (shouldHide) {
             if (isExpanded()) closeDrawer();
-            setPeekAllowed(false);
+            setPeekAllowed(false, animate);
             if (!this.hidden) {
                 this.hidden = true;
                 if (animate) animate().alpha(0f).setDuration(140L).withEndAction(new Runnable() {
@@ -235,11 +241,10 @@ final class GlassTabBarView extends ChatDrawerOverlay {
                 this.hidden = false;
                 setVisibility(VISIBLE);
                 animate().cancel();
-                setAlpha(0f);
+                setAlpha(animate ? 0f : 1f);
                 if (animate) animate().alpha(1f).setDuration(160L).start();
-                else setAlpha(1f);
             }
-            setPeekAllowed(true);
+            setPeekAllowed(true, animate);
         }
     }
 

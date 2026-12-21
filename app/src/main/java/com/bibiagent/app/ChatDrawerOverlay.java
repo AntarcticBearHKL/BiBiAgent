@@ -35,6 +35,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
 import com.bumptech.glide.Glide;
 
 import org.json.JSONArray;
@@ -113,10 +116,32 @@ class ChatDrawerOverlay extends FrameLayout {
     private final LinearLayout askPanel;
 
     // history
-    private LinearLayout historyList;
-    private TextView historyEmpty;
+    private static final int HISTORY_PAGE_SIZE = 20;
+    private RecyclerView historyList;
+    private HistoryAdapter historyAdapter;
+    private final List<AgentModels.Chat> historyChats = new ArrayList<>();
+    private int historyNextOffset;
+    private boolean historyHasMore;
+    private boolean historyLoading;
+    private boolean historyLoadQueued;
+    private int historyGeneration;
     private String historySignature = "";
     private boolean historyRefreshPosted;
+    private final ExecutorService historyPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "bibiagent-chat-history");
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
+    private final Runnable historyRefreshRunnable = new Runnable() {
+        @Override
+        public void run() {
+            historyRefreshPosted = false;
+            if (mode == MODE_HISTORY) refreshHistory(false);
+        }
+    };
 
     // chat
     private TextView chatTitle;
@@ -141,13 +166,6 @@ class ChatDrawerOverlay extends FrameLayout {
         @Override
         public void run() {
             runPoll();
-        }
-    };
-    private final Runnable historyRefreshRunnable = new Runnable() {
-        @Override
-        public void run() {
-            historyRefreshPosted = false;
-            if (mode == MODE_HISTORY) refreshHistory(false);
         }
     };
     private final Runnable phaseRunnable = new Runnable() {
@@ -186,7 +204,17 @@ class ChatDrawerOverlay extends FrameLayout {
     private boolean peekAllowedByHost = true;
     private ValueAnimator sheetAnimator;
     private float scrimAlpha = 0f;
+    private boolean chatRenderPending;
+    private String pendingNewChatId = "";
+    private boolean blurPausedForDrawer;
     private int overlayHeightCache = 0;
+
+    private void setBlurPausedForDrawer(boolean paused) {
+        if (blurPausedForDrawer == paused) return;
+        blurPausedForDrawer = paused;
+        if (paused) FrostedBackdropView.beginGlobalPause();
+        else FrostedBackdropView.endGlobalPause();
+    }
 
     ChatDrawerOverlay(Context context) {
         this(context, null, null);
@@ -226,7 +254,7 @@ class ChatDrawerOverlay extends FrameLayout {
         sheetBg.setCornerRadii(new float[]{radius, radius, radius, radius, 0f, 0f, 0f, 0f});
         sheetBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.6f)), NativeTheme.hairline(context));
         this.sheet.setBackground(sheetBg);
-        this.sheet.setElevation(NativeTheme.dp(context, 18.0f));
+        this.sheet.setElevation(0f);
         this.sheet.setClipChildren(true);
         this.sheet.setClipToPadding(true);
         addView(this.sheet, new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 62.0f), Gravity.BOTTOM));
@@ -455,6 +483,14 @@ class ChatDrawerOverlay extends FrameLayout {
 
     void setEngine(AgentEngine value) {
         this.engine = value;
+        if (value != null && historyList != null) {
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!killed && engine != null) refreshHistory(false);
+                }
+            });
+        }
     }
 
     void setHost(Host value) {
@@ -485,28 +521,133 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     void setPeekAllowed(boolean allowed) {
+        setPeekAllowed(allowed, true);
+    }
+
+    void setPeekAllowed(boolean allowed, boolean animate) {
         this.peekAllowedByHost = allowed;
-        updatePeekVisibility();
+        updatePeekVisibility(animate);
     }
 
     void setPeekHidden(boolean hidden) {
         this.peekHidden = hidden;
-        updatePeekVisibility();
+        updatePeekVisibility(true);
     }
 
-    private void updatePeekVisibility() {
+    private void updatePeekVisibility(boolean animate) {
         if (mode != MODE_COLLAPSED && mode != MODE_HIDDEN) return;
         boolean visible = peekAllowedByHost && !peekHidden;
         if (visible) {
             if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
             if (mode == MODE_HIDDEN) {
-                setMode(MODE_COLLAPSED, false);
+                setMode(MODE_COLLAPSED, animate);
+            } else if (sheet.getTranslationY() > 0.5f || sheet.getAlpha() < 0.999f) {
+                animatePeekSettleVisible();
             } else {
                 updateSheetHeightInstant(peekHeight());
             }
         } else if (mode == MODE_COLLAPSED) {
-            setMode(MODE_HIDDEN, false);
+            setMode(MODE_HIDDEN, animate);
         }
+    }
+
+    /**
+     * Follow a fullscreen video gesture/animation: 0 shows the collapsed peek,
+     * 1 hides it completely below the screen. The drawer stays visually locked to
+     * the moving video stage instead of snapping at the end of the transition.
+     */
+    void setStageHiddenFraction(float hiddenFraction) {
+        if (mode != MODE_COLLAPSED && mode != MODE_HIDDEN) return;
+        float f = Math.max(0f, Math.min(1f, hiddenFraction));
+        if (sheetAnimator != null) {
+            sheetAnimator.cancel();
+            sheetAnimator = null;
+        }
+        if (f < 0.999f) {
+            if (mode != MODE_COLLAPSED) {
+                mode = MODE_COLLAPSED;
+                applyModePanels(MODE_COLLAPSED);
+                scrimAlpha = 0f;
+                scrim.setAlpha(0f);
+                scrim.setVisibility(GONE);
+            }
+            int h = peekHeight();
+            applySheetHeight(h);
+            sheet.setVisibility(VISIBLE);
+            sheet.setTranslationY(h * f);
+            sheet.setAlpha(1f - f * 0.85f);
+            updateShadowForSheet();
+        } else {
+            if (mode != MODE_HIDDEN) {
+                mode = MODE_HIDDEN;
+                applyModePanels(MODE_HIDDEN);
+                applySheetHeight(0);
+            }
+            sheet.setVisibility(GONE);
+            sheet.setAlpha(1f);
+            sheet.setTranslationY(0f);
+            scrimAlpha = 0f;
+            scrim.setAlpha(0f);
+            scrim.setVisibility(GONE);
+            updateShadowForSheet();
+        }
+    }
+
+    private void animatePeekSlide(final float fromY, final float toY, final float fromAlpha, final float toAlpha,
+                                  long duration, final Runnable endAction) {
+        if (sheetAnimator != null) {
+            sheetAnimator.cancel();
+            sheetAnimator = null;
+        }
+        setBlurPausedForDrawer(true);
+        sheetAnimator = ValueAnimator.ofFloat(0f, 1f);
+        sheetAnimator.setDuration(Math.max(80L, duration));
+        sheetAnimator.setInterpolator(DrawerMotion.easeOut());
+        sheetAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                sheet.setTranslationY(fromY + (toY - fromY) * t);
+                sheet.setAlpha(fromAlpha + (toAlpha - fromAlpha) * t);
+                updateShadowForSheet();
+            }
+        });
+        sheetAnimator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (sheetAnimator == animation) {
+                    sheetAnimator = null;
+                    if (!isExpandedMode(mode)) setBlurPausedForDrawer(false);
+                }
+                if (!cancelled && endAction != null) endAction.run();
+            }
+        });
+        sheetAnimator.start();
+    }
+
+    private void animatePeekSettleVisible() {
+        final int h = peekHeight();
+        applySheetHeight(h);
+        sheet.setVisibility(VISIBLE);
+        float startY = Math.max(0f, Math.min(h, sheet.getTranslationY()));
+        float startAlpha = Math.max(0f, Math.min(1f, sheet.getAlpha()));
+        float fraction = Math.max(startY / Math.max(1f, h), 1f - startAlpha);
+        animatePeekSlide(startY, 0f, startAlpha, 1f, DrawerMotion.settleDuration(fraction),
+            new Runnable() {
+                @Override
+                public void run() {
+                    sheet.setTranslationY(0f);
+                    sheet.setAlpha(1f);
+                    updateShadowForSheet();
+                }
+            });
     }
 
     int getMode() {
@@ -551,6 +692,27 @@ class ChatDrawerOverlay extends FrameLayout {
         subLp.topMargin = dp(3);
         titles.addView(sub, subLp);
         head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView newChatBtn = new TextView(context);
+        newChatBtn.setText("+ 新对话");
+        newChatBtn.setTextColor(accent());
+        newChatBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        newChatBtn.setTypeface(NativeTheme.titleTypeface());
+        newChatBtn.setGravity(Gravity.CENTER);
+        newChatBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable newChatBg = NativeTheme.rounded(isDark() ? SOFT_DARK : SOFT_LIGHT, dp(14));
+        newChatBg.setStroke(Math.max(1, dp(0.7f)), isDark() ? 0x558AA7FF : 0x332F5BEA);
+        newChatBtn.setBackground(newChatBg);
+        newChatBtn.setContentDescription("新对话");
+        newChatBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                openNewChat();
+            }
+        });
+        LinearLayout.LayoutParams newChatLp = new LinearLayout.LayoutParams(-2, dp(30));
+        newChatLp.rightMargin = dp(6);
+        head.addView(newChatBtn, newChatLp);
         head.addView(chevronButton(new OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -560,22 +722,28 @@ class ChatDrawerOverlay extends FrameLayout {
         panel.addView(head, new LinearLayout.LayoutParams(-1, -2));
         panel.addView(hairline(), new LinearLayout.LayoutParams(-1, 1));
 
-        ScrollView scroll = new ScrollView(context);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
-        this.historyList = new LinearLayout(context);
-        this.historyList.setOrientation(LinearLayout.VERTICAL);
+        this.historyList = new RecyclerView(context);
+        this.historyList.setLayoutManager(new LinearLayoutManager(context));
+        this.historyList.setHasFixedSize(true);
+        this.historyList.setItemViewCacheSize(20);
+        this.historyList.setItemAnimator(null);
+        this.historyList.setVerticalScrollBarEnabled(false);
+        this.historyList.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        this.historyList.setClipToPadding(false);
         this.historyList.setPadding(dp(10), dp(6), dp(10), dp(4));
-        scroll.addView(this.historyList, new ScrollView.LayoutParams(-1, -2));
-        panel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-
-        this.historyEmpty = new TextView(context);
-        this.historyEmpty.setText("还没有对话记录");
-        this.historyEmpty.setTextColor(NativeTheme.secondary(context));
-        this.historyEmpty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        this.historyEmpty.setGravity(Gravity.CENTER);
-        this.historyEmpty.setPadding(0, dp(46), 0, dp(46));
-        this.historyEmpty.setVisibility(GONE);
+        this.historyAdapter = new HistoryAdapter();
+        this.historyList.setAdapter(this.historyAdapter);
+        this.historyList.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
+                if (dy <= 0) return;
+                LinearLayoutManager lm = (LinearLayoutManager) historyList.getLayoutManager();
+                if (lm == null) return;
+                int last = lm.findLastVisibleItemPosition();
+                if (last >= historyChats.size() - 4) scheduleHistoryPage();
+            }
+        });
+        panel.addView(this.historyList, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         TextView hint = new TextView(context);
         hint.setText("点右上角收起 · 点击任意对话直接展开");
@@ -856,6 +1024,9 @@ class ChatDrawerOverlay extends FrameLayout {
             sheetAnimator.cancel();
             sheetAnimator = null;
         }
+        boolean layered = sheet.getWidth() > 0 && sheetHeight() > 0;
+        if (layered) sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        setBlurPausedForDrawer(true);
         sheetAnimator = ValueAnimator.ofFloat(0f, 1f);
         sheetAnimator.setDuration(Math.max(80L, duration));
         sheetAnimator.setInterpolator(DrawerMotion.easeOut());
@@ -882,11 +1053,74 @@ class ChatDrawerOverlay extends FrameLayout {
 
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (sheetAnimator == animation) sheetAnimator = null;
-                if (!cancelled && endAction != null) endAction.run();
+                if (sheetAnimator == animation) {
+                    sheetAnimator = null;
+                    sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+                    if (!isExpandedMode(mode)) setBlurPausedForDrawer(false);
+                }
+                if (!cancelled) {
+                    if (endAction != null) endAction.run();
+                    flushDeferredChatRender();
+                }
             }
         });
         sheetAnimator.start();
+    }
+
+    private void flushDeferredChatRender() {
+        if (!chatRenderPending || mode != MODE_CHAT) return;
+        chatRenderPending = false;
+        pollHasResult = true;
+        renderChat();
+    }
+
+    private void resetChatPanelForOpen() {
+        chatRenderPending = false;
+        chatTitle.setText("对话");
+        chatBadge.setVisibility(GONE);
+        chatSub.setText("正在加载对话…");
+        chatPending.setVisibility(GONE);
+        if (chatStack == null) return;
+        chatStack.removeAllViews();
+        TextView placeholder = new TextView(context);
+        placeholder.setText("正在加载对话…");
+        placeholder.setTextColor(NativeTheme.secondary(context));
+        placeholder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        placeholder.setGravity(Gravity.CENTER);
+        placeholder.setPadding(0, dp(40), 0, dp(40));
+        chatStack.addView(placeholder, new LinearLayout.LayoutParams(-1, -2));
+        chatInput.setHint("输入消息…");
+    }
+
+    /** Start a fresh general (non-video) conversation directly in the drawer. */
+    void openNewChat() {
+        if (engine == null) engine = lazyEngine();
+        if (engine == null) return;
+        if (engine.isBusy()) {
+            Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        engine.newChat();
+        AgentModels.Snapshot snap = engine.snapshot();
+        pendingNewChatId = snap == null || snap.chatId == null ? "" : snap.chatId;
+        desiredChatId = "";
+        dbChatId = "";
+        dbRevision = 0L;
+        dbOrder.clear();
+        dbSteps.clear();
+        dbMeta = null;
+        dbMetaSig = "";
+        pollHasResult = false;
+        resetChatPanelForOpen();
+        chatSub.setText("直接输入消息开始新对话");
+        if (chatStack != null && chatStack.getChildCount() > 0 && chatStack.getChildAt(0) instanceof TextView) {
+            ((TextView) chatStack.getChildAt(0)).setText("输入消息开始新对话");
+        }
+        if (mode == MODE_CHAT) {
+            schedulePoll(0L);
+        } else {
+            setMode(MODE_CHAT, true);
+        }
     }
 
     void setMode(int nextMode, boolean animate) {
@@ -910,33 +1144,64 @@ class ChatDrawerOverlay extends FrameLayout {
             applyModePanels(nextMode);
             applySheetHeight(target);
             sheet.setTranslationY(0f);
+            sheet.setAlpha(1f);
             sheet.setVisibility(target <= 0 ? GONE : VISIBLE);
             scrimAlpha = expanded ? 1f : 0f;
             scrim.setAlpha(scrimAlpha);
             scrim.setVisibility(expanded ? VISIBLE : GONE);
             updateShadowForSheet();
-        } else if (nextMode == MODE_COLLAPSED || nextMode == MODE_HIDDEN) {
+            setBlurPausedForDrawer(expanded);
+        } else if (nextMode == MODE_HIDDEN
+            || (nextMode == MODE_COLLAPSED && previous != MODE_HIDDEN && previous != MODE_COLLAPSED)) {
             // Slide the current expanded sheet down, then settle on the peek/hidden state.
             final int slideHeight = Math.max(oldHeight, target);
             applySheetHeight(slideHeight);
             sheet.setVisibility(VISIBLE);
+            sheet.setAlpha(1f);
             float startY = Math.max(0f, sheet.getTranslationY());
-            scrim.setVisibility(VISIBLE);
-            scrim.setAlpha(Math.max(scrimAlpha, 0.35f));
+            if (previous != MODE_COLLAPSED) {
+                scrim.setVisibility(VISIBLE);
+                scrim.setAlpha(Math.max(scrimAlpha, 0.35f));
+            }
             float closeFraction = (slideHeight - startY) / Math.max(1f, slideHeight);
             animateSheetY(startY, slideHeight, scrimAlpha, 0f,
                 DrawerMotion.durationFor(false, closeFraction), new Runnable() {
                 @Override
                 public void run() {
-                    applyModePanels(mode);
-                    int finalHeight = targetHeightFor(mode);
-                    applySheetHeight(finalHeight);
-                    sheet.setTranslationY(0f);
-                    sheet.setVisibility(finalHeight <= 0 ? GONE : VISIBLE);
-                    scrimAlpha = 0f;
-                    scrim.setAlpha(0f);
-                    scrim.setVisibility(GONE);
-                    updateShadowForSheet();
+                    if (mode == MODE_COLLAPSED) {
+                        applyModePanels(MODE_COLLAPSED);
+                        int finalHeight = targetHeightFor(MODE_COLLAPSED);
+                        applySheetHeight(finalHeight);
+                        scrimAlpha = 0f;
+                        scrim.setAlpha(0f);
+                        scrim.setVisibility(GONE);
+                        final float peek = Math.max(1f, finalHeight);
+                        sheet.setTranslationY(peek);
+                        sheet.setAlpha(1f);
+                        sheet.setVisibility(VISIBLE);
+                        updateShadowForSheet();
+                        animateSheetY(peek, 0f, 0f, 0f, DrawerMotion.settleDuration(0.7f), new Runnable() {
+                            @Override
+                            public void run() {
+                                sheet.setTranslationY(0f);
+                                sheet.setAlpha(1f);
+                                scrimAlpha = 0f;
+                                scrim.setAlpha(0f);
+                                scrim.setVisibility(GONE);
+                                updateShadowForSheet();
+                            }
+                        });
+                    } else {
+                        applyModePanels(MODE_HIDDEN);
+                        applySheetHeight(0);
+                        sheet.setTranslationY(0f);
+                        sheet.setAlpha(1f);
+                        sheet.setVisibility(GONE);
+                        scrimAlpha = 0f;
+                        scrim.setAlpha(0f);
+                        scrim.setVisibility(GONE);
+                        updateShadowForSheet();
+                    }
                 }
             });
         } else {
@@ -945,34 +1210,35 @@ class ChatDrawerOverlay extends FrameLayout {
             applyModePanels(nextMode);
             applySheetHeight(target);
             sheet.setVisibility(VISIBLE);
+            sheet.setAlpha(1f);
             float delta = Math.max(0f, target - oldHeight);
             float startY = (previous == MODE_COLLAPSED || previous == MODE_HIDDEN) ? delta : Math.max(delta, Math.max(0f, sheet.getTranslationY()));
             sheet.setTranslationY(startY);
-            scrim.setVisibility(VISIBLE);
+            float endAlpha = nextMode == MODE_COLLAPSED ? 0f : 1f;
+            scrim.setVisibility(scrimAlpha > 0.001f ? VISIBLE : GONE);
             scrim.setAlpha(scrimAlpha);
             updateShadowForSheet();
             float openFraction = (startY - 0f) / Math.max(1f, target);
-            animateSheetY(startY, 0f, scrimAlpha, 1f,
+            final float finalScrim = endAlpha;
+            animateSheetY(startY, 0f, scrimAlpha, endAlpha,
                 DrawerMotion.durationFor(true, openFraction), new Runnable() {
                 @Override
                 public void run() {
-                    scrimAlpha = 1f;
-                    scrim.setAlpha(1f);
-                    scrim.setVisibility(VISIBLE);
+                    scrimAlpha = finalScrim;
+                    scrim.setAlpha(finalScrim);
+                    scrim.setVisibility(finalScrim > 0.001f ? VISIBLE : GONE);
                     sheet.setTranslationY(0f);
+                    sheet.setAlpha(1f);
                     updateShadowForSheet();
                 }
             });
         }
         if (nextMode == MODE_HISTORY) {
-            main.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (mode == MODE_HISTORY) refreshHistory(true);
-                }
-            });
+            main.removeCallbacks(historyRefreshRunnable);
+            refreshHistory(false);
         }
         if (nextMode == MODE_CHAT) {
+            if (previous != MODE_CHAT) resetChatPanelForOpen();
             main.removeCallbacks(pollRunnable);
             schedulePoll(0L);
         } else {
@@ -1006,7 +1272,8 @@ class ChatDrawerOverlay extends FrameLayout {
         int h = sheetHeight();
         float translation = sheet.getTranslationY();
         boolean visible = sheet.getVisibility() == VISIBLE && h > 0 && translation < h - 1f;
-        topShadow.setVisibility(visible ? VISIBLE : GONE);
+        int vis = visible ? VISIBLE : GONE;
+        if (topShadow.getVisibility() != vis) topShadow.setVisibility(vis);
         if (visible) {
             topShadow.setTranslationY(translation - h);
             float reveal = Math.max(0f, Math.min(1f, 1f - Math.abs(translation) / Math.max(1f, h)));
@@ -1098,97 +1365,187 @@ class ChatDrawerOverlay extends FrameLayout {
     private void scheduleHistoryRefresh() {
         if (historyRefreshPosted || mode != MODE_HISTORY) return;
         historyRefreshPosted = true;
-        main.postDelayed(historyRefreshRunnable, 650L);
+        main.postDelayed(historyRefreshRunnable, 1400L);
     }
 
+    /** Load just one lightweight page off the UI thread; bind rows lazily. */
     private void refreshHistory(boolean force) {
         if (engine == null) engine = lazyEngine();
-        if (engine == null || historyList == null) return;
-        List<AgentModels.Chat> chats = engine.listChats();
-        StringBuilder sig = new StringBuilder();
-        for (AgentModels.Chat chat : chats) {
-            if (chat == null) continue;
-            sig.append(chat.id).append('|').append(chat.updatedAt).append('|').append(chat.title).append('|')
-                .append(chat.openedTitle).append('|').append(chat.state).append(';');
+        if (engine == null || historyList == null || historyLoading) return;
+        final AgentEngine currentEngine = engine;
+        final int generation = ++historyGeneration;
+        historyLoading = true;
+        try {
+            historyPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    List<AgentModels.Chat> page = new ArrayList<>();
+                    int total = 0;
+                    try {
+                        total = currentEngine.chatCount();
+                        page = currentEngine.listChatsPage(0, HISTORY_PAGE_SIZE);
+                    } catch (Throwable ignored) {
+                    }
+                    StringBuilder sig = new StringBuilder();
+                    for (int i = 0; i < page.size(); i += 1) {
+                        AgentModels.Chat chat = page.get(i);
+                        if (chat == null) continue;
+                        sig.append(chat.id).append('|').append(chat.updatedAt).append('|')
+                            .append(chat.title).append('|').append(chat.state).append(';');
+                    }
+                    sig.append('#').append(total);
+                    final String nextSig = sig.toString();
+                    final List<AgentModels.Chat> rows = page;
+                    final int totalCount = total;
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (killed || generation != historyGeneration) return;
+                            historyLoading = false;
+                            if (nextSig.equals(historySignature)) {
+                                scheduleHistoryRefresh();
+                                return;
+                            }
+                            Runnable apply = new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (killed) return;
+                                    historySignature = nextSig;
+                                    historyChats.clear();
+                                    for (int i = 0; i < rows.size(); i += 1) {
+                                        AgentModels.Chat chat = rows.get(i);
+                                        if (chat != null && chat.id != null && !chat.id.isEmpty()) historyChats.add(chat);
+                                    }
+                                    historyNextOffset = rows.size();
+                                    historyHasMore = rows.size() >= HISTORY_PAGE_SIZE && rows.size() < totalCount;
+                                    historyLoadQueued = false;
+                                    if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+                                    scheduleHistoryRefresh();
+                                }
+                            };
+                            if (sheetAnimator != null && mode == MODE_HISTORY) {
+                                main.postDelayed(apply, DrawerMotion.OPEN_MS + 30L);
+                            } else {
+                                apply.run();
+                            }
+                        }
+                    });
+                }
+            });
+        } catch (Throwable ignored) {
+            historyLoading = false;
         }
-        String nextSig = sig.toString();
-        if (!force && nextSig.equals(historySignature)) {
-            scheduleHistoryRefresh();
-            return;
-        }
-        historySignature = nextSig;
-        historyList.removeAllViews();
-        if (chats.isEmpty()) {
-            historyEmpty.setVisibility(VISIBLE);
-            historyList.addView(historyEmpty, new LinearLayout.LayoutParams(-1, -2));
-            scheduleHistoryRefresh();
-            return;
-        }
-        historyEmpty.setVisibility(GONE);
-        String currentVideo = host == null ? "" : host.currentVideoBvid();
-        String activeDb = dbChatId == null ? "" : dbChatId;
-        for (final AgentModels.Chat chat : chats) {
-            if (chat == null || chat.id == null || chat.id.isEmpty()) continue;
-            historyList.addView(buildHistoryRow(chat, currentVideo, activeDb));
-        }
-        scheduleHistoryRefresh();
     }
 
-    private View buildHistoryRow(final AgentModels.Chat chat, String currentVideo, String activeDb) {
-        boolean isCurrentVideo = !currentVideo.isEmpty()
-            && (currentVideo.equals(chat.openedBvid) || SidebarAiService.chatIdFor(currentVideo).equals(chat.id));
-        boolean active = isCurrentVideo || chat.id.equals(activeDb);
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(10), dp(10), dp(10));
-        GradientDrawable bg = NativeTheme.rounded(active
-            ? (isDark() ? 0x334C9BFF : 0xFFEEF2FF)
-            : 0, dp(15));
-        if (active && !isDark()) bg.setStroke(Math.max(1, dp(0.7f)), 0x292F5BEA);
-        row.setBackground(bg);
-        row.setClickable(true);
-        row.setFocusable(true);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
-        rowLp.bottomMargin = dp(2);
-        row.setLayoutParams(rowLp);
-        row.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Haptics.tap(v);
-                selectedConversation(chat.id);
+    private void scheduleHistoryPage() {
+        if (historyLoading || historyLoadQueued || !historyHasMore || engine == null) return;
+        historyLoadQueued = true;
+        final int generation = historyGeneration;
+        final int offset = historyNextOffset;
+        final AgentEngine currentEngine = engine;
+        try {
+            historyPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    List<AgentModels.Chat> page = new ArrayList<>();
+                    int total = 0;
+                    try {
+                        total = currentEngine.chatCount();
+                        page = currentEngine.listChatsPage(offset, HISTORY_PAGE_SIZE);
+                    } catch (Throwable ignored) {
+                    }
+                    final int used = page.size();
+                    final boolean more = used >= HISTORY_PAGE_SIZE && offset + used < total;
+                    final List<AgentModels.Chat> rows = page;
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            historyLoadQueued = false;
+                            if (killed || generation != historyGeneration) return;
+                            int before = historyChats.size();
+                            for (int i = 0; i < rows.size(); i += 1) {
+                                AgentModels.Chat chat = rows.get(i);
+                                if (chat != null && chat.id != null && !chat.id.isEmpty()) historyChats.add(chat);
+                            }
+                            int added = historyChats.size() - before;
+                            historyNextOffset = offset + used;
+                            historyHasMore = more;
+                            if (historyAdapter != null && added > 0) {
+                                historyAdapter.notifyItemRangeInserted(before, added);
+                            }
+                        }
+                    });
+                }
+            });
+        } catch (Throwable ignored) {
+            historyLoadQueued = false;
+        }
+    }
+
+    private final class HistoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private static final int TYPE_EMPTY = 0;
+        private static final int TYPE_ROW = 1;
+
+        @Override
+        public int getItemCount() {
+            return historyChats.isEmpty() ? 1 : historyChats.size();
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return historyChats.isEmpty() ? TYPE_EMPTY : TYPE_ROW;
+        }
+
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            if (viewType == TYPE_EMPTY) {
+                TextView empty = new TextView(context);
+                empty.setText("还没有对话记录");
+                empty.setTextColor(NativeTheme.secondary(context));
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(0, dp(46), 0, dp(46));
+                empty.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+                return new RecyclerView.ViewHolder(empty) {
+                };
             }
-        });
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(10), dp(10), dp(10));
+            RecyclerView.LayoutParams rowLp = new RecyclerView.LayoutParams(-1, -2);
+            rowLp.bottomMargin = dp(2);
+            row.setLayoutParams(rowLp);
+            row.setClickable(true);
+            row.setFocusable(true);
 
-        FrameLayout thumb = new FrameLayout(context);
-        GradientDrawable thumbBg = NativeTheme.rounded(isDark() ? 0xFF272A31 : 0xFFF1ECE2, dp(10));
-        thumb.setBackground(thumbBg);
-        TextView play = new TextView(context);
-        play.setText("▶");
-        play.setTextColor(accent());
-        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        play.setGravity(Gravity.CENTER);
-        thumb.addView(play, new FrameLayout.LayoutParams(-1, -1));
-        row.addView(thumb, new LinearLayout.LayoutParams(dp(62), dp(42)));
+            FrameLayout thumb = new FrameLayout(context);
+            GradientDrawable thumbBg = NativeTheme.rounded(isDark() ? 0xFF272A31 : 0xFFF1ECE2, dp(10));
+            thumb.setBackground(thumbBg);
+            TextView play = new TextView(context);
+            play.setText("▶");
+            play.setTextColor(accent());
+            play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            play.setGravity(Gravity.CENTER);
+            thumb.addView(play, new FrameLayout.LayoutParams(-1, -1));
+            row.addView(thumb, new LinearLayout.LayoutParams(dp(62), dp(42)));
 
-        LinearLayout body = new LinearLayout(context);
-        body.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        bodyLp.leftMargin = dp(10);
-        row.addView(body, bodyLp);
+            LinearLayout body = new LinearLayout(context);
+            body.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            bodyLp.leftMargin = dp(10);
+            row.addView(body, bodyLp);
 
-        LinearLayout titleRow = new LinearLayout(context);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(context);
-        title.setText(conversationTitle(chat));
-        title.setTextColor(NativeTheme.foreground(context));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
-        title.setTypeface(NativeTheme.titleTypeface());
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (isCurrentVideo) {
+            LinearLayout titleRow = new LinearLayout(context);
+            titleRow.setOrientation(LinearLayout.HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = new TextView(context);
+            title.setTextColor(NativeTheme.foreground(context));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
+            title.setTypeface(NativeTheme.titleTypeface());
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
             TextView badge = new TextView(context);
             badge.setText("当前视频");
             badge.setTextColor(accent());
@@ -1196,38 +1553,82 @@ class ChatDrawerOverlay extends FrameLayout {
             badge.setTypeface(NativeTheme.titleTypeface());
             badge.setPadding(dp(6), dp(2), dp(6), dp(2));
             badge.setBackground(NativeTheme.rounded(isDark() ? SOFT_DARK : 0xFFE1E8FF, dp(9)));
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, -2);
-            bLp.leftMargin = dp(6);
-            titleRow.addView(badge, bLp);
-        }
-        body.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
+            badgeLp.leftMargin = dp(6);
+            titleRow.addView(badge, badgeLp);
+            body.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView preview = new TextView(context);
-        preview.setText(chatPreview(chat));
-        preview.setTextColor(NativeTheme.secondary(context));
-        preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        preview.setSingleLine(true);
-        preview.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(-1, -2);
-        pLp.topMargin = dp(3);
-        body.addView(preview, pLp);
+            TextView preview = new TextView(context);
+            preview.setTextColor(NativeTheme.secondary(context));
+            preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            preview.setSingleLine(true);
+            preview.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(-1, -2);
+            pLp.topMargin = dp(3);
+            body.addView(preview, pLp);
 
-        TextView meta = new TextView(context);
-        String time = relativeTime(chat.updatedAt);
-        JSONObject bundle = chat.sidebarBundle;
-        String phase = bundle == null ? "" : bundle.optString("phase", "");
-        String extra = "";
-        if (chat.id.startsWith("sidebar-")) {
-            if ("ready".equals(phase) || phase.isEmpty()) extra = " · 视频上下文已就绪";
-            else extra = " · 分析进行中";
+            TextView meta = new TextView(context);
+            meta.setTextColor(NativeTheme.tertiary(context));
+            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            meta.setSingleLine(true);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(-1, -2);
+            mLp.topMargin = dp(3);
+            body.addView(meta, mLp);
+            return new HistoryHolder(row, title, badge, preview, meta);
         }
-        meta.setText(time + extra);
-        meta.setTextColor(NativeTheme.tertiary(context));
-        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(-1, -2);
-        mLp.topMargin = dp(3);
-        body.addView(meta, mLp);
-        return row;
+
+        @Override
+        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (!(holder instanceof HistoryHolder)) return;
+            HistoryHolder h = (HistoryHolder) holder;
+            final AgentModels.Chat chat = historyChats.get(position);
+            String currentVideo = host == null ? "" : host.currentVideoBvid();
+            boolean isCurrentVideo = !currentVideo.isEmpty()
+                && (currentVideo.equals(chat.openedBvid) || SidebarAiService.chatIdFor(currentVideo).equals(chat.id));
+            boolean active = isCurrentVideo || chat.id.equals(dbChatId == null ? "" : dbChatId);
+            GradientDrawable bg = NativeTheme.rounded(active
+                ? (isDark() ? 0x334C9BFF : 0xFFEEF2FF)
+                : 0, dp(15));
+            if (active && !isDark()) bg.setStroke(Math.max(1, dp(0.7f)), 0x292F5BEA);
+            h.row.setBackground(bg);
+            h.title.setText(conversationTitle(chat));
+            h.badge.setVisibility(isCurrentVideo ? VISIBLE : GONE);
+            h.preview.setText(chatPreview(chat));
+            String time = relativeTime(chat.updatedAt);
+            JSONObject bundle = chat.sidebarBundle;
+            String phase = bundle == null ? "" : bundle.optString("phase", "");
+            String extra = "";
+            if (chat.id != null && chat.id.startsWith("sidebar-")) {
+                if ("ready".equals(phase) || phase.isEmpty()) extra = " · 视频上下文已就绪";
+                else extra = " · 分析进行中";
+            }
+            h.meta.setText(time + extra);
+            h.row.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Haptics.tap(v);
+                    selectedConversation(chat.id);
+                }
+            });
+        }
+    }
+
+    private static final class HistoryHolder extends RecyclerView.ViewHolder {
+        final LinearLayout row;
+        final TextView title;
+        final TextView badge;
+        final TextView preview;
+        final TextView meta;
+
+        HistoryHolder(LinearLayout row, TextView title, TextView badge, TextView preview, TextView meta) {
+            super(row);
+            this.row = row;
+            this.title = title;
+            this.badge = badge;
+            this.preview = preview;
+            this.meta = meta;
+        }
     }
 
     private String conversationTitle(AgentModels.Chat chat) {
@@ -1281,6 +1682,7 @@ class ChatDrawerOverlay extends FrameLayout {
             return;
         }
         engine.selectChat(chatId);
+        pendingNewChatId = "";
         desiredChatId = chatId;
         dbChatId = "";
         dbRevision = 0L;
@@ -1358,6 +1760,11 @@ class ChatDrawerOverlay extends FrameLayout {
             return;
         }
         boolean changed = false;
+        if (!pendingNewChatId.isEmpty() && !chatId.isEmpty() && !pendingNewChatId.equals(chatId)) {
+            schedulePoll(120L);
+            return;
+        }
+        if (!pendingNewChatId.isEmpty() && pendingNewChatId.equals(chatId)) pendingNewChatId = "";
         if (current.isEmpty() || chatId.isEmpty()) {
             if (!dbChatId.isEmpty()) {
                 dbChatId = "";
@@ -1432,8 +1839,12 @@ class ChatDrawerOverlay extends FrameLayout {
         long rev = res.optLong("revision", 0L);
         if (rev != dbRevision) dbRevision = rev;
         if (changed || !pollHasResult) {
-            pollHasResult = true;
-            renderChat();
+            if (sheetAnimator != null && mode == MODE_CHAT) {
+                chatRenderPending = true;
+            } else {
+                pollHasResult = true;
+                renderChat();
+            }
         }
         updatePhaseUi();
         long delay = changed || (meta != null && meta.optInt("busy", 0) != 0) ? 160L : 320L;
@@ -1577,7 +1988,7 @@ class ChatDrawerOverlay extends FrameLayout {
         labelRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView label = new TextView(context);
         String id = step.id == null ? "" : step.id;
-        String labelText = "✦ AI 陪看";
+        String labelText = isSidebarChat(dbChatId) ? "✦ AI 陪看" : "✦ AI";
         if (id.startsWith("side-reply-")) {
             // follow-up answer with an image question can be labeled as a frame answer
             boolean hasImage = false;
@@ -1623,9 +2034,11 @@ class ChatDrawerOverlay extends FrameLayout {
             boolean ready = isVideoAnalysisReady(bvid);
             chatSub.setText(ready ? "● 视频唯一对话 · 视频上下文已就绪" : "● 视频唯一对话 · 进阶分析进行中，完成后自动回答");
             chatSub.setTextColor(ready ? accent() : NativeTheme.secondary(context));
+            chatInput.setHint("问这个视频的任何问题…");
         } else {
             chatSub.setText("对话历史 · 继续追问");
             chatSub.setTextColor(NativeTheme.secondary(context));
+            chatInput.setHint("输入消息…");
         }
     }
 
@@ -1829,9 +2242,11 @@ class ChatDrawerOverlay extends FrameLayout {
         main.removeCallbacks(pollRunnable);
         main.removeCallbacks(historyRefreshRunnable);
         main.removeCallbacks(phaseRunnable);
-        if (sheetAnimator != null) sheetAnimator.cancel();
+        if (this.sheetAnimator != null) this.sheetAnimator.cancel();
+        setBlurPausedForDrawer(false);
         pollPool.shutdownNow();
         actionPool.shutdownNow();
+        historyPool.shutdownNow();
     }
 
     // ------------------------------------------------------------------ gesture sheet
@@ -1874,6 +2289,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
         private void startDrag() {
             dragging = true;
+            setBlurPausedForDrawer(true);
             if (sheetAnimator != null) {
                 sheetAnimator.cancel();
                 sheetAnimator = null;
@@ -1914,6 +2330,7 @@ class ChatDrawerOverlay extends FrameLayout {
                     if (action == MotionEvent.ACTION_UP && (-dy > dp(30) || velocity < -420f)) {
                         openHistory();
                     } else {
+                        setBlurPausedForDrawer(false);
                         updateShadowForSheet();
                     }
                 }

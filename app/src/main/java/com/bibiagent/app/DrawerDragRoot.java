@@ -32,6 +32,26 @@ final class DrawerDragRoot extends FrameLayout {
     private boolean dragging;
     private boolean dismissing;
     private VelocityTracker tracker;
+    private boolean blurPauseHeld;
+
+    private void acquireBlurPause() {
+        if (blurPauseHeld) return;
+        blurPauseHeld = true;
+        FrostedBackdropView.beginGlobalPause();
+    }
+
+    private void releaseBlurPause() {
+        if (!blurPauseHeld) return;
+        blurPauseHeld = false;
+        FrostedBackdropView.endGlobalPause();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        releaseBlurPause();
+        cancelAnimator();
+        super.onDetachedFromWindow();
+    }
 
     DrawerDragRoot(Context context, View sheet, ScrollView scroll, Runnable dismiss) {
         super(context);
@@ -72,6 +92,7 @@ final class DrawerDragRoot extends FrameLayout {
     /** Slide the sheet up from below the screen while fading the scrim in. */
     void animateIn() {
         cancelAnimator();
+        acquireBlurPause();
         dismissing = false;
         dragging = false;
         recycleTracker();

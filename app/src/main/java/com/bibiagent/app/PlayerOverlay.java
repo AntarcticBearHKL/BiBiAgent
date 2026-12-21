@@ -2708,6 +2708,9 @@ final class PlayerOverlay extends FrameLayout {
             this.videoBackdrop.setPivotY(0.0f);
             this.videoBackdrop.setScaleY(Math.max(0.001f, Math.min(1.0f, ratio)));
         }
+        if (this.chatDrawer != null && moving) {
+            this.chatDrawer.setStageHiddenFraction(f);
+        }
         if (f < 0.9995f) {
             int contentTop = this.statusInset + videoHeight;
             int contentHeight = Math.max(0, (height - this.statusInset) - videoHeight);

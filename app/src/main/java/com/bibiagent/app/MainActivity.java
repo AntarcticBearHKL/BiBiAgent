@@ -463,7 +463,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private boolean isAgentVisible() {
-        return this.fish != null && this.fish.getVisibility() == View.VISIBLE;
+        return false;
     }
 
     private void openAgentView() {
@@ -473,38 +473,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.overlay != null || this.myView != null || this.hasModuleOverlay()) {
             return;
         }
-        if (this.fish == null) {
-            if (this.cookies == null || this.api == null || this.extras == null) {
-                return;
-            }
-            FishView view = new FishView(this, this.cookies, this.api, this.extras, new FishView.Host() {
-                @Override
-                public void onClose() {
-                    MainActivity.this.closeAgentView();
-                }
-
-                @Override
-                public void onOpenVideo(VideoItem item) {
-                    if (item == null) {
-                        return;
-                    }
-                    MainActivity.this.openPlayer(item, null, null);
-                }
-            });
-            this.fish = view;
-            this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        // No dedicated AI page: the shared conversation drawer is the only AI
+        // surface, listing every conversation and opening each chat in place.
+        if (this.tabBar == null) {
+            return;
         }
-        this.fish.setVisibility(View.VISIBLE);
-        this.fish.bringToFront();
-        if (this.feed != null) {
-            this.feed.onPauseFeed();
-        }
-        if (this.tabBar != null) {
-            this.tabBar.setHidden(true, true);
-        }
-        refreshHomeStatusBar();
-        refreshSystemEdgeGestures();
-        refreshPageOrientation();
+        this.tabBar.selectId(this.currentEntryId, false);
+        this.tabBar.setHidden(false, false);
+        this.tabBar.openHistory();
     }
 
     private void closeAgentView() {
@@ -702,6 +678,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if ("dynamic".equals(id) && this.dynamic != null) {
             this.dynamic.refreshFromTop();
+            return;
+        }
+        if ("fish".equals(id)) {
+            openAgentView();
             return;
         }
         if ("settings".equals(id) && (this.fourthView instanceof SettingsHomeView)) {
