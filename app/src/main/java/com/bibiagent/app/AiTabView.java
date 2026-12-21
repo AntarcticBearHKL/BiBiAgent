@@ -935,9 +935,18 @@ final class AiTabView extends FrameLayout {
         View view = factory.create();
         View divider = new View(context);
         divider.setBackgroundColor(colLine);
+        divider.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f))));
         SectionEntry entry = new SectionEntry(key, signature, view, divider);
         sectionCache.put(key, entry);
         return entry;
+    }
+
+    private LinearLayout.LayoutParams feedLayoutParamsFor(View want) {
+        ViewGroup.LayoutParams raw = want.getLayoutParams();
+        if (raw instanceof LinearLayout.LayoutParams) {
+            return (LinearLayout.LayoutParams) raw;
+        }
+        return new LinearLayout.LayoutParams(-1, -2);
     }
 
     private static String blocksSignature(List<JsonBlock> blocks) {
@@ -1009,9 +1018,9 @@ final class AiTabView extends FrameLayout {
             int existing = indexOfView(feed, want);
             if (existing >= 0 && existing > i) {
                 feed.removeViewAt(existing);
-                feed.addView(want, Math.min(i, feed.getChildCount()), new LinearLayout.LayoutParams(-1, -2));
+                feed.addView(want, Math.min(i, feed.getChildCount()), feedLayoutParamsFor(want));
             } else if (existing < 0) {
-                feed.addView(want, Math.min(i, feed.getChildCount()), new LinearLayout.LayoutParams(-1, -2));
+                feed.addView(want, Math.min(i, feed.getChildCount()), feedLayoutParamsFor(want));
             }
         }
     }
