@@ -3490,7 +3490,23 @@ final class SidebarAiService {
                         else {
                             if (chatRef == null) chatRef = chatForSidebar(bvid);
                             if (chatRef == null) throw new Exception("对话记录不存在");
-                            outcome = executeGeneralTool(chatRef, stateHolder[0], call);
+                            // Sidebar prewarm keeps the desktop 1-sheet-per-call
+                            // budget: a watch_clip call cannot fan out into many sheets.
+                            AgentModels.ToolCall execCall = call;
+                            if ("watch_clip".equals(call.name)) {
+                                try {
+                                    JSONObject bounded = new JSONObject(argsValue.toString());
+                                    bounded.put("max_sheets", 1);
+                                    AgentModels.ToolCall copy = new AgentModels.ToolCall();
+                                    copy.id = call.id;
+                                    copy.name = call.name;
+                                    copy.arguments = bounded.toString();
+                                    execCall = copy;
+                                } catch (Throwable ignored) {
+                                    execCall = call;
+                                }
+                            }
+                            outcome = executeGeneralTool(chatRef, stateHolder[0], execCall);
                         }
                     } catch (Throwable error) {
                         roundAllOk = false;

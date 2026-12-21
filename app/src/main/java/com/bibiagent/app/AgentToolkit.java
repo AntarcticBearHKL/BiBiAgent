@@ -41,6 +41,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.TreeMap;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -61,8 +67,21 @@ final class AgentToolkit {
     // preprocessing budget: 6*316 x 5*178 = 1896x890 = 1,687,440 pixels.
     private static final int SHEET_COLS = 6;
     private static final int SHEET_ROWS = 5;
+    private static final int SHEET_FRAMES = SHEET_COLS * SHEET_ROWS;
     private static final int CELL_W = 316;
     private static final int CELL_H = 178;
+    private static final int WATCH_CLIP_MAX_SHEETS = 6;
+    private static final int WATCH_CLIP_MAX_INTERVAL_S = 600;
+    // Shared across watch_clip calls so one call can extract several sheets in
+    // parallel without exceeding the device's decoder budget (6 retrievers max).
+    private static final ExecutorService SHEET_POOL = Executors.newFixedThreadPool(6, new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread thread = new Thread(r, "bibi-sheet");
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
     private static final String TAG = "BiBiAgentToolkit";
     private static final int MEDIA_RANGE_BLOCK = 512 * 1024;
     private static final int MEDIA_RANGE_MEM_BLOCKS = 24;
@@ -2439,6 +2458,11 @@ final class AgentToolkit {
         }
         String resolved = fetchProgressiveUrl(bvid, cid);
         synchronized (mediaUrlLock) {
+            CachedMediaUrl raced = mediaUrlCache.get(key);
+            if (raced != null && raced.url != null && !raced.url.isEmpty()
+                && raced.expiresAt > System.currentTimeMillis()) {
+                return raced.url;
+            }
             if (mediaUrlCache.size() >= 64) mediaUrlCache.clear();
             CachedMediaUrl entry = new CachedMediaUrl();
             entry.url = resolved;
@@ -2956,6 +2980,11 @@ final class AgentToolkit {
         return ref;
     }
 
+    private static long satAdd(long a, long b) {
+        if (b > 0 && a > Long.MAX_VALUE - b) return Long.MAX_VALUE;
+        return a + b;
+    }
+
     private AgentModels.ToolOutcome watchClip(AgentModels.ToolState state, JSONObject args, AgentModels.Chat chat) throws Exception {
         String bvid = s(args, "bvid", "").trim();
         if (bvid.isEmpty()) {
@@ -2968,15 +2997,38 @@ final class AgentToolkit {
         long startS = Math.max(0, args.optLong("start_s", 0));
         if (startS >= durationS) throw new IllegalStateException("start_s 超出视频时长 " + AgentModels.mmss(durationS));
         long intervalS = args.optLong("interval_s", 1);
-        if (intervalS != 1 && intervalS != 5 && intervalS != 10 && intervalS != 20 && intervalS != 30 && intervalS != 60) {
-            throw new IllegalStateException("interval_s 只能是 1 / 5 / 10 / 20 / 30 / 60 秒");
+        if (intervalS < 1 || intervalS > WATCH_CLIP_MAX_INTERVAL_S) {
+            throw new IllegalStateException("interval_s 要在 1–" + WATCH_CLIP_MAX_INTERVAL_S + " 秒之间");
         }
-        long requestedSpan = intervalS * 30L;
-        long desiredEnd = startS + requestedSpan;
-        long endS = Math.min(desiredEnd, durationS);
-        String trimNote = endS < desiredEnd
-            ? "视频只到 " + AgentModels.mmss(durationS) + "，尾部不足 30 帧，已截到片尾" : "";
-        if (endS <= startS) throw new IllegalStateException("这段视频没有可看的画面");
+        boolean hasWindow = args.has("window_s") && !args.isNull("window_s");
+        long windowS = hasWindow ? args.optLong("window_s", 0) : 0;
+        if (hasWindow && windowS <= 0) throw new IllegalStateException("window_s 必须大于 0");
+        boolean hasMaxSheets = args.has("max_sheets") && !args.isNull("max_sheets");
+        int maxSheets = hasMaxSheets ? args.optInt("max_sheets", 1)
+            : (hasWindow ? WATCH_CLIP_MAX_SHEETS : 1);
+        maxSheets = clamp(maxSheets, 1, WATCH_CLIP_MAX_SHEETS);
+        long maxFrames = (long) maxSheets * SHEET_FRAMES;
+        // Without window_s the agent asks for N full sheets (default 1 = 30
+        // frames, the legacy behaviour). With window_s the tool auto-sizes the
+        // number of sheets to cover that window, up to max_sheets.
+        long requestedWindowS = hasWindow ? windowS : intervalS * maxFrames;
+        long requestedEnd = satAdd(startS, requestedWindowS);
+        long targetEnd = Math.min(requestedEnd, durationS);
+        if (targetEnd <= startS) throw new IllegalStateException("这段视频没有可看的画面");
+        List<Long> times = new ArrayList<>();
+        for (long i = 0; i < maxFrames; i += 1) {
+            long t = satAdd(startS, i * intervalS);
+            if (t >= targetEnd) break;
+            times.add(t);
+        }
+        if (times.isEmpty()) throw new IllegalStateException("这段视频没有可看的画面");
+        long lastTime = times.get(times.size() - 1);
+        long nextTime = satAdd(lastTime, intervalS);
+        boolean truncated = nextTime < targetEnd;
+        long endS = truncated ? nextTime : targetEnd;
+        boolean clamped = requestedEnd > durationS && !truncated;
+        String trimNote = clamped
+            ? "视频只到 " + AgentModels.mmss(durationS) + "，尾部已截到片尾" : "";
         if (state == null) state = new AgentModels.ToolState();
         if (state.workDir == null || state.workDir.isEmpty()) {
             String chatId = chat == null || chat.id == null || chat.id.isEmpty() ? "default" : chat.id;
@@ -2985,33 +3037,106 @@ final class AgentToolkit {
         int clipNo = state.clipCount + 1;
         File clipDir = new File(state.workDir, String.format(Locale.US, "clip-%02d", clipNo));
         if (!clipDir.exists()) clipDir.mkdirs();
-        SheetResult sheet = buildSheet(bvid, cid, startS, endS, intervalS,
-            new File(clipDir, "sheet-01.jpg"), durationS);
+
+        long buildStarted = System.currentTimeMillis();
+        progressiveUrl(bvid, cid); // warm the shared URL cache before parallel sheets
+        int totalSheets = (times.size() + SHEET_FRAMES - 1) / SHEET_FRAMES;
+        List<Future<SheetResult>> futures = new ArrayList<>();
+        final long[] sheetBounds = new long[totalSheets * 2];
+        for (int sheetIndex = 0; sheetIndex < totalSheets; sheetIndex += 1) {
+            int from = sheetIndex * SHEET_FRAMES;
+            int to = Math.min(times.size(), from + SHEET_FRAMES);
+            long sheetStart = times.get(from);
+            long sheetEnd = to < times.size() ? times.get(to) : endS;
+            sheetBounds[sheetIndex * 2] = sheetStart;
+            sheetBounds[sheetIndex * 2 + 1] = sheetEnd;
+            final long fStart = sheetStart;
+            final long fEnd = sheetEnd;
+            final File outFile = new File(clipDir, String.format(Locale.US, "sheet-%02d.jpg", sheetIndex + 1));
+            futures.add(SHEET_POOL.submit(new Callable<SheetResult>() {
+                @Override
+                public SheetResult call() throws Exception {
+                    return buildSheet(bvid, cid, fStart, fEnd, intervalS, outFile, durationS);
+                }
+            }));
+        }
+        List<SheetResult> sheets = new ArrayList<>();
+        try {
+            for (Future<SheetResult> future : futures) sheets.add(future.get());
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            for (Future<SheetResult> future : futures) future.cancel(true);
+            throw new IllegalStateException("抽帧已中断");
+        } catch (ExecutionException ee) {
+            for (Future<SheetResult> future : futures) future.cancel(true);
+            Throwable cause = ee.getCause() == null ? ee : ee.getCause();
+            if (cause instanceof Exception) throw (Exception) cause;
+            throw new Exception(messageOf(cause));
+        }
+
         List<AgentModels.ImageRef> images = new ArrayList<>();
-        String label = AgentModels.mmss(startS) + "–" + AgentModels.mmss(endS) + " · 第 1 张";
-        AgentModels.ImageRef ref = registerImage(chat, sheet, label);
-        images.add(ref);
+        JSONArray sheetInfos = new JSONArray();
+        int totalFrames = 0;
+        long totalBytes = 0;
+        for (int sheetIndex = 0; sheetIndex < sheets.size(); sheetIndex += 1) {
+            SheetResult sheet = sheets.get(sheetIndex);
+            long sheetStart = sheetBounds[sheetIndex * 2];
+            long sheetEnd = sheetBounds[sheetIndex * 2 + 1];
+            totalFrames += sheet.frames;
+            String label = AgentModels.mmss(sheetStart) + "–" + AgentModels.mmss(sheetEnd) + " · "
+                + (totalSheets > 1 ? ("第 " + (sheetIndex + 1) + "/" + totalSheets + " 张") : "第 1 张");
+            AgentModels.ImageRef ref = registerImage(chat, sheet, label);
+            images.add(ref);
+            totalBytes += ref.bytes;
+            JSONObject info = new JSONObject();
+            info.put("index", sheetIndex + 1);
+            info.put("start_s", sheetStart);
+            info.put("end_s", sheetEnd);
+            info.put("frame_count", sheet.frames);
+            sheetInfos.put(info);
+        }
         state.clipCount = clipNo;
+        Log.i(TAG, "watch_clip done bvid=" + bvid + " sheets=" + totalSheets + " frames=" + totalFrames
+            + " interval=" + intervalS + " span=" + startS + "-" + endS
+            + (truncated ? " next=" + nextTime : "") + " clamped=" + clamped
+            + " ms=" + (System.currentTimeMillis() - buildStarted));
 
         JSONObject out = new JSONObject();
         out.put("bvid", bvid);
         out.put("start_s", startS);
         out.put("end_s", endS);
-        out.put("requested_span_s", requestedSpan);
-        out.put("clamped", !trimNote.isEmpty());
+        out.put("requested_span_s", requestedWindowS);
+        out.put("requested_end_s", requestedEnd);
+        out.put("clamped", clamped);
+        out.put("truncated", truncated);
+        if (truncated) out.put("next_start_s", nextTime);
         out.put("focus", s(args, "focus", ""));
-        out.put("frame_count", sheet.frames);
+        out.put("frame_count", totalFrames);
         out.put("image_count", images.size());
         out.put("interval_s", intervalS);
-        out.put("frames_per_sheet", 30);
+        out.put("frames_per_sheet", SHEET_FRAMES);
         out.put("sheet_count", images.size());
-        String note = trimNote.isEmpty() ? "拼接画面随后附上" : trimNote + "；拼接画面随后附上";
-        out.put("note", note);
-        AgentModels.ToolOutcome result = outcome(out,
-            AgentModels.mmss(startS) + "–" + AgentModels.mmss(endS) + " · 每 " + intervalS + "s · "
-                + sheet.frames + " 帧 / " + images.size() + " 张" + (trimNote.isEmpty() ? "" : " · " + trimNote));
+        out.put("max_sheets", maxSheets);
+        out.put("sheets", sheetInfos);
+        StringBuilder note = new StringBuilder();
+        note.append("画面拼图随后附上（").append(images.size())
+            .append(" 张，按时间顺序；每张 6×5 格，单格左上角是时间戳）");
+        if (truncated) {
+            note.append("；本次达到 max_sheets=").append(maxSheets).append(" 张上限，还有画面未返回，下次从 start_s=")
+                .append(nextTime).append("（").append(AgentModels.mmss(nextTime)).append("）继续");
+        }
+        if (!trimNote.isEmpty()) note.append("；").append(trimNote);
+        out.put("note", note.toString());
+        StringBuilder summary = new StringBuilder();
+        summary.append(AgentModels.mmss(startS)).append("–").append(AgentModels.mmss(endS))
+            .append(" · 每 ").append(intervalS).append("s · ").append(totalFrames).append(" 帧 / ")
+            .append(images.size()).append(" 张");
+        if (truncated) summary.append(" · 已达 ").append(maxSheets).append(" 张上限，下次从 ")
+            .append(AgentModels.mmss(nextTime)).append(" 继续");
+        if (!trimNote.isEmpty()) summary.append(" · ").append(trimNote);
+        AgentModels.ToolOutcome result = outcome(out, summary.toString());
         result.images = images;
-        result.bytes = ref.bytes;
+        result.bytes = totalBytes;
         return result;
     }
 
