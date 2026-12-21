@@ -76,6 +76,10 @@ final class AgentEngine {
         return shared;
     }
 
+    static AgentEngine sharedInstance() {
+        return shared;
+    }
+
     private AgentEngine(Context context, CookieStore cookies, BiliApi api, BiliExtras extras) {
         AgentAssets.init(context);
         this.context = context.getApplicationContext();

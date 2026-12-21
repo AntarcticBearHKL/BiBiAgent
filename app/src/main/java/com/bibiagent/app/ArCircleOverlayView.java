@@ -1,0 +1,181 @@
+package com.bibiagent.app;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.view.View;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Fullscreen-only two-finger ring overlay: follows both fingers, closes on release. */
+final class ArCircleOverlayView extends View {
+    private final Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dim = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+    private final RectF bounds = new RectF();
+    private final List<float[]> points = new ArrayList<>();
+    private RectF videoRect = new RectF();
+    private boolean drawing;
+    private boolean finished;
+    private long startedAt;
+
+    ArCircleOverlayView(Context context) {
+        super(context);
+        setClickable(false);
+        setFocusable(false);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        setVisibility(GONE);
+        boolean dark = NativeTheme.isDark(context);
+        int accent = dark ? 0xFF8AA7FF : 0xFF2F5BEA;
+        halo.setStyle(Paint.Style.STROKE);
+        halo.setStrokeCap(Paint.Cap.ROUND);
+        halo.setStrokeJoin(Paint.Join.ROUND);
+        halo.setStrokeWidth(NativeTheme.dp(context, 5.5f));
+        halo.setColor(0xEFFFFFFF);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(NativeTheme.dp(context, 2.4f));
+        stroke.setColor(accent);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor((accent & 0x00FFFFFF) | 0x102F5BEA);
+        dim.setStyle(Paint.Style.FILL);
+        dim.setColor(0x2E0B0F17);
+    }
+
+    void setVideoRect(RectF rect) {
+        if (rect == null) {
+            videoRect.setEmpty();
+        } else {
+            videoRect.set(rect);
+        }
+    }
+
+    void begin() {
+        points.clear();
+        path.reset();
+        bounds.setEmpty();
+        drawing = true;
+        finished = false;
+        startedAt = System.currentTimeMillis();
+        setVisibility(VISIBLE);
+        invalidate();
+    }
+
+    void addPoint(float x, float y) {
+        if (!drawing) return;
+        float[] last = points.isEmpty() ? null : points.get(points.size() - 1);
+        if (last != null) {
+            float dx = x - last[0];
+            float dy = y - last[1];
+            float min = NativeTheme.dp(getContext(), 2.0f);
+            if (dx * dx + dy * dy < min * min) return;
+        }
+        points.add(new float[]{x, y});
+        rebuildPath(false);
+        invalidate();
+    }
+
+    boolean finish() {
+        if (!drawing) return false;
+        drawing = false;
+        boolean valid = points.size() >= 5 && bounds.width() > NativeTheme.dp(getContext(), 34.0f)
+            && bounds.height() > NativeTheme.dp(getContext(), 24.0f);
+        finished = valid;
+        if (valid) {
+            rebuildPath(true);
+        } else {
+            points.clear();
+            path.reset();
+            setVisibility(GONE);
+        }
+        invalidate();
+        return valid;
+    }
+
+    void cancel() {
+        drawing = false;
+        finished = false;
+        points.clear();
+        path.reset();
+        bounds.setEmpty();
+        setVisibility(GONE);
+        invalidate();
+    }
+
+    boolean isActive() {
+        return drawing || finished;
+    }
+
+    /** Normalized bounds inside the visible video content rect, or null when invalid. */
+    float[] normalizedSelection() {
+        RectF b = currentBounds();
+        if (b == null || videoRect.isEmpty()) return null;
+        float left = Math.max(videoRect.left, b.left);
+        float top = Math.max(videoRect.top, b.top);
+        float right = Math.min(videoRect.right, b.right);
+        float bottom = Math.min(videoRect.bottom, b.bottom);
+        if (right - left < 8f || bottom - top < 8f) return null;
+        return new float[]{
+            (left - videoRect.left) / videoRect.width(),
+            (top - videoRect.top) / videoRect.height(),
+            (right - videoRect.left) / videoRect.width(),
+            (bottom - videoRect.top) / videoRect.height()
+        };
+    }
+
+    RectF currentBounds() {
+        if (bounds.isEmpty()) return null;
+        return new RectF(bounds);
+    }
+
+    private void rebuildPath(boolean close) {
+        path.reset();
+        bounds.setEmpty();
+        if (points.isEmpty()) return;
+        float px = points.get(0)[0];
+        float py = points.get(0)[1];
+        path.moveTo(px, py);
+        bounds.union(px, py);
+        for (int i = 1; i < points.size(); i += 1) {
+            float x = points.get(i)[0];
+            float y = points.get(i)[1];
+            float mx = (px + x) * 0.5f;
+            float my = (py + y) * 0.5f;
+            path.quadTo(px, py, mx, my);
+            px = x;
+            py = y;
+            bounds.union(x, y);
+        }
+        if (close) {
+            path.lineTo(px, py);
+            float firstX = points.get(0)[0];
+            float firstY = points.get(0)[1];
+            path.quadTo(px, py, firstX, firstY);
+            path.close();
+        }
+        float pad = NativeTheme.dp(getContext(), 5.0f);
+        bounds.inset(-pad, -pad);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if (points.isEmpty()) return;
+        if (finished && !bounds.isEmpty()) {
+            // Lightly dim outside the selected box to echo the selection frame.
+            canvas.drawRect(0, 0, getWidth(), Math.max(0f, bounds.top), dim);
+            canvas.drawRect(0, Math.min(getHeight(), bounds.bottom), getWidth(), getHeight(), dim);
+            canvas.drawRect(0, Math.max(0f, bounds.top), Math.max(0f, bounds.left), Math.min(getHeight(), bounds.bottom), dim);
+            canvas.drawRect(Math.min(getWidth(), bounds.right), Math.max(0f, bounds.top), getWidth(), Math.min(getHeight(), bounds.bottom), dim);
+        }
+        if (finished) canvas.drawPath(path, fill);
+        canvas.drawPath(path, halo);
+        canvas.drawPath(path, stroke);
+    }
+}

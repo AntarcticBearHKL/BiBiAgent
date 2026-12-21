@@ -2,6 +2,8 @@ package com.bibiagent.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -166,7 +168,23 @@ final class SidebarAiService {
     private final Map<Long, AtomicBoolean> runCancelFlags = new HashMap<>();
     private final Map<Long, AgentLlm.AskHandle> activeAskHandles = new HashMap<>();
     private final Map<String, Long> enriching = new HashMap<>();
-    private final Map<String, Deque<String>> pendingSays = new HashMap<>();
+    private final Map<String, Deque<PendingSay>> pendingSays = new HashMap<>();
+
+    private static final class PendingSay {
+        final String text;
+        final String imagePath;
+        final String label;
+
+        PendingSay(String text) {
+            this(text, "", "");
+        }
+
+        PendingSay(String text, String imagePath, String label) {
+            this.text = text == null ? "" : text;
+            this.imagePath = imagePath == null ? "" : imagePath;
+            this.label = label == null ? "" : label;
+        }
+    }
     private final Set<String> analyzeInflight = new HashSet<>();
     private final Map<String, OpenedVideo> openedCache = new HashMap<>();
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -1605,21 +1623,25 @@ final class SidebarAiService {
     }
 
     private void queuePendingSay(String bvid, String text) {
+        queuePendingSay(bvid, text, "", "");
+    }
+
+    private void queuePendingSay(String bvid, String text, String imagePath, String label) {
         synchronized (lock) {
             String key = bvid.trim();
             if (pendingSays.size() >= 64 && !pendingSays.containsKey(key)) pendingSays.clear();
-            Deque<String> queue = pendingSays.get(key);
+            Deque<PendingSay> queue = pendingSays.get(key);
             if (queue == null) {
                 queue = new ArrayDeque<>();
                 pendingSays.put(key, queue);
             }
-            queue.addLast(text.trim());
+            queue.addLast(new PendingSay(text == null ? "" : text.trim(), imagePath, label));
         }
     }
 
-    private List<String> takePendingSays(String bvid) {
+    private List<PendingSay> takePendingSays(String bvid) {
         synchronized (lock) {
-            Deque<String> queue = pendingSays.remove(bvid.trim());
+            Deque<PendingSay> queue = pendingSays.remove(bvid.trim());
             if (queue == null) return new ArrayList<>();
             return new ArrayList<>(queue);
         }
@@ -1627,9 +1649,158 @@ final class SidebarAiService {
 
     private boolean hasPendingSays(String bvid) {
         synchronized (lock) {
-            Deque<String> queue = pendingSays.get(bvid.trim());
+            Deque<PendingSay> queue = pendingSays.get(bvid.trim());
             return queue != null && !queue.isEmpty();
         }
+    }
+
+    /** Current analysis phase for a video: missing / draft / enriching / ready. */
+    String phaseOf(String bvid) {
+        String key = bvid == null ? "" : bvid.trim();
+        if (key.isEmpty()) return "missing";
+        JSONObject bundle = cachedBundle(key);
+        if (bundle == null) return "missing";
+        String phase = stringValue(bundle, "phase").trim();
+        if (phase.isEmpty()) phase = isLoopActive(key) ? "enriching" : "ready";
+        return phase;
+    }
+
+    /**
+     * Every playback window owns exactly one conversation: sidebar-<bvid>.
+     * Make sure it exists in memory and is focused before any AI/AR question.
+     */
+    void focusVideoConversation(String bvid, String title) {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty()) return;
+        if (ProviderStore.hasUsableConfig(context)) prewarm(id);
+        String entryId = chatIdFor(id);
+        synchronized (store) {
+            if (store.get(entryId) == null) {
+                AgentModels.Chat fresh = newSidebarChat(id, title == null ? "" : title,
+                    ProviderStore.modelId(context), System.currentTimeMillis());
+                fresh.openedBvid = id;
+                fresh.openedTitle = title == null ? "" : title;
+                fresh.note = "AI 陪看 · 正在准备当前视频";
+                store.saveFromSidebar(fresh);
+            }
+        }
+        if (engine != null) engine.focusSidebarChat(entryId);
+    }
+
+    /**
+     * Capture the current frame (via the existing range extractor), crop the
+     * normalized region the user circled with two fingers, and persist it as a
+     * small JPEG attachment for the LLM.
+     */
+    String captureFrameRegion(String bvid, long cid, double seconds, float left, float top, float right, float bottom) throws Exception {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty() || cid <= 0) throw new IllegalStateException("缺少视频信息");
+        float l = Math.max(0f, Math.min(1f, Math.min(left, right)));
+        float r = Math.max(0f, Math.min(1f, Math.max(left, right)));
+        float t = Math.max(0f, Math.min(1f, Math.min(top, bottom)));
+        float b = Math.max(0f, Math.min(1f, Math.max(top, bottom)));
+        if (r - l < 0.02f) { l = Math.max(0f, l - 0.05f); r = Math.min(1f, r + 0.05f); }
+        if (b - t < 0.02f) { t = Math.max(0f, t - 0.08f); b = Math.min(1f, b + 0.08f); }
+        byte[] jpeg = toolkit.sidebarPreviewFrameJpeg(id, cid, seconds, 960);
+        Bitmap src = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+        if (src == null) throw new IllegalStateException("无法解码当前画面");
+        try {
+            int sw = src.getWidth();
+            int sh = src.getHeight();
+            int padX = Math.max(2, Math.round(sw * 0.015f));
+            int padY = Math.max(2, Math.round(sh * 0.015f));
+            int x1 = Math.max(0, Math.min(sw - 1, Math.round(l * sw) - padX));
+            int y1 = Math.max(0, Math.min(sh - 1, Math.round(t * sh) - padY));
+            int x2 = Math.max(x1 + 1, Math.min(sw, Math.round(r * sw) + padX));
+            int y2 = Math.max(y1 + 1, Math.min(sh, Math.round(b * sh) + padY));
+            int cw = Math.min(sw - x1, x2 - x1);
+            int ch = Math.min(sh - y1, y2 - y1);
+            if (cw <= 0 || ch <= 0) throw new IllegalStateException("选区无效");
+            Bitmap crop = Bitmap.createBitmap(src, x1, y1, cw, ch);
+            try {
+                if (crop.getWidth() > 900) {
+                    int nw = 900;
+                    int nh = Math.max(1, Math.round(crop.getHeight() * (nw / (float) crop.getWidth())));
+                    Bitmap scaled = Bitmap.createScaledBitmap(crop, nw, nh, true);
+                    try {
+                        return writeFrameFile(id, scaled);
+                    } finally {
+                        if (scaled != crop) scaled.recycle();
+                    }
+                }
+                return writeFrameFile(id, crop);
+            } finally {
+                try { crop.recycle(); } catch (Throwable ignored) {}
+            }
+        } finally {
+            try { src.recycle(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private String writeFrameFile(String bvid, Bitmap bitmap) throws Exception {
+        File dir = new File(context.getFilesDir(), "ai_frames");
+        if (!dir.exists()) //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        File out = new File(dir, "ar-" + safeId(bvid) + "-" + System.currentTimeMillis() + ".jpg");
+        FileOutputStream fos = new FileOutputStream(out);
+        try {
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 86, fos);
+            fos.flush();
+        } finally {
+            try { fos.close(); } catch (Throwable ignored) {}
+        }
+        return out.getAbsolutePath();
+    }
+
+    /**
+     * Ask a question about a circled frame inside the video's unique
+     * conversation. The user turn (with image) is written immediately; if the
+     * advanced analysis is still running, the question is queued and processed
+     * automatically once analysis reaches ready.
+     */
+    void sayFrame(String bvid, String rawText, String imagePath, String label, double seconds) throws Exception {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty()) throw new Exception("缺少视频 bvid");
+        String clean = rawText == null ? "" : rawText.trim();
+        if (clean.isEmpty()) clean = "解释我圈出的画面";
+        String path = imagePath == null ? "" : imagePath.trim();
+        if (path.isEmpty() || !new File(path).exists()) throw new Exception("圈选画面不存在");
+        ProviderStore.Config config = requireConfig();
+        JSONObject cached = cachedBundle(id);
+        if (cached == null) cached = analyze(id, false);
+        String entryId = chatIdFor(id);
+        if (chatForSidebar(id) == null) {
+            recordOverview(cached, modelLabel(config), null, null, 0L);
+        }
+        long now = System.currentTimeMillis();
+        AgentModels.Step user = new AgentModels.Step();
+        user.id = "side-user-" + now + "-" + stepSeq.getAndIncrement();
+        user.at = now;
+        user.kind = "user";
+        user.title = "";
+        user.state = "ok";
+        user.detail = clip(collapseWs(clean), 180);
+        user.thinking = clean;
+        user.tool = "user";
+        String caption = label == null || label.trim().isEmpty()
+            ? "圈选画面 · " + mmss((long) Math.max(0.0, seconds)) : label.trim();
+        user.images.add(new AgentModels.ImageRef("frame-" + now, caption, path, 0, 0, new File(path).length()));
+        appendConversationMessage(id, user, "user");
+        queuePendingSay(id, clean, path, caption);
+        boolean active;
+        Long claimed = null;
+        synchronized (lock) {
+            active = enriching.containsKey(id);
+            if (!active) {
+                claimed = claimResumedEnrichment(id);
+            }
+        }
+        if (active || claimed == null) {
+            schedulePendingWatch(id, config);
+        } else {
+            startFollowupTask(id, claimed, config);
+        }
+        focusSidebarConversation(id);
     }
 
     private JSONObject setPhase(String bvid, long generation, String phase) {
@@ -4282,11 +4453,12 @@ final class SidebarAiService {
     private void drainPendingFollowups(OpenedVideo opened, String bvid, long generation, ProviderStore.Config config) {
         while (true) {
             if (!generationCurrent(bvid, generation)) return;
-            List<String> pending = takePendingSays(bvid);
+            List<PendingSay> pending = takePendingSays(bvid);
             if (pending.isEmpty()) break;
-            for (String rawText : pending) {
+            for (PendingSay ps : pending) {
                 if (!generationCurrent(bvid, generation)) return;
-                String text = rawText == null ? "" : rawText.trim();
+                String text = ps.text == null ? "" : ps.text.trim();
+                if (text.isEmpty() && ps.imagePath != null && !ps.imagePath.isEmpty()) text = "解释我圈出的画面";
                 if (text.isEmpty()) continue;
                 JSONObject bundle = setPhase(bvid, generation, "enriching");
                 if (bundle == null) return;
@@ -4299,9 +4471,34 @@ final class SidebarAiService {
                 AgentModels.Step prompt = promptStepFollowup("side-follow-" + followTag + "-prompt", followInput, now);
                 upsertProcessSteps(bvid, Collections.singletonList(prompt), null, false);
                 JSONArray messages = new JSONArray();
+                boolean withImage = false;
                 try {
-                    messages.put(new JSONObject().put("role", "user").put("content", followInput));
+                    if (ps.imagePath != null && !ps.imagePath.isEmpty()) {
+                        File imgFile = new File(ps.imagePath);
+                        if (imgFile.exists()) {
+                            byte[] bytes = readBytes(imgFile);
+                            if (bytes != null && bytes.length > 0) {
+                                JSONArray parts = new JSONArray();
+                                parts.put(new JSONObject().put("type", "text").put("text", followInput));
+                                String dataUrl = "data:image/jpeg;base64,"
+                                    + Base64.encodeToString(bytes, Base64.NO_WRAP);
+                                parts.put(new JSONObject().put("type", "image_url").put("image_url",
+                                    new JSONObject().put("url", dataUrl).put("detail", "high")));
+                                messages.put(new JSONObject().put("role", "user").put("content", parts));
+                                withImage = true;
+                            }
+                        }
+                    }
+                    if (!withImage) {
+                        messages.put(new JSONObject().put("role", "user").put("content", followInput));
+                    }
                 } catch (Throwable ignored) {
+                    try {
+                        if (messages.length() == 0) {
+                            messages.put(new JSONObject().put("role", "user").put("content", followInput));
+                        }
+                    } catch (Throwable ignored2) {
+                    }
                 }
                 AgentModels.ToolState[] stateHolder = new AgentModels.ToolState[]{sidebarAgentState(opened, "follow-" + followTag)};
                 TurnResult result = runAgentTurns(config, opened, bvid, generation, messages, tools,

@@ -11,6 +11,7 @@ import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.RenderEffect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -257,6 +258,29 @@ final class PlayerOverlay extends FrameLayout {
     private float touchStartY;
     private float twoFingerStartY;
     private boolean twoFingerTracking;
+    private ChatDrawerOverlay chatDrawer;
+    private ArCircleOverlayView arOverlay;
+    private TextView arHint;
+    private boolean arGestureActive;
+    private boolean arPausedWasPlaying;
+    private boolean askDrawerActive;
+    private boolean arSubmitted;
+    private long arCaptureToken;
+    private boolean arHintShown;
+    private final Runnable arHintHideRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (PlayerOverlay.this.arHint != null) PlayerOverlay.this.arHint.setVisibility(8);
+        }
+    };
+    private final ExecutorService arPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread t = new Thread(task, "bibiagent-ar-capture");
+            t.setDaemon(true);
+            return t;
+        }
+    });
     private float videoAspect;
     private final LiveVideoBackdropView videoBackdrop;
     private int videoBottomPx;
@@ -413,7 +437,7 @@ final class PlayerOverlay extends FrameLayout {
         this.item = item;
         this.agentEngine = AgentEngine.get(context, cookies, api, this.extras);
         if (item != null && item.bvid != null && !item.bvid.trim().isEmpty()) {
-            this.agentEngine.sidebar().prewarm(item.bvid.trim());
+            this.agentEngine.sidebar().focusVideoConversation(item.bvid.trim(), item.title);
         }
         this.currentPageCid = item.cid;
         this.sourceView = sourceView;
@@ -651,28 +675,14 @@ final class PlayerOverlay extends FrameLayout {
         this.tabDock = new LinearLayout(context);
         this.tabDock.setOrientation(0);
         this.tabDock.setGravity(17);
-        this.tabDock.setPadding(NativeTheme.dp(context, 5.0f), 0, NativeTheme.dp(context, 5.0f), 0);
-        GradientDrawable dockBg = NativeTheme.rounded(NativeTheme.glassBarColor(context), NativeTheme.dp(context, 18.0f));
-        dockBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.5f)), NativeTheme.hairline(context));
-        this.tabDock.setBackground(dockBg);
-        this.tabDock.setElevation(NativeTheme.dp(context, 10.0f));
+        this.tabDock.setPadding(NativeTheme.dp(context, 6.0f), 0, NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 4.0f));
+        this.tabDock.setMinimumHeight(NativeTheme.dp(context, 46.0f));
+        this.tabDock.setBackground(null);
+        this.tabDock.setElevation(0.0f);
         int dockWidth = Math.min(NativeTheme.dp(context, 304.0f), context.getResources().getDisplayMetrics().widthPixels - NativeTheme.dp(context, 24.0f));
         FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(dockWidth, NativeTheme.dp(context, 66.0f));
-        dockParams.gravity = 81;
-        dockParams.bottomMargin = NativeTheme.dp(context, 28.0f) + this.navInset;
         this.dockBlur = new FrostedBackdropView(context);
         this.dockBlur.setClickable(false);
-        this.dockBlur.setFadeBottom(false);
-        this.dockBlur.setSolidColor(NativeTheme.solidGlassColor(context));
-        this.dockBlur.setBlurRadiusDp(38.0f);
-        GradientDrawable dockOutline = NativeTheme.rounded(0, NativeTheme.dp(context, 18.0f));
-        this.dockBlur.setBackground(dockOutline);
-        this.dockBlur.setClipToOutline(true);
-        FrameLayout.LayoutParams dockBlurParams = new FrameLayout.LayoutParams(dockWidth, NativeTheme.dp(context, 66.0f));
-        dockBlurParams.gravity = 81;
-        dockBlurParams.bottomMargin = NativeTheme.dp(context, 28.0f) + this.navInset;
-        this.contentHost.addView(this.dockBlur, dockBlurParams);
-        this.contentHost.addView(this.tabDock, dockParams);
         String[] tabTitles = {"详情", "AI", "评论", "分集", "推荐"};
         int gap = NativeTheme.dp(context, 3.0f);
         Typeface tabTypeface = NativeTheme.titleTypeface();
@@ -709,7 +719,7 @@ final class PlayerOverlay extends FrameLayout {
             button.setContentDescription(tabTitles[i]);
             Typeface tabTypeface2 = tabTypeface;
             FrameLayout.LayoutParams dockParams2 = dockParams;
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 52.0f), 1.0f);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 42.0f), 1.0f);
             if (i > 0) {
                 params.leftMargin = gap;
             }
@@ -1115,6 +1125,216 @@ final class PlayerOverlay extends FrameLayout {
             @Override // android.view.View.OnApplyWindowInsetsListener
             public final WindowInsets onApplyWindowInsets(View view, WindowInsets windowInsets) {
                 return this.f$0.lambda$new$15(view, windowInsets);
+            }
+        });
+        this.arOverlay = new ArCircleOverlayView(context);
+        this.arOverlay.setVisibility(8);
+        addView(this.arOverlay, new FrameLayout.LayoutParams(-1, -1));
+        this.arHint = new TextView(context);
+        this.arHint.setText("双指画圈 · 问画面");
+        this.arHint.setTextColor(0xFFFFFFFF);
+        this.arHint.setTextSize(2, 11.5f);
+        this.arHint.setTypeface(NativeTheme.titleTypeface());
+        this.arHint.setGravity(17);
+        this.arHint.setPadding(NativeTheme.dp(context, 12.0f), 0, NativeTheme.dp(context, 12.0f), 0);
+        GradientDrawable arHintBg = NativeTheme.rounded(0xCC111827, NativeTheme.dp(context, 15.0f));
+        arHintBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.5f)), 0x33FFFFFF);
+        this.arHint.setBackground(arHintBg);
+        this.arHint.setVisibility(8);
+        FrameLayout.LayoutParams arHintParams = new FrameLayout.LayoutParams(-2, NativeTheme.dp(context, 30.0f));
+        arHintParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        arHintParams.topMargin = this.statusInset + NativeTheme.dp(context, 16.0f);
+        addView(this.arHint, arHintParams);
+        ensureChatDrawer();
+    }
+
+    private void ensureChatDrawer() {
+        if (this.chatDrawer != null) return;
+        this.chatDrawer = new ChatDrawerOverlay(getContext(), this.agentEngine, new ChatDrawerOverlay.Host() {
+            @Override
+            public void onDrawerModeChanged(int mode) {
+                if (mode == ChatDrawerOverlay.MODE_HISTORY || mode == ChatDrawerOverlay.MODE_CHAT || mode == ChatDrawerOverlay.MODE_ASK) {
+                    hideControls();
+                    hideArHint();
+                    if (mode == ChatDrawerOverlay.MODE_CHAT && PlayerOverlay.this.askDrawerActive) {
+                        PlayerOverlay.this.arSubmitted = true;
+                        PlayerOverlay.this.askDrawerActive = false;
+                    }
+                } else {
+                    updateDrawerStage();
+                }
+                if (PlayerOverlay.this.chatDrawer != null) {
+                    PlayerOverlay.this.chatDrawer.bringToFront();
+                }
+            }
+
+            @Override
+            public void onDrawerClosed() {
+                if (PlayerOverlay.this.arOverlay != null) PlayerOverlay.this.arOverlay.cancel();
+                PlayerOverlay.this.arGestureActive = false;
+                PlayerOverlay.this.twoFingerTracking = false;
+                PlayerOverlay.this.askDrawerActive = false;
+                PlayerOverlay.this.arCaptureToken++;
+                if (PlayerOverlay.this.arPausedWasPlaying) {
+                    PlayerOverlay.this.arPausedWasPlaying = false;
+                    if (!PlayerOverlay.this.engine.isPlaying() && !PlayerOverlay.this.closing && !PlayerOverlay.this.destroyed) {
+                        PlayerOverlay.this.engine.play();
+                        PlayerOverlay.this.updatePlayState(true);
+                    }
+                }
+                PlayerOverlay.this.updateDrawerStage();
+            }
+
+            @Override
+            public String currentVideoBvid() {
+                return PlayerOverlay.this.item == null || PlayerOverlay.this.item.bvid == null ? "" : PlayerOverlay.this.item.bvid;
+            }
+        });
+        this.chatDrawer.setPeekView(this.tabDock);
+        addView(this.chatDrawer, new FrameLayout.LayoutParams(-1, -1));
+        this.chatDrawer.bringToFront();
+        updateDrawerStage();
+    }
+
+    private boolean isFullscreenArStage() {
+        if (this.pipMode || this.closing || this.destroyed) return false;
+        return this.portraitFullscreen || this.landscapeStage || getWidth() > getHeight();
+    }
+
+    private void updateDrawerStage() {
+        if (this.chatDrawer == null) return;
+        boolean full = isFullscreenArStage();
+        this.chatDrawer.setPeekAllowed(!full);
+        if (full) {
+            if (!this.arHintShown && !this.arGestureActive && !this.chatDrawer.isExpanded()) {
+                showArHint();
+            }
+        } else {
+            hideArHint();
+            if (this.arOverlay != null && this.arOverlay.isActive()) {
+                this.arOverlay.cancel();
+                this.arGestureActive = false;
+            }
+        }
+    }
+
+    private void showArHint() {
+        if (this.arHint == null || this.controlsVisible) return;
+        this.arHintShown = true;
+        this.arHint.setVisibility(0);
+        this.arHint.bringToFront();
+        if (this.chatDrawer != null) this.chatDrawer.bringToFront();
+        this.main.removeCallbacks(this.arHintHideRunnable);
+        this.main.postDelayed(this.arHintHideRunnable, 3600L);
+    }
+
+    private void hideArHint() {
+        this.main.removeCallbacks(this.arHintHideRunnable);
+        if (this.arHint != null) this.arHint.setVisibility(8);
+    }
+
+    private RectF arVideoRect() {
+        int stageW = Math.max(1, this.videoStage.getWidth());
+        int stageH = Math.max(1, this.videoStage.getHeight());
+        int[] size = videoSizeForStage(stageW, stageH);
+        float left = this.videoStage.getLeft() + (stageW - size[0]) / 2.0f;
+        float top = this.videoStage.getTop() + (stageH - size[1]) / 2.0f;
+        return new RectF(left, top, left + size[0], top + size[1]);
+    }
+
+    private float averagePointerX(MotionEvent event) {
+        int count = Math.max(1, event.getPointerCount());
+        float total = 0.0f;
+        for (int i = 0; i < count; i += 1) total += event.getX(i);
+        return total / count;
+    }
+
+    private void startArGesture(float x, float y) {
+        if (!isFullscreenArStage()) return;
+        this.arGestureActive = true;
+        this.arPausedWasPlaying = this.engine.isPlaying() || this.engine.isWantPlay();
+        if (this.engine.isPlaying()) {
+            this.engine.pause();
+            updatePlayState(false);
+        }
+        this.danmaku.setPlaying(false, this.engine.player().getCurrentPosition());
+        hideArHint();
+        hideControls();
+        if (this.arOverlay != null) {
+            this.arOverlay.setVideoRect(arVideoRect());
+            this.arOverlay.begin();
+            this.arOverlay.addPoint(x, y);
+            this.arOverlay.bringToFront();
+            if (this.chatDrawer != null) this.chatDrawer.bringToFront();
+        }
+    }
+
+    private void finishArGesture(boolean cancelled) {
+        if (!this.arGestureActive) {
+            this.twoFingerTracking = false;
+            return;
+        }
+        this.arGestureActive = false;
+        this.twoFingerTracking = false;
+        boolean selected = false;
+        float[] region = null;
+        if (!cancelled && this.arOverlay != null) {
+            selected = this.arOverlay.finish();
+            region = selected ? this.arOverlay.normalizedSelection() : null;
+        } else if (this.arOverlay != null) {
+            this.arOverlay.cancel();
+        }
+        if (!selected || region == null || this.item == null || this.item.bvid == null || this.item.bvid.trim().isEmpty()) {
+            if (this.arOverlay != null) this.arOverlay.cancel();
+            if (this.arPausedWasPlaying) {
+                this.arPausedWasPlaying = false;
+                this.engine.play();
+                updatePlayState(true);
+            }
+            return;
+        }
+        final float l = region[0];
+        final float t = region[1];
+        final float r = region[2];
+        final float b = region[3];
+        final long cid = this.currentPageCid > 0 ? this.currentPageCid : (this.item.cid > 0 ? this.item.cid : 0L);
+        final long positionMs = Math.max(0L, this.engine.player().getCurrentPosition());
+        final double seconds = positionMs / 1000.0;
+        final String bvid = this.item.bvid.trim();
+        final String title = this.item.title == null ? "" : this.item.title;
+        ensureChatDrawer();
+        this.arSubmitted = false;
+        this.askDrawerActive = true;
+        final long token = ++this.arCaptureToken;
+        if (this.chatDrawer != null) {
+            this.chatDrawer.showAsk(bvid, title, seconds);
+            this.chatDrawer.bringToFront();
+        }
+        this.arPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                String path = "";
+                String failure = "";
+                try {
+                    path = agentEngine.sidebar().captureFrameRegion(bvid, cid, seconds, l, t, r, b);
+                } catch (Throwable error) {
+                    failure = AgentEngine.messageOf(error);
+                }
+                final String captured = path;
+                final String error = failure;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token != arCaptureToken || destroyed || closing || chatDrawer == null) return;
+                        if (!error.isEmpty() || captured == null || captured.isEmpty()) {
+                            chatDrawer.markAskFrameFailed();
+                            return;
+                        }
+                        long total = Math.round(seconds);
+                        String label = "圈选画面 · " + String.format(Locale.US, "%02d:%02d", total / 60, total % 60);
+                        chatDrawer.setAskFrame(captured, label);
+                    }
+                });
             }
         });
     }
@@ -3397,6 +3617,7 @@ final class PlayerOverlay extends FrameLayout {
         this.fullscreenButton.setContentDescription(description);
         this.fullscreenButton.setVisibility(show ? 0 : 8);
         updateSideLyingToggle();
+        updateDrawerStage();
     }
 
     private void showQuickBar() {
@@ -3566,6 +3787,10 @@ final class PlayerOverlay extends FrameLayout {
             case 3:
                 this.twoFingerTracking = false;
                 cancelLongPressSpeed();
+                if (this.arGestureActive) {
+                    finishArGesture(event.getActionMasked() == 3);
+                    return true;
+                }
                 boolean cancelled = event.getActionMasked() == 3;
                 if (this.landscapeReturnDrag) {
                     float dy = event.getY() - this.touchStartY;
@@ -3654,9 +3879,14 @@ final class PlayerOverlay extends FrameLayout {
                     return true;
                 }
                 if (this.twoFingerTracking) {
-                    if (this.twoFingerStartY - averagePointerY(event) > NativeTheme.dp(getContext(), 48.0f)) {
-                        this.twoFingerTracking = false;
-                        toggleQualityToolbar();
+                    if (isFullscreenArStage()) {
+                        float ax = averagePointerX(event);
+                        float ay = averagePointerY(event);
+                        if (!this.arGestureActive) {
+                            startArGesture(ax, ay);
+                        } else if (this.arOverlay != null) {
+                            this.arOverlay.addPoint(ax, ay);
+                        }
                     }
                     return true;
                 }
@@ -3797,7 +4027,7 @@ final class PlayerOverlay extends FrameLayout {
                     this.portraitFullscreenReturnDrag = false;
                     animatePortraitStageTo(this.portraitStageFraction >= 0.5f ? 1.0f : 0.0f);
                 }
-                if (event.getPointerCount() >= 2 && isFullscreenStage()) {
+                if (event.getPointerCount() >= 2 && isFullscreenArStage()) {
                     this.dragging = false;
                     this.pulling = false;
                     this.edgeClosing = false;
@@ -3806,13 +4036,24 @@ final class PlayerOverlay extends FrameLayout {
                         cancelImmersiveEdgeClose();
                     }
                     this.twoFingerTracking = true;
+                    this.arGestureActive = false;
                     this.twoFingerStartY = averagePointerY(event);
+                    // Two-finger drawing is the only multi-touch gesture in fullscreen;
+                    // the old two-finger swipe-up quality toolbar gesture is removed.
+                    cancelLongPressSpeed();
+                    this.main.removeCallbacks(this.longPressRunnable);
+                    if (this.chatDrawer != null && this.chatDrawer.isExpanded()) {
+                        this.twoFingerTracking = false;
+                    }
+                } else {
+                    this.twoFingerTracking = false;
                 }
                 return true;
             case 6:
-                if (event.getPointerCount() <= 2) {
-                    this.twoFingerTracking = false;
+                if (this.arGestureActive) {
+                    finishArGesture(false);
                 }
+                this.twoFingerTracking = false;
                 return true;
         }
     }
@@ -3960,6 +4201,10 @@ final class PlayerOverlay extends FrameLayout {
         }
         this.dockHidden = hidden;
         this.dockAccumulator = 0;
+        if (this.chatDrawer != null) {
+            this.chatDrawer.setPeekHidden(hidden);
+            return;
+        }
         this.tabDock.setEnabled(!hidden);
         float distance = Math.max(this.tabDock.getHeight(), NativeTheme.dp(getContext(), 66.0f)) + NativeTheme.dp(getContext(), 28.0f) + this.navInset + NativeTheme.dp(getContext(), 8.0f);
         this.tabDock.animate().cancel();
@@ -4585,6 +4830,19 @@ final class PlayerOverlay extends FrameLayout {
         if (this.closing || this.destroyed || this.activeGuide != null || this.activeCoach != null) {
             return false;
         }
+        if (this.chatDrawer != null) {
+            int drawerMode = this.chatDrawer.getMode();
+            if (drawerMode == ChatDrawerOverlay.MODE_HISTORY || drawerMode == ChatDrawerOverlay.MODE_CHAT || drawerMode == ChatDrawerOverlay.MODE_ASK) {
+                return false;
+            }
+            if (drawerMode == ChatDrawerOverlay.MODE_COLLAPSED && !this.portraitFullscreen && !this.landscapeStage
+                && event.getY() >= getHeight() - this.chatDrawer.peekHeightPx()) {
+                return false;
+            }
+            if (this.arGestureActive) {
+                return false;
+            }
+        }
         int action = event.getActionMasked();
         if (action == 0) {
             snapPortraitStageToStable();
@@ -4845,6 +5103,14 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     boolean handleSystemBack() {
+        if (this.chatDrawer != null && this.chatDrawer.isExpanded()) {
+            this.chatDrawer.closeDrawer();
+            return true;
+        }
+        if (this.arGestureActive) {
+            finishArGesture(true);
+            return true;
+        }
         Log.i("BiBiAgentBack", "player back closing=" + this.closing + " w=" + getWidth() + " h=" + getHeight() + " land=" + this.landscapeStage + " connecting=" + this.connecting + " first=" + this.firstFrameRendered);
         if (this.closing) {
             return true;
@@ -5146,6 +5412,9 @@ final class PlayerOverlay extends FrameLayout {
             this.relatedView.destroy();
         }
         Log.i("BiBiAgentBack", "destroy child views");
+        this.main.removeCallbacks(this.arHintHideRunnable);
+        this.arCaptureToken++;
+        try { this.arPool.shutdownNow(); } catch (Throwable ignored) {}
         this.danmaku.destroy();
         Log.i("BiBiAgentBack", "destroy danmaku done");
         PlaybackSession.detach(this.engine.player());

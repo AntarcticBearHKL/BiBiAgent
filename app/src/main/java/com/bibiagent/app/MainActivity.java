@@ -203,6 +203,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.api = new BiliApi(this, this.cookies);
         }
         this.extras = new BiliExtras(this.cookies, this.api);
+        if (this.tabBar != null) {
+            this.tabBar.setEngine(AgentEngine.get(this, this.cookies, this.api, this.extras));
+        }
         PlaybackSession.clearNotification(this);
         WatchStore.init(this);
         ImageGlideModule.clearLegacyDiskCacheOnce(this);
@@ -300,11 +303,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 MainActivity.this.cycleFeedLayout(direction);
             }
         });
-        FrameLayout.LayoutParams tabParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(this, 76.0f));
-        tabParams.gravity = 80;
-        tabParams.leftMargin = NativeTheme.dp(this, 12.0f);
-        tabParams.rightMargin = NativeTheme.dp(this, 12.0f);
-        tabParams.bottomMargin = NativeTheme.dp(this, 10.0f) + bottomInset();
+        FrameLayout.LayoutParams tabParams = new FrameLayout.LayoutParams(-1, -1);
         this.root.addView(this.tabBar, tabParams);
         this.tabBar.setBackdropSource(this.content);
         this.settingsButton = new ImageButton(this);
@@ -1962,7 +1961,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                     steps.add(new PageTourView.Step(
                         "上滑展示更多页面",
                         "",
-                        this.tabBar));
+                        this.tabBar.peekAnchor()));
                 }
                 break;
             case PageTourView.TOUR_MY:
