@@ -1523,7 +1523,7 @@ final class SidebarAiService {
             opened.statShare = stats.optLong("share", 0L);
             opened.view = stats.optLong("view", opened.view);
         }
-        List<AgentModels.VideoCue> cues = toolkit.sidebarVideoCues(opened.bvid, opened.cid);
+        List<AgentModels.VideoCue> cues = toolkit.sidebarVideoCues(opened.bvid, opened.cid, opened.durationS);
         if (cues != null) opened.cues.addAll(cues);
         openedPut(opened);
         return opened;

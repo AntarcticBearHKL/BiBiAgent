@@ -97,6 +97,9 @@ final class AgentToolkit {
     private final Map<String, CachedMediaUrl> mediaUrlCache = new HashMap<>();
     private final Object mediaUrlLock = new Object();
     private long lastRangePruneAt;
+    private final Object wbiLock = new Object();
+    private String cachedWbiKey = "";
+    private long cachedWbiAt;
 
     private final Context context;
     private final AgentStore store;
@@ -564,29 +567,96 @@ final class AgentToolkit {
         return out;
     }
 
-    private List<AgentModels.VideoCue> fetchCues(String bvid, long cid) {
+    private String wbiKey() {
+        long now = System.currentTimeMillis();
+        synchronized (wbiLock) {
+            if (!cachedWbiKey.isEmpty() && now - cachedWbiAt < 6L * 60L * 60L * 1000L) {
+                return cachedWbiKey;
+            }
+        }
+        try {
+            String raw = cookies.request("https://api.bilibili.com/x/web-interface/nav", null, null);
+            JSONObject json = new JSONObject(raw);
+            JSONObject data = json.optJSONObject("data");
+            JSONObject wbi = data == null ? null : data.optJSONObject("wbi_img");
+            if (wbi != null) {
+                String key = WbiSigner.mixinKey(wbi.optString("img_url", ""), wbi.optString("sub_url", ""));
+                if (!key.isEmpty()) {
+                    synchronized (wbiLock) {
+                        cachedWbiKey = key;
+                        cachedWbiAt = System.currentTimeMillis();
+                    }
+                    return key;
+                }
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "wbi keys failed: " + messageOf(error));
+        }
+        synchronized (wbiLock) {
+            return cachedWbiKey;
+        }
+    }
+
+    /**
+     * Bilibili's unsigned /x/player/v2 sometimes returns a random, unrelated
+     * AI subtitle file (server-side track mix-up). The WBI-signed
+     * /x/player/wbi/v2 route returns the stable track bound to this video.
+     */
+    private JSONObject fetchPlayerSubtitle(String bvid, long cid) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt += 1) {
+            String key = wbiKey();
+            if (key.isEmpty()) {
+                last = new IllegalStateException("缺少 WBI 签名密钥");
+            } else {
+                try {
+                    TreeMap<String, String> params = new TreeMap<>();
+                    params.put("bvid", bvid);
+                    params.put("cid", String.valueOf(cid));
+                    String url = "https://api.bilibili.com/x/player/wbi/v2?" + WbiSigner.sign(params, key);
+                    JSONObject json = callJson(url);
+                    int code = json.optInt("code", -1);
+                    if (code == 0) return json;
+                    last = new IllegalStateException(apiMessage(json, "读取字幕接口失败：" + code));
+                } catch (Exception error) {
+                    last = error;
+                }
+            }
+            synchronized (wbiLock) {
+                cachedWbiKey = "";
+                cachedWbiAt = 0;
+            }
+        }
+        throw last == null ? new IllegalStateException("读取字幕接口失败") : last;
+    }
+
+    private List<AgentModels.VideoCue> fetchCues(String bvid, long cid, long durationS) {
         List<AgentModels.VideoCue> cues = new ArrayList<>();
         if (cid <= 0) return cues;
         try {
-            String url = "https://api.bilibili.com/x/player/v2?bvid=" + URLEncoder.encode(bvid, "UTF-8")
-                + "&cid=" + cid;
-            JSONObject json = callJson(url);
+            JSONObject json = fetchPlayerSubtitle(bvid, cid);
             JSONObject data = json.optJSONObject("data");
             JSONObject subtitle = data == null ? null : data.optJSONObject("subtitle");
             JSONArray list = subtitle == null ? null : subtitle.optJSONArray("subtitles");
             if (list == null) return cues;
             JSONObject chosen = null;
-            for (int pass = 0; pass < 2 && chosen == null; pass += 1) {
-                for (int i = 0; i < list.length(); i += 1) {
-                    JSONObject row = list.optJSONObject(i);
-                    if (row == null) continue;
-                    String subUrl = s(row, "subtitle_url", "");
-                    if (subUrl.isEmpty()) continue;
-                    String lan = s(row, "lan", "").toLowerCase(Locale.ROOT);
-                    boolean chinese = lan.contains("zh") || lan.contains("ai-zh") || lan.contains("cmn");
-                    if (pass == 0 && !chinese) continue;
+            int bestScore = -1;
+            for (int i = 0; i < list.length(); i += 1) {
+                JSONObject row = list.optJSONObject(i);
+                if (row == null) continue;
+                String subUrl = s(row, "subtitle_url", "");
+                if (subUrl.isEmpty()) continue;
+                String lan = s(row, "lan", "").toLowerCase(Locale.ROOT);
+                boolean ai = lan.startsWith("ai-") || subUrl.contains("ai_subtitle");
+                boolean chinese = lan.contains("zh") || lan.contains("cmn");
+                int score;
+                if (chinese && !ai) score = 40;
+                else if (chinese) score = 30;
+                else if (!ai) score = 10;
+                else score = 5;
+                if (score > bestScore) {
+                    bestScore = score;
                     chosen = row;
-                    break;
                 }
             }
             if (chosen == null) return cues;
@@ -596,15 +666,31 @@ final class AgentToolkit {
             JSONObject subJson = new JSONObject(raw);
             JSONArray body = subJson.optJSONArray("body");
             if (body == null) return cues;
-            for (int i = 0; i < body.length() && cues.size() < 8000; i += 1) {
+            String lan = s(chosen, "lan", "").toLowerCase(Locale.ROOT);
+            boolean aiTrack = lan.startsWith("ai-") || subUrl.contains("ai_subtitle");
+            double maxTo = 0;
+            List<AgentModels.VideoCue> parsed = new ArrayList<>();
+            for (int i = 0; i < body.length() && parsed.size() < 8000; i += 1) {
                 JSONObject row = body.optJSONObject(i);
                 if (row == null) continue;
                 double from = row.optDouble("from", 0);
                 double to = row.optDouble("to", 0);
                 String text = stripHtml(s(row, "content", "")).replace('\n', ' ').trim();
-                if (!text.isEmpty() && to > from) cues.add(new AgentModels.VideoCue(from, to, text));
+                if (!text.isEmpty() && to > from) {
+                    parsed.add(new AgentModels.VideoCue(from, to, text));
+                    if (to > maxTo) maxTo = to;
+                }
             }
-        } catch (Throwable ignored) {
+            // Defense in depth for the rare Bilibili-side wrong mapping: an AI
+            // track generated for this video cannot run beyond its duration.
+            if (aiTrack && durationS > 0 && maxTo > durationS + 5.0) {
+                Log.w(TAG, "reject mismatched ai subtitle bvid=" + bvid + " cid=" + cid
+                    + " max_to=" + String.format(Locale.US, "%.1f", maxTo) + " duration=" + durationS);
+                return cues;
+            }
+            return parsed;
+        } catch (Throwable error) {
+            Log.w(TAG, "subtitles fetch failed bvid=" + bvid + " cid=" + cid + ": " + messageOf(error));
         }
         return cues;
     }
@@ -615,7 +701,11 @@ final class AgentToolkit {
     }
 
     List<AgentModels.VideoCue> sidebarVideoCues(String bvid, long cid) {
-        return fetchCues(bvid, cid);
+        return fetchCues(bvid, cid, 0);
+    }
+
+    List<AgentModels.VideoCue> sidebarVideoCues(String bvid, long cid, long durationS) {
+        return fetchCues(bvid, cid, durationS);
     }
 
     JSONArray sidebarDanmaku(long cid) throws Exception {
@@ -734,7 +824,7 @@ final class AgentToolkit {
         if (bvid.isEmpty()) throw new IllegalStateException("open_video 需要 bvid");
         JSONObject view = fetchView(bvid);
         long cid = view.optLong("cid", 0);
-        List<AgentModels.VideoCue> cues = fetchCues(bvid, cid);
+        List<AgentModels.VideoCue> cues = fetchCues(bvid, cid, view.optLong("duration_s", 0));
         view.put("subtitle_source", cues.isEmpty() ? "none" : "official");
         view.put("subtitle_cues", cues.size());
         if (state != null) {
@@ -763,13 +853,13 @@ final class AgentToolkit {
             if (cues == null || cues.isEmpty()) {
                 // Chat state keeps the opened video id across turns; subtitle cues
                 // are fetched lazily when a new turn asks for them again.
-                cues = fetchCues(bvid, state.openedCid);
+                cues = fetchCues(bvid, state.openedCid, durationS);
                 state.openedCues = new ArrayList<>(cues);
             }
         } else {
             JSONObject view = fetchView(bvid);
             durationS = view.optLong("duration_s", 0);
-            cues = fetchCues(bvid, view.optLong("cid", 0));
+            cues = fetchCues(bvid, view.optLong("cid", 0), durationS);
         }
         long startS = Math.max(0, args.optLong("start_s", 0));
         if (startS > durationS) startS = durationS;
@@ -1347,7 +1437,7 @@ final class AgentToolkit {
         JSONArray danmaku = new JSONArray();
         if ("all".equals(scope) || "subtitle".equals(scope)) {
             if (state.openedCues == null || state.openedCues.isEmpty()) {
-                state.openedCues = new ArrayList<>(fetchCues(state.openedBvid, state.openedCid));
+                state.openedCues = new ArrayList<>(fetchCues(state.openedBvid, state.openedCid, state.openedDurationS));
             }
             for (AgentModels.VideoCue cue : state.openedCues) {
                 if (cue.text.toLowerCase(Locale.ROOT).contains(needle)) {
@@ -3262,7 +3352,7 @@ final class AgentToolkit {
             title = state.openedTitle == null ? "" : state.openedTitle;
             cues = state.openedCues;
             if (cues == null || cues.isEmpty()) {
-                cues = fetchCues(bvid, cid);
+                cues = fetchCues(bvid, cid, durationS);
                 state.openedCues = new ArrayList<>(cues);
             }
         } else {
@@ -3270,7 +3360,7 @@ final class AgentToolkit {
             cid = view.optLong("cid", 0);
             durationS = view.optLong("duration_s", 0);
             title = s(view, "title", "");
-            cues = fetchCues(bvid, cid);
+            cues = fetchCues(bvid, cid, durationS);
         }
         if (durationS <= 0) throw new IllegalStateException("视频时长未知，无法分段");
         boolean hasSubs = cues != null && !cues.isEmpty();
