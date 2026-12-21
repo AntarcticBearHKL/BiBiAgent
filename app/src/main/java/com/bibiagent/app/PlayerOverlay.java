@@ -262,6 +262,8 @@ final class PlayerOverlay extends FrameLayout {
     private ArCircleOverlayView arOverlay;
     private TextView arHint;
     private boolean arGestureActive;
+    private boolean arDispatchActive;
+    private boolean arSwallowUntilUp;
     private boolean arPausedWasPlaying;
     private boolean askDrawerActive;
     private boolean arSubmitted;
@@ -1196,9 +1198,81 @@ final class PlayerOverlay extends FrameLayout {
         updateDrawerStage();
     }
 
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        int count = ev.getPointerCount();
+        if (this.arSwallowUntilUp) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                this.arSwallowUntilUp = false;
+            }
+            return true;
+        }
+        boolean drawerExpanded = this.chatDrawer != null && this.chatDrawer.isExpanded();
+        boolean canAr = isFullscreenArStage() && !drawerExpanded && this.activeGuide == null && this.activeCoach == null;
+        if (canAr && !this.arDispatchActive && count >= 2
+            && (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE)) {
+            cancelUnderlyingTouch(ev);
+            this.arDispatchActive = true;
+            float mx = midpointX(ev);
+            float my = midpointY(ev);
+            Log.i(TAG, "ar gesture start action=" + action + " count=" + count + " mid=" + Math.round(mx) + "," + Math.round(my));
+            startArGesture(mx, my);
+            if (action == MotionEvent.ACTION_MOVE && this.arOverlay != null && this.arGestureActive) {
+                this.arOverlay.addPoint(mx, my);
+            }
+            return true;
+        }
+        if (this.arDispatchActive) {
+            if (action == MotionEvent.ACTION_MOVE && count >= 2) {
+                float mx = midpointX(ev);
+                float my = midpointY(ev);
+                if (!this.arGestureActive) {
+                    startArGesture(mx, my);
+                } else if (this.arOverlay != null) {
+                    this.arOverlay.addPoint(mx, my);
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                this.arDispatchActive = false;
+                this.arSwallowUntilUp = action == MotionEvent.ACTION_POINTER_UP;
+                finishArGesture(action == MotionEvent.ACTION_CANCEL);
+                return true;
+            }
+            return true;
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private void cancelUnderlyingTouch(MotionEvent source) {
+        try {
+            MotionEvent cancel = MotionEvent.obtain(source);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(cancel);
+            cancel.recycle();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Brush follows the midpoint between the first two fingers. */
+    private float midpointX(MotionEvent event) {
+        if (event.getPointerCount() >= 2) {
+            return (event.getX(0) + event.getX(1)) * 0.5f;
+        }
+        return event.getX();
+    }
+
+    private float midpointY(MotionEvent event) {
+        if (event.getPointerCount() >= 2) {
+            return (event.getY(0) + event.getY(1)) * 0.5f;
+        }
+        return event.getY();
+    }
+
     private boolean isFullscreenArStage() {
         if (this.pipMode || this.closing || this.destroyed) return false;
-        return this.portraitFullscreen || this.landscapeStage || getWidth() > getHeight();
+        return this.portraitFullscreen || this.portraitStageFraction >= 0.99f || this.landscapeStage || getWidth() > getHeight();
     }
 
     private void updateDrawerStage() {
@@ -1250,7 +1324,7 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void startArGesture(float x, float y) {
-        if (!isFullscreenArStage()) return;
+        if (!isFullscreenArStage() || this.arGestureActive) return;
         this.arGestureActive = true;
         this.arPausedWasPlaying = this.engine.isPlaying() || this.engine.isWantPlay();
         if (this.engine.isPlaying()) {
@@ -1275,6 +1349,7 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         this.arGestureActive = false;
+        this.arDispatchActive = false;
         this.twoFingerTracking = false;
         boolean selected = false;
         float[] region = null;
@@ -1284,6 +1359,7 @@ final class PlayerOverlay extends FrameLayout {
         } else if (this.arOverlay != null) {
             this.arOverlay.cancel();
         }
+        Log.i(TAG, "ar gesture finish selected=" + selected + " region=" + (region == null ? "null" : region[0] + "," + region[1] + "," + region[2] + "," + region[3]));
         if (!selected || region == null || this.item == null || this.item.bvid == null || this.item.bvid.trim().isEmpty()) {
             if (this.arOverlay != null) this.arOverlay.cancel();
             if (this.arPausedWasPlaying) {

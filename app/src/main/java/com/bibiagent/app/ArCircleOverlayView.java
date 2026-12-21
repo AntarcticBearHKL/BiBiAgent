@@ -19,7 +19,11 @@ final class ArCircleOverlayView extends View {
     private final Path path = new Path();
     private final RectF bounds = new RectF();
     private final List<float[]> points = new ArrayList<>();
+    private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint brushRing = new Paint(Paint.ANTI_ALIAS_FLAG);
     private RectF videoRect = new RectF();
+    private float brushX;
+    private float brushY;
     private boolean drawing;
     private boolean finished;
     private long startedAt;
@@ -46,6 +50,11 @@ final class ArCircleOverlayView extends View {
         fill.setColor((accent & 0x00FFFFFF) | 0x102F5BEA);
         dim.setStyle(Paint.Style.FILL);
         dim.setColor(0x2E0B0F17);
+        brush.setStyle(Paint.Style.FILL);
+        brush.setColor(accent);
+        brushRing.setStyle(Paint.Style.STROKE);
+        brushRing.setStrokeWidth(NativeTheme.dp(context, 2.6f));
+        brushRing.setColor(0xEFFFFFFF);
     }
 
     void setVideoRect(RectF rect) {
@@ -77,6 +86,8 @@ final class ArCircleOverlayView extends View {
             if (dx * dx + dy * dy < min * min) return;
         }
         points.add(new float[]{x, y});
+        brushX = x;
+        brushY = y;
         rebuildPath(false);
         invalidate();
     }
@@ -177,5 +188,10 @@ final class ArCircleOverlayView extends View {
         if (finished) canvas.drawPath(path, fill);
         canvas.drawPath(path, halo);
         canvas.drawPath(path, stroke);
+        if (drawing) {
+            float radius = NativeTheme.dp(getContext(), 6.5f);
+            canvas.drawCircle(brushX, brushY, radius + NativeTheme.dp(getContext(), 2.4f), brushRing);
+            canvas.drawCircle(brushX, brushY, radius, brush);
+        }
     }
 }
