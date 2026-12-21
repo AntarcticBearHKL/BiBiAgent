@@ -675,8 +675,8 @@ final class PlayerOverlay extends FrameLayout {
         this.tabDock = new LinearLayout(context);
         this.tabDock.setOrientation(0);
         this.tabDock.setGravity(17);
-        this.tabDock.setPadding(NativeTheme.dp(context, 6.0f), 0, NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 4.0f));
-        this.tabDock.setMinimumHeight(NativeTheme.dp(context, 46.0f));
+        this.tabDock.setPadding(NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 4.0f), NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 8.0f));
+        this.tabDock.setMinimumHeight(NativeTheme.dp(context, 68.0f));
         this.tabDock.setBackground(null);
         this.tabDock.setElevation(0.0f);
         int dockWidth = Math.min(NativeTheme.dp(context, 304.0f), context.getResources().getDisplayMetrics().widthPixels - NativeTheme.dp(context, 24.0f));
@@ -710,7 +710,7 @@ final class PlayerOverlay extends FrameLayout {
             });
             TextView label = new TextView(context);
             label.setText(tabTitles[i]);
-            label.setTextSize(2, 14.0f);
+            label.setTextSize(2, 14.5f);
             label.setTypeface(tabTypeface);
             label.setIncludeFontPadding(false);
             label.setSingleLine(true);
@@ -719,7 +719,7 @@ final class PlayerOverlay extends FrameLayout {
             button.setContentDescription(tabTitles[i]);
             Typeface tabTypeface2 = tabTypeface;
             FrameLayout.LayoutParams dockParams2 = dockParams;
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 42.0f), 1.0f);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 54.0f), 1.0f);
             if (i > 0) {
                 params.leftMargin = gap;
             }

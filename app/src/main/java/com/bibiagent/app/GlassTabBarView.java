@@ -5,18 +5,14 @@ import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Global bottom drawer for the main shell. Replaces the old floating/expandable
- * tab bar with the same persistent drawer used by the player: collapsed it only
- * peeks with the original navigation choices inside; swiping up opens global
- * conversation history; tapping a conversation expands the chat; swiping down
- * closes it.
+ * Global bottom drawer for the main shell. The peek keeps the original four
+ * compact slots (视频流 / 动态 / AI / 当前第四个入口，默认设置); swiping up opens
+ * global conversation history; tapping a conversation expands the chat.
  */
 final class GlassTabBarView extends ChatDrawerOverlay {
     interface OnReselect {
@@ -45,26 +41,20 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     private OnCycle onCycle;
     private Runnable onExpand;
     private String selectedId = "recommend";
+    private String activeExtraId = "settings";
     private boolean hidden;
     private boolean forcedDark;
-    private final HorizontalScrollView scroller;
     private final LinearLayout row;
-    private float previewing = 0f;
 
     GlassTabBarView(Context context) {
         super(context);
         this.context = context;
-        this.scroller = new HorizontalScrollView(context);
-        this.scroller.setHorizontalScrollBarEnabled(false);
-        this.scroller.setOverScrollMode(OVER_SCROLL_NEVER);
-        this.scroller.setFillViewport(true);
         this.row = new LinearLayout(context);
         this.row.setOrientation(LinearLayout.HORIZONTAL);
         this.row.setGravity(Gravity.CENTER_VERTICAL);
-        this.row.setPadding(dp(6), 0, dp(6), dp(5));
-        this.row.setMinimumHeight(dp(46));
-        this.scroller.addView(this.row, new HorizontalScrollView.LayoutParams(-2, -2));
-        setPeekView(this.scroller);
+        this.row.setPadding(dp(6), dp(4), dp(6), dp(10));
+        this.row.setMinimumHeight(dp(76));
+        setPeekView(this.row);
         rebuild();
     }
 
@@ -80,63 +70,75 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         return -1;
     }
 
+    private boolean isFixed(String id) {
+        return "recommend".equals(id) || "dynamic".equals(id) || "fish".equals(id);
+    }
+
+    private String[] compactIds() {
+        String extra = activeExtraId;
+        if (isFixed(extra) || indexOf(extra) < 0) extra = "settings";
+        return new String[]{"recommend", "dynamic", "fish", extra};
+    }
+
     private void rebuild() {
         this.row.removeAllViews();
-        for (int i = 0; i < ids.length; i += 1) {
-            final int index = i;
-            final String id = ids[i];
+        String[] compact = compactIds();
+        for (int slot = 0; slot < compact.length; slot += 1) {
+            final String id = compact[slot];
+            final int idx = Math.max(0, indexOf(id));
             boolean on = id.equals(selectedId);
-            int softColor = soft[i];
-            int deepColor = deep[i];
             boolean dark = NativeTheme.isDark(context);
-            LinearLayout pill = new LinearLayout(context);
-            pill.setOrientation(LinearLayout.HORIZONTAL);
-            pill.setGravity(Gravity.CENTER_VERTICAL);
-            pill.setPadding(dp(9), 0, dp(10), 0);
-            pill.setMinimumHeight(dp(38));
-            pill.setClickable(true);
-            pill.setFocusable(true);
-            pill.setContentDescription(titles[i]);
+            int softColor = soft[idx];
+            int deepColor = deep[idx];
+            LinearLayout item = new LinearLayout(context);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(4), dp(5), dp(4), dp(5));
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setContentDescription(titles[idx]);
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(14));
+            bg.setCornerRadius(dp(18));
             bg.setColor(on ? softColor : 0);
-            pill.setBackground(bg);
-            LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, dp(38));
-            pillLp.leftMargin = dp(2);
-            pillLp.rightMargin = dp(2);
+            item.setBackground(bg);
+            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(0, dp(62), 1f);
+            itemLp.leftMargin = dp(3);
+            itemLp.rightMargin = dp(3);
 
             ImageView icon = new ImageView(context);
-            icon.setImageResource(icons[i]);
-            int iconColor = on ? (dark ? ((deepColor & 0x00FFFFFF) | 0xFF000000) : deepColor)
-                : NativeTheme.secondary(context);
-            icon.setColorFilter(iconColor);
-            pill.addView(icon, new LinearLayout.LayoutParams(dp(15), dp(15)));
+            icon.setImageResource(icons[idx]);
+            icon.setColorFilter(on ? (dark ? ((deepColor & 0x00FFFFFF) | 0xFF000000) : deepColor)
+                : NativeTheme.secondary(context));
+            item.addView(icon, new LinearLayout.LayoutParams(dp(on ? 24 : 22), dp(on ? 24 : 22)));
 
             TextView label = new TextView(context);
-            label.setText(titles[i]);
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            label.setText(titles[idx]);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
             label.setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
             label.setIncludeFontPadding(false);
             label.setSingleLine(true);
             label.setTextColor(on ? (dark ? ((deepColor & 0x00FFFFFF) | 0xFF000000) : deepColor)
                 : NativeTheme.secondary(context));
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-2, -2);
-            labelLp.leftMargin = dp(5);
-            pill.addView(label, labelLp);
+            labelLp.topMargin = dp(4);
+            item.addView(label, labelLp);
 
-            pill.setSelected(on);
-            pill.setOnClickListener(new OnClickListener() {
+            item.setSelected(on);
+            item.setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     Haptics.tap(v);
-                    if (ids[index].equals(selectedId)) {
-                        if (onReselect != null) onReselect.reselect(ids[index]);
-                    } else if (onSelect != null) {
-                        onSelect.select(ids[index]);
+                    if (ids[idx].equals(selectedId)) {
+                        if (onReselect != null) onReselect.reselect(ids[idx]);
+                        return;
                     }
+                    activeExtraId = isFixed(ids[idx]) ? "settings" : ids[idx];
+                    selectedId = ids[idx];
+                    rebuild();
+                    if (onSelect != null) onSelect.select(ids[idx]);
                 }
             });
-            this.row.addView(pill, pillLp);
+            this.row.addView(item, itemLp);
         }
     }
 
@@ -171,33 +173,35 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         if (idx >= 0) {
             if (title != null && !title.trim().isEmpty()) titles[idx] = title.trim();
             if (iconRes != 0) icons[idx] = iconRes;
+        }
+        if (id != null && !id.isEmpty()) {
+            activeExtraId = id;
+            selectedId = id;
             rebuild();
         }
-        if (id != null && !id.isEmpty()) selectId(id, false);
     }
 
     void selectId(String id, boolean notify) {
         if (id == null || id.isEmpty()) return;
-        if (id.equals(selectedId)) {
-            if (notify && onReselect != null) onReselect.reselect(id);
+        int index = indexOf(id);
+        if (index < 0) return;
+        if ("search".equals(id)) {
+            if (notify && onSelect != null) onSelect.select(id);
             return;
         }
+        activeExtraId = isFixed(id) ? "settings" : id;
+        boolean changed = !id.equals(selectedId);
         selectedId = id;
-        rebuild();
+        if (changed) rebuild();
+        if (notify && onSelect != null) onSelect.select(id);
     }
 
     void previewExpansion(float value) {
-        this.previewing = value;
         if (value <= 0.01f) {
             if (isExpanded()) closeDrawer();
         } else if (value > 0.3f && !isExpanded() && getMode() == MODE_COLLAPSED) {
             openHistory();
         }
-    }
-
-    @Override
-    boolean isExpanded() {
-        return super.isExpanded();
     }
 
     void collapse() {
@@ -216,7 +220,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         if (shouldHide) {
             if (isExpanded()) closeDrawer();
             setPeekAllowed(false);
-            if (this.hidden != true) {
+            if (!this.hidden) {
                 this.hidden = true;
                 if (animate) animate().alpha(0f).setDuration(140L).withEndAction(new Runnable() {
                     @Override
