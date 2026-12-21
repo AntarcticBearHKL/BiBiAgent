@@ -1665,7 +1665,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (talkerId > 0) {
             view.openConversation(talkerId, name, face);
         }
-        maybeShowPageTour(PageTourView.TOUR_MESSAGES, "");
     }
 
     private void closeMessagesView() {
@@ -1721,13 +1720,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             case "settings":
                 return "";
             case "favorites":
-                return PageTourView.TOUR_FAVORITES;
             case "history":
-                return "";
             case "watch_later":
-                return PageTourView.TOUR_WATCH_LATER;
             case "messages":
-                return PageTourView.TOUR_MESSAGES;
+                return "";
             default:
                 return "module_" + id;
         }
@@ -1737,13 +1733,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (type == null) return "";
         switch (type) {
             case FAVORITES:
-                return PageTourView.TOUR_FAVORITES;
             case HISTORY:
-                return "";
             case WATCH_LATER:
-                return PageTourView.TOUR_WATCH_LATER;
             case MESSAGES:
-                return PageTourView.TOUR_MESSAGES;
+                return "";
             default:
                 return "module_" + type.name().toLowerCase(Locale.ROOT);
         }
@@ -1966,30 +1959,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                         this.tabBar));
                 }
                 break;
-            case PageTourView.TOUR_FAVORITES:
-                addModuleTourSteps(steps, key, title,
-                    "收藏的视频都在下方列表中，上下滑动浏览，滑到底自动加载更多；点任意一行直接播放。");
-                break;
-            case PageTourView.TOUR_WATCH_LATER:
-                addModuleTourSteps(steps, key, title,
-                    "想晚点看的视频都收在下方列表里，点任意一条直接播放，滑到底自动加载更多。");
-                break;
-            case PageTourView.TOUR_MESSAGES:
-                if (this.messagesView != null) {
-                    if (this.messagesView.tourDmTab() != null) {
-                        steps.add(new PageTourView.Step(
-                            "私信",
-                            "底部「私信」汇总最近联系人、最新消息和未读数，点开任意会话就能继续聊天。",
-                            this.messagesView.tourDmTab()));
-                    }
-                    if (this.messagesView.tourNoticeTab() != null) {
-                        steps.add(new PageTourView.Step(
-                            "通知",
-                            "底部「通知」集中展示回复、@、点赞等互动消息。",
-                            this.messagesView.tourNoticeTab()));
-                    }
-                }
-                break;
             case PageTourView.TOUR_MY:
                 if (this.myView != null) {
                     steps.add(new PageTourView.Step(
@@ -2137,15 +2106,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             if (this.homeGuide == null) {
                 maybeShowPageTour(key, "");
             }
-        } else if (PageTourView.TOUR_FAVORITES.equals(key)) {
-            openHomeModuleView(ModuleView.Type.FAVORITES, "收藏夹", R.drawable.ic_nav_favorite);
-            maybeShowPageTour(key, "");
-        } else if (PageTourView.TOUR_WATCH_LATER.equals(key)) {
-            openHomeModuleView(ModuleView.Type.WATCH_LATER, "稍后再看", R.drawable.ic_nav_watch_later);
-            maybeShowPageTour(key, "");
-        } else if (PageTourView.TOUR_MESSAGES.equals(key)) {
-            openMessagesView();
-            maybeShowPageTour(key, "");
         } else if (PageTourView.TOUR_MY.equals(key)) {
             openMyView();
             maybeShowPageTour(key, "");

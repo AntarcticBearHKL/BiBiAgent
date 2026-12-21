@@ -69,8 +69,7 @@ final class PageTourView extends FrameLayout {
     static final String TOUR_MY = "my";
 
     static final String[] REPLAY_KEYS = {
-        TOUR_FEED, TOUR_FAVORITES,
-        TOUR_WATCH_LATER, TOUR_MESSAGES
+        TOUR_FEED
     };
 
     private static final int SCRIM_COLOR = 0xB80B0B12;
