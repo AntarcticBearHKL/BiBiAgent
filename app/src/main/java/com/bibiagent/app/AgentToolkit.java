@@ -8,9 +8,11 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.media.MediaDataSource;
 import android.media.MediaMetadataRetriever;
 import android.os.Build;
 import android.util.Base64;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -19,6 +21,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -58,6 +61,21 @@ final class AgentToolkit {
     private static final int SHEET_ROWS = 5;
     private static final int CELL_W = 256;
     private static final int CELL_H = 144;
+    private static final String TAG = "BiBiAgentToolkit";
+    private static final int MEDIA_RANGE_BLOCK = 512 * 1024;
+    private static final int MEDIA_RANGE_MEM_BLOCKS = 24;
+    private static final int MEDIA_RANGE_DISK_MAX_FILES = 140;
+    private static final int MEDIA_RANGE_DISK_KEEP_FILES = 100;
+    private static final long MEDIA_URL_TTL_MS = 5 * 60 * 1000L;
+
+    private static final class CachedMediaUrl {
+        String url;
+        long expiresAt;
+    }
+
+    private final Map<String, CachedMediaUrl> mediaUrlCache = new HashMap<>();
+    private final Object mediaUrlLock = new Object();
+    private long lastRangePruneAt;
 
     private final Context context;
     private final AgentStore store;
@@ -73,6 +91,12 @@ final class AgentToolkit {
     private final OkHttpClient downloadHttp = new OkHttpClient.Builder()
         .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+        .writeTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build();
+    private final OkHttpClient rangeHttp = new OkHttpClient.Builder()
+        .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
         .writeTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build();
@@ -583,20 +607,87 @@ final class AgentToolkit {
         double safeStart = Double.isFinite(startS) ? Math.max(0.0, startS) : 0.0;
         long atMs = Math.round(safeStart * 1000.0);
         String url = progressiveUrl(id, cid);
+        Bitmap frame = extractFrameAt(id, cid, url, atMs);
+        try {
+            int targetW = Math.max(64, width);
+            int fw = Math.max(1, frame.getWidth());
+            int fh = Math.max(1, frame.getHeight());
+            Bitmap scaled = frame;
+            if (fw > targetW) {
+                int targetH = Math.max(1, Math.round(fh * (targetW / (float) fw)));
+                scaled = Bitmap.createScaledBitmap(frame, targetW, targetH, true);
+            }
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                scaled.compress(Bitmap.CompressFormat.JPEG, 78, out);
+                return out.toByteArray();
+            } finally {
+                if (scaled != frame) {
+                    try {
+                        scaled.recycle();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } finally {
+            try {
+                frame.recycle();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private Map<String, String> mediaHeaders(String bvid) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("User-Agent", UA);
+        headers.put("Referer", "https://www.bilibili.com/video/" + bvid);
+        String cookieHeader = cookies.header();
+        if (cookieHeader != null && !cookieHeader.isEmpty()) headers.put("Cookie", cookieHeader);
+        return headers;
+    }
+
+    private Bitmap extractFrameAt(String bvid, long cid, String url, long atMs) throws Exception {
+        RangeMediaDataSource range = new RangeMediaDataSource(bvid, cid, url);
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-        Bitmap frame = null;
+        try {
+            mmr.setDataSource(range);
+            Bitmap frame = null;
+            try {
+                frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            } catch (Throwable ignored) {
+            }
+            if (frame == null) {
+                try {
+                    frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (frame != null) {
+                pruneMediaRangeCache();
+                return frame;
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "range preview frame failed bvid=" + bvid + ": " + error.getMessage());
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
+            try {
+                range.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        // Legacy fallback: remote URL retriever or full local download.
+        mmr = new MediaMetadataRetriever();
         try {
             try {
-                Map<String, String> headers = new HashMap<>();
-                headers.put("User-Agent", UA);
-                headers.put("Referer", "https://www.bilibili.com/video/" + id);
-                String cookie = cookies.header();
-                if (cookie != null && !cookie.isEmpty()) headers.put("Cookie", cookie);
-                mmr.setDataSource(url, headers);
+                mmr.setDataSource(url, mediaHeaders(bvid));
             } catch (Throwable networkError) {
-                File media = ensureMediaFile(id, cid, url);
+                File media = ensureMediaFile(bvid, cid, url);
                 mmr.setDataSource(media.getAbsolutePath());
             }
+            Bitmap frame = null;
             try {
                 frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
             } catch (Throwable ignored) {
@@ -608,25 +699,8 @@ final class AgentToolkit {
                 }
             }
             if (frame == null) throw new IllegalStateException("没有可用的视频流，无法生成预览图");
-            int targetW = Math.max(64, width);
-            int fw = Math.max(1, frame.getWidth());
-            int fh = Math.max(1, frame.getHeight());
-            Bitmap scaled = frame;
-            if (fw > targetW) {
-                int targetH = Math.max(1, Math.round(fh * (targetW / (float) fw)));
-                scaled = Bitmap.createScaledBitmap(frame, targetW, targetH, true);
-            }
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            scaled.compress(Bitmap.CompressFormat.JPEG, 78, out);
-            if (scaled != frame) scaled.recycle();
-            return out.toByteArray();
+            return frame;
         } finally {
-            if (frame != null) {
-                try {
-                    frame.recycle();
-                } catch (Throwable ignored) {
-                }
-            }
             try {
                 mmr.release();
             } catch (Throwable ignored) {
@@ -2353,6 +2427,26 @@ final class AgentToolkit {
     }
 
     private String progressiveUrl(String bvid, long cid) throws Exception {
+        String key = bvid + ":" + cid;
+        long now = System.currentTimeMillis();
+        synchronized (mediaUrlLock) {
+            CachedMediaUrl cached = mediaUrlCache.get(key);
+            if (cached != null && cached.url != null && !cached.url.isEmpty() && cached.expiresAt > now) {
+                return cached.url;
+            }
+        }
+        String resolved = fetchProgressiveUrl(bvid, cid);
+        synchronized (mediaUrlLock) {
+            if (mediaUrlCache.size() >= 64) mediaUrlCache.clear();
+            CachedMediaUrl entry = new CachedMediaUrl();
+            entry.url = resolved;
+            entry.expiresAt = System.currentTimeMillis() + MEDIA_URL_TTL_MS;
+            mediaUrlCache.put(key, entry);
+        }
+        return resolved;
+    }
+
+    private String fetchProgressiveUrl(String bvid, long cid) throws Exception {
         String url = "https://api.bilibili.com/x/player/playurl?bvid=" + URLEncoder.encode(bvid, "UTF-8")
             + "&cid=" + cid + "&qn=32&fnval=0&platform=html5&high_quality=1";
         JSONObject json = callJson(url);
@@ -2405,6 +2499,257 @@ final class AgentToolkit {
         return file;
     }
 
+    private Request.Builder mediaRangeRequest(String url, String bvid, long start, long end) {
+        Request.Builder rb = new Request.Builder().url(url)
+            .header("User-Agent", UA)
+            .header("Referer", "https://www.bilibili.com/video/" + bvid)
+            .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=" + start + "-" + end);
+        String cookieHeader = cookies.header();
+        if (cookieHeader != null && !cookieHeader.isEmpty()) rb.header("Cookie", cookieHeader);
+        return rb;
+    }
+
+    private static long parseContentRangeTotal(String header) {
+        if (header == null) return -1L;
+        int slash = header.lastIndexOf('/');
+        if (slash < 0 || slash + 1 >= header.length()) return -1L;
+        String total = header.substring(slash + 1).trim();
+        if ("*".equals(total)) return -1L;
+        try {
+            long value = Long.parseLong(total);
+            return value > 0 ? value : -1L;
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+    }
+
+    private static byte[] readRangeBody(ResponseBody body, int expected) throws IOException {
+        if (body == null) throw new IOException("视频流响应为空");
+        if (expected <= 0) return new byte[0];
+        byte[] data = new byte[expected];
+        int filled = 0;
+        try (InputStream in = body.byteStream()) {
+            while (filled < expected) {
+                int n = in.read(data, filled, expected - filled);
+                if (n < 0) break;
+                filled += n;
+            }
+        }
+        if (filled == expected) return data;
+        if (filled == 0) return new byte[0];
+        return Arrays.copyOf(data, filled);
+    }
+
+    private File mediaRangeDir(String bvid, long cid) {
+        String safe = bvid == null ? "video" : bvid.replaceAll("[^A-Za-z0-9]", "_");
+        return new File(new File(context.getCacheDir(), "agent_media_range"), safe + "-" + cid);
+    }
+
+    private void writeRangeFile(File target, byte[] data) {
+        try {
+            File parent = target.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            File temp = new File(target.getAbsolutePath() + ".tmp-" + System.nanoTime());
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                out.write(data);
+            }
+            if (!temp.renameTo(target)) {
+                if (target.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    target.delete();
+                }
+                if (!temp.renameTo(target)) {
+                    //noinspection ResultOfMethodCallIgnored
+                    temp.delete();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void pruneMediaRangeCache() {
+        try {
+            long now = System.currentTimeMillis();
+            synchronized (mediaUrlLock) {
+                if (now - lastRangePruneAt < 60_000L) return;
+                lastRangePruneAt = now;
+            }
+            File root = new File(context.getCacheDir(), "agent_media_range");
+            if (!root.exists()) return;
+            List<File> files = new ArrayList<>();
+            collectRangeBlockFiles(root, files);
+            if (files.size() <= MEDIA_RANGE_DISK_MAX_FILES) return;
+            Collections.sort(files, new Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    return Long.compare(a.lastModified(), b.lastModified());
+                }
+            });
+            int remove = files.size() - MEDIA_RANGE_DISK_KEEP_FILES;
+            for (int i = 0; i < remove && i < files.size(); i += 1) {
+                //noinspection ResultOfMethodCallIgnored
+                files.get(i).delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void collectRangeBlockFiles(File dir, List<File> out) {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if (child.isDirectory()) {
+                collectRangeBlockFiles(child, out);
+            } else if (child.getName().endsWith(".bin")) {
+                out.add(child);
+            }
+        }
+    }
+
+    /**
+     * Random-access MediaDataSource backed by HTTP Range requests with a small
+     * in-memory LRU plus a shared disk block cache. MediaMetadataRetriever can
+     * seek around a remote MP4 without reconnecting or downloading the whole file.
+     */
+    private final class RangeMediaDataSource extends MediaDataSource {
+        private final String bvid;
+        private final long cid;
+        private final String url;
+        private final File dir;
+        private final Object lock = new Object();
+        private final LinkedHashMap<Long, byte[]> memory = new LinkedHashMap<Long, byte[]>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<Long, byte[]> eldest) {
+                return size() > MEDIA_RANGE_MEM_BLOCKS;
+            }
+        };
+        private long size = -1L;
+        private boolean closed;
+
+        RangeMediaDataSource(String bvid, long cid, String url) {
+            this.bvid = bvid;
+            this.cid = cid;
+            this.url = url;
+            this.dir = mediaRangeDir(bvid, cid);
+        }
+
+        @Override
+        public long getSize() throws IOException {
+            synchronized (lock) {
+                ensureSizeLocked();
+                return size;
+            }
+        }
+
+        private void ensureSizeLocked() throws IOException {
+            if (size > 0) return;
+            File meta = new File(dir, "size.txt");
+            if (meta.exists()) {
+                try {
+                    long parsed = Long.parseLong(AgentStore.readText(meta).trim());
+                    if (parsed > 0) {
+                        size = parsed;
+                        return;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            long probeEnd = MEDIA_RANGE_BLOCK - 1L;
+            Request.Builder rb = mediaRangeRequest(url, bvid, 0L, probeEnd);
+            try (Response resp = rangeHttp.newCall(rb.build()).execute()) {
+                int code = resp.code();
+                if (code == 206) {
+                    long total = parseContentRangeTotal(resp.header("Content-Range"));
+                    if (total <= 0) throw new IOException("视频流缺少总长度");
+                    int expected = (int) Math.min(total, (long) MEDIA_RANGE_BLOCK);
+                    byte[] first = readRangeBody(resp.body(), expected);
+                    if (first.length != expected) throw new IOException("视频流首段长度不符");
+                    size = total;
+                    writeRangeFile(new File(dir, "size.txt"), Long.toString(total).getBytes(StandardCharsets.UTF_8));
+                    memory.put(0L, first);
+                    writeRangeFile(new File(dir, "b0.bin"), first);
+                    return;
+                }
+                if (code == 200) {
+                    ResponseBody body = resp.body();
+                    long length = body == null ? -1L : body.contentLength();
+                    throw new IOException("视频流不支持 Range（HTTP 200" + (length > 0 ? "，" + length + " 字节" : "") + "）");
+                }
+                throw new IOException("读取视频流失败：HTTP " + code);
+            }
+        }
+
+        private byte[] blockLocked(long blockIndex) throws IOException {
+            if (closed) throw new IOException("data source closed");
+            ensureSizeLocked();
+            long start = blockIndex * MEDIA_RANGE_BLOCK;
+            if (start >= size) return new byte[0];
+            long end = Math.min(size - 1L, start + MEDIA_RANGE_BLOCK - 1L);
+            int expected = (int) (end - start + 1L);
+            byte[] cached = memory.get(blockIndex);
+            if (cached != null && cached.length == expected) return cached;
+            File blockFile = new File(dir, "b" + blockIndex + ".bin");
+            if (blockFile.exists()) {
+                try {
+                    if (blockFile.length() == expected) {
+                        byte[] disk = readBytes(blockFile);
+                        if (disk.length == expected) {
+                            memory.put(blockIndex, disk);
+                            return disk;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                //noinspection ResultOfMethodCallIgnored
+                blockFile.delete();
+            }
+            Request.Builder rb = mediaRangeRequest(url, bvid, start, end);
+            try (Response resp = rangeHttp.newCall(rb.build()).execute()) {
+                int code = resp.code();
+                if (code != 206) throw new IOException("视频分段读取失败：HTTP " + code);
+                byte[] data = readRangeBody(resp.body(), expected);
+                if (data.length != expected) throw new IOException("视频分段长度不符");
+                memory.put(blockIndex, data);
+                writeRangeFile(blockFile, data);
+                return data;
+            }
+        }
+
+        @Override
+        public int readAt(long position, byte[] buffer, int offset, int length) throws IOException {
+            if (closed) return -1;
+            if (buffer == null || position < 0 || offset < 0 || length < 0 || offset > buffer.length - length) return -1;
+            synchronized (lock) {
+                if (closed) return -1;
+                ensureSizeLocked();
+                if (position >= size) return -1;
+                if (length == 0) return 0;
+                int remaining = (int) Math.min((long) length, size - position);
+                int copied = 0;
+                while (copied < remaining) {
+                    long pos = position + copied;
+                    long blockIndex = pos / MEDIA_RANGE_BLOCK;
+                    int inBlock = (int) (pos % MEDIA_RANGE_BLOCK);
+                    byte[] block = blockLocked(blockIndex);
+                    if (block.length <= inBlock) break;
+                    int n = Math.min(remaining - copied, block.length - inBlock);
+                    System.arraycopy(block, inBlock, buffer, offset + copied, n);
+                    copied += n;
+                }
+                return copied > 0 ? copied : -1;
+            }
+        }
+
+        @Override
+        public void close() {
+            synchronized (lock) {
+                closed = true;
+                memory.clear();
+            }
+        }
+    }
+
     private static final class SheetResult {
         File file;
         int frames;
@@ -2424,22 +2769,80 @@ final class AgentToolkit {
         }
         if (result.times.isEmpty()) throw new IllegalStateException("这段视频没有可看的画面");
         String url = progressiveUrl(bvid, cid);
+        long started = System.currentTimeMillis();
+        SheetResult fast = tryBuildSheetRange(bvid, cid, url, result, outFile, started);
+        if (fast != null) return fast;
+        return buildSheetLegacy(bvid, cid, url, result, outFile, started);
+    }
+
+    private SheetResult tryBuildSheetRange(String bvid, long cid, String url, SheetResult result,
+                                           File outFile, long started) {
+        RangeMediaDataSource range = new RangeMediaDataSource(bvid, cid, url);
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-        boolean local = false;
+        try {
+            mmr.setDataSource(range);
+            if (renderSheetFromRetriever(mmr, result, outFile)) {
+                Log.i(TAG, "watch_clip sheet via range bvid=" + bvid + " frames=" + result.frames
+                    + " ms=" + (System.currentTimeMillis() - started));
+                return result;
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "watch_clip range failed bvid=" + bvid + ": " + error.getMessage());
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
+            try {
+                range.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private SheetResult buildSheetLegacy(String bvid, long cid, String url, SheetResult result,
+                                         File outFile, long started) throws Exception {
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         try {
             try {
-                Map<String, String> headers = new HashMap<>();
-                headers.put("User-Agent", UA);
-                headers.put("Referer", "https://www.bilibili.com/video/" + bvid);
-                String cookieHeader = cookies.header();
-                if (cookieHeader != null && !cookieHeader.isEmpty()) headers.put("Cookie", cookieHeader);
-                mmr.setDataSource(url, headers);
+                mmr.setDataSource(url, mediaHeaders(bvid));
+                if (renderSheetFromRetriever(mmr, result, outFile)) {
+                    Log.i(TAG, "watch_clip sheet via remote bvid=" + bvid + " frames=" + result.frames
+                        + " ms=" + (System.currentTimeMillis() - started));
+                    return result;
+                }
             } catch (Throwable networkError) {
-                File media = ensureMediaFile(bvid, cid, url);
-                mmr.setDataSource(media.getAbsolutePath());
-                local = true;
+                Log.w(TAG, "watch_clip remote failed bvid=" + bvid + ": " + networkError.getMessage());
             }
-            Bitmap sheet = Bitmap.createBitmap(SHEET_COLS * CELL_W, SHEET_ROWS * CELL_H, Bitmap.Config.ARGB_8888);
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        File media = ensureMediaFile(bvid, cid, url);
+        MediaMetadataRetriever localMmr = new MediaMetadataRetriever();
+        try {
+            localMmr.setDataSource(media.getAbsolutePath());
+            if (renderSheetFromRetriever(localMmr, result, outFile)) {
+                Log.i(TAG, "watch_clip sheet via local bvid=" + bvid + " frames=" + result.frames
+                    + " ms=" + (System.currentTimeMillis() - started));
+                return result;
+            }
+        } finally {
+            try {
+                localMmr.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        throw new IllegalStateException("没有抽到任何画面");
+    }
+
+    private boolean renderSheetFromRetriever(MediaMetadataRetriever mmr, SheetResult result,
+                                             File outFile) throws Exception {
+        Bitmap sheet = Bitmap.createBitmap(SHEET_COLS * CELL_W, SHEET_ROWS * CELL_H, Bitmap.Config.ARGB_8888);
+        try {
             Canvas canvas = new Canvas(sheet);
             canvas.drawColor(Color.BLACK);
             Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2455,14 +2858,12 @@ final class AgentToolkit {
             for (int i = 0; i < result.times.size(); i += 1) {
                 long t = result.times.get(i);
                 Bitmap frame = null;
-                if (!local) {
-                    try {
-                        if (Build.VERSION.SDK_INT >= 27) {
-                            frame = mmr.getScaledFrameAtTime(t * 1_000_000L,
-                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC, CELL_W, CELL_H);
-                        }
-                    } catch (Throwable ignored) {
+                try {
+                    if (Build.VERSION.SDK_INT >= 27) {
+                        frame = mmr.getScaledFrameAtTime(t * 1_000_000L,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC, CELL_W, CELL_H);
                     }
+                } catch (Throwable ignored) {
                 }
                 if (frame == null) {
                     try {
@@ -2475,9 +2876,15 @@ final class AgentToolkit {
                 RectF dst = new RectF(col * CELL_W, row * CELL_H, (col + 1) * CELL_W, (row + 1) * CELL_H);
                 canvas.drawRect(dst, emptyPaint);
                 if (frame != null) {
-                    drawCenterCrop(canvas, frame, dst);
-                    frame.recycle();
-                    frames += 1;
+                    try {
+                        drawCenterCrop(canvas, frame, dst);
+                        frames += 1;
+                    } finally {
+                        try {
+                            frame.recycle();
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 }
                 String label = AgentModels.mmss(t);
                 float textWidth = textPaint.measureText(label);
@@ -2488,21 +2895,18 @@ final class AgentToolkit {
             result.frames = frames;
             result.width = sheet.getWidth();
             result.height = sheet.getHeight();
-            if (frames <= 0) {
-                sheet.recycle();
-                throw new IllegalStateException("没有抽到任何画面");
-            }
+            if (frames <= 0) return false;
             File parent = outFile.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
             try (FileOutputStream out = new FileOutputStream(outFile)) {
                 sheet.compress(Bitmap.CompressFormat.JPEG, 76, out);
             }
-            sheet.recycle();
             result.file = outFile;
-            return result;
+            pruneMediaRangeCache();
+            return true;
         } finally {
             try {
-                mmr.release();
+                sheet.recycle();
             } catch (Throwable ignored) {
             }
         }
