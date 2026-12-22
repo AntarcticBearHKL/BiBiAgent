@@ -1,5 +1,6 @@
 package com.bibiagent.app;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -134,6 +135,7 @@ final class VideoAiPanel extends LinearLayout {
     private final EditText askInput;
     private final TextView askSend;
     private final ScrollView[] scrollViews = new ScrollView[4];
+    private ValueAnimator tabContentAnimator;
 
     // state
     private boolean bound;
@@ -427,6 +429,7 @@ final class VideoAiPanel extends LinearLayout {
         this.bvid = id;
         this.chatId = SidebarAiService.chatIdFor(id);
         this.bound = true;
+        cancelTabContentAnimation();
         this.generation += 1;
         this.tab = forceTab ? forcedTab : savedTab(id);
         if (forceTab) saveTab();
@@ -483,8 +486,16 @@ final class VideoAiPanel extends LinearLayout {
                 GradientDrawable bg = NativeTheme.rounded(accentSoft(), dp(15));
                 bg.setStroke(Math.max(1, dp(0.7f)), dark() ? 0x558AA7FF : 0x332F5BEA);
                 v.setBackground(bg);
+                v.animate().cancel();
+                v.setScaleX(0.93f);
+                v.setScaleY(0.93f);
+                v.animate().scaleX(1f).scaleY(1f).setDuration(240L)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.8f)).start();
             } else {
+                v.animate().cancel();
                 v.setBackground(null);
+                v.setScaleX(1f);
+                v.setScaleY(1f);
             }
             v.setTextColor(on ? accent() : NativeTheme.secondary(context));
             v.setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
@@ -500,16 +511,19 @@ final class VideoAiPanel extends LinearLayout {
 
     private void switchTab(int index, boolean userAction) {
         if (index < 0 || index > 3 || index == tab) return;
+        int oldTab = tab;
         ScrollView current = scrollViews[tab];
         if (current != null) scrollY[tab] = current.getScrollY();
         if (tab == TAB_ASK && askScroll != null) {
             askAtBottom = !askScroll.canScrollVertically(1);
         }
+        cancelTabContentAnimation();
         tab = index;
         if (userAction) saveTab();
         styleTabs();
         applyTabVisibility();
         renderActiveTab();
+        animateTabContent(oldTab, tab, index > oldTab);
         ScrollView next = scrollViews[tab];
         if (next != null) {
             final int targetY = scrollY[tab];
@@ -523,6 +537,76 @@ final class VideoAiPanel extends LinearLayout {
                 }
             });
         }
+    }
+
+    private void cancelTabContentAnimation() {
+        if (tabContentAnimator != null) {
+            tabContentAnimator.cancel();
+            tabContentAnimator = null;
+        }
+        if (tabHost != null) {
+            for (int i = 0; i < tabHost.getChildCount(); i += 1) {
+                View child = tabHost.getChildAt(i);
+                if (child == null) continue;
+                child.setAlpha(1f);
+                child.setTranslationX(0f);
+            }
+        }
+    }
+
+    private void animateTabContent(final int oldTab, final int newTab, boolean forward) {
+        if (tabHost == null || oldTab == newTab) return;
+        final View incoming = tabHost.getChildAt(newTab);
+        final View outgoing = tabHost.getChildAt(oldTab);
+        if (incoming == null) return;
+        final float dist = tabHost.getWidth() > 0
+            ? Math.min(dp(18f), tabHost.getWidth() * 0.06f) : dp(16f);
+        final float dir = forward ? 1f : -1f;
+        incoming.setVisibility(VISIBLE);
+        incoming.setAlpha(0f);
+        incoming.setTranslationX(dir * dist);
+        if (outgoing != null && outgoing != incoming) {
+            outgoing.setVisibility(VISIBLE);
+            outgoing.setAlpha(1f);
+            outgoing.setTranslationX(0f);
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(220L);
+        animator.setInterpolator(DrawerMotion.easeOut());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                incoming.setAlpha(t);
+                incoming.setTranslationX(dir * dist * (1f - t));
+                if (outgoing != null && outgoing != incoming) {
+                    outgoing.setAlpha(1f - t);
+                    outgoing.setTranslationX(-dir * dist * 0.35f * t);
+                }
+            }
+        });
+        animator.addListener(new android.animation.AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (tabContentAnimator == animation) tabContentAnimator = null;
+                incoming.setAlpha(1f);
+                incoming.setTranslationX(0f);
+                if (outgoing != null && outgoing != incoming) {
+                    outgoing.setAlpha(1f);
+                    outgoing.setTranslationX(0f);
+                    if (!cancelled) outgoing.setVisibility(GONE);
+                }
+            }
+        });
+        tabContentAnimator = animator;
+        animator.start();
     }
 
     private void renderActiveTab() {

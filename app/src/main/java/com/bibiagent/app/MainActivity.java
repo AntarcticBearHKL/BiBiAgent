@@ -521,6 +521,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private void showTab(int index) {
         String entryId;
         boolean createdFeed = false;
+        View previousView = this.currentView;
+        int previousIndex = this.currentTabIndex;
         boolean enteringFeedFromTab = index == 0 && this.currentView != null && this.currentView != this.feed;
         if (this.feed != null && this.currentView == this.feed && index != 0) {
             this.feed.onPauseFeed();
@@ -585,6 +587,18 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 break;
         }
         this.content.addView(this.currentView, new FrameLayout.LayoutParams(-1, -1));
+        if (this.currentView != null && previousView != null && previousView != this.currentView) {
+            float startY = NativeTheme.dp(this, index < 0 || index >= previousIndex ? 10.0f : -10.0f);
+            this.currentView.animate().cancel();
+            this.currentView.setAlpha(0f);
+            this.currentView.setTranslationY(startY);
+            this.currentView.animate().alpha(1f).translationY(0f).setDuration(240L)
+                .setInterpolator(DrawerMotion.easeOut()).start();
+        } else if (this.currentView != null) {
+            this.currentView.animate().cancel();
+            this.currentView.setAlpha(1f);
+            this.currentView.setTranslationY(0f);
+        }
         this.currentEntryId = entryId;
         this.currentTabIndex = index;
         updateTabBarStyle();
@@ -1574,6 +1588,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         refreshPageOrientation();
         this.showPersistentDrawer();
+        view.setAlpha(0f);
+        view.setTranslationY(NativeTheme.dp(this, 12.0f));
+        view.animate().alpha(1f).translationY(0f).setDuration(240L)
+            .setInterpolator(DrawerMotion.easeOut()).start();
         refreshSystemEdgeGestures();
         if (this.feed != null) {
             this.feed.onPauseFeed();
@@ -1642,6 +1660,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.root.bringChildToFront(view);
         refreshPageOrientation();
         this.showPersistentDrawer();
+        view.setAlpha(0f);
+        view.setTranslationY(NativeTheme.dp(this, 12.0f));
+        view.animate().alpha(1f).translationY(0f).setDuration(240L)
+            .setInterpolator(DrawerMotion.easeOut()).start();
         refreshSystemEdgeGestures();
         if (this.feed != null) {
             this.feed.onPauseFeed();

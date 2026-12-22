@@ -1,10 +1,16 @@
 package com.bibiagent.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -27,6 +33,30 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         void cycle(int direction);
     }
 
+    private static final class Slot {
+        final LinearLayout item;
+        final ImageView icon;
+        final TextView label;
+        final GradientDrawable background;
+        String id = "";
+        String title = "";
+        int iconRes;
+        int idx = -1;
+        boolean selected;
+        boolean dark;
+        int bgColor;
+        int iconColor;
+        int labelColor;
+        ValueAnimator colorAnimator;
+
+        Slot(LinearLayout item, ImageView icon, TextView label, GradientDrawable background) {
+            this.item = item;
+            this.icon = icon;
+            this.label = label;
+            this.background = background;
+        }
+    }
+
     private final Context context;
     private final String[] titles = {"视频流", "动态", "AI", "收藏夹", "稍后再看", "播放历史", "搜索", "消息", "设置"};
     private final String[] ids = {"recommend", "dynamic", "fish", "favorites", "watch_later", "history", "search", "messages", "settings"};
@@ -35,6 +65,8 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         R.drawable.ic_nav_search, R.drawable.ic_nav_messages, R.drawable.ic_nav_settings};
     private final int[] soft = {-603691, -3281955, -2369548, -267834, -2234156, -2234156, -1645318, -863259, -4004122};
     private final int[] deep = {-4825736, -11629714, -9476955, -6194126, -10649774, -10649774, -10593624, -6137216, -12219252};
+    private final Slot[] slots = new Slot[4];
+    private final ArgbEvaluator argb = new ArgbEvaluator();
 
     private OnSelect onSelect;
     private OnReselect onReselect;
@@ -46,13 +78,11 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     private boolean forcedDark;
     private boolean playerPeekActive;
     private LinearLayout row;
-    private String rowSignature = "";
 
     GlassTabBarView(Context context) {
         super(context);
         this.context = context;
         this.row = buildRow();
-        this.rowSignature = currentRowSignature();
         setPeekView(this.row);
     }
 
@@ -82,26 +112,146 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         rebuild(true);
     }
 
-    private String currentRowSignature() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("v1|").append(selectedId == null ? "" : selectedId)
-            .append('|').append(NativeTheme.isDark(context) ? '1' : '0');
+    private void rebuild(boolean animate) {
         String[] compact = compactIds();
-        for (int i = 0; i < compact.length; i += 1) {
+        boolean dark = NativeTheme.isDark(context);
+        boolean same = row != null;
+        for (int i = 0; i < compact.length && same; i += 1) {
+            Slot s = slots[i];
+            if (s == null) {
+                same = false;
+                break;
+            }
             int idx = Math.max(0, indexOf(compact[i]));
-            sb.append('|').append(compact[i]).append(':').append(titles[idx]).append(':').append(icons[idx]);
+            if (!s.id.equals(compact[i]) || s.iconRes != icons[idx]
+                || !s.title.equals(titles[idx]) || s.dark != dark) {
+                same = false;
+            }
         }
-        return sb.toString();
+        if (!same) {
+            LinearLayout next = buildRow();
+            this.row = next;
+            if (playerPeekActive) return;
+            setPeekView(next, animate && getWidth() > 0);
+            if (animate) postBounceSelected();
+            return;
+        }
+        updateSlotStates(animate && !playerPeekActive);
     }
 
-    private void rebuild(boolean animate) {
-        String sig = currentRowSignature();
-        if (sig.equals(this.rowSignature) && this.row != null && currentPeekView() == this.row) return;
-        LinearLayout next = buildRow();
-        this.row = next;
-        this.rowSignature = sig;
-        if (playerPeekActive) return;
-        setPeekView(next, animate && getWidth() > 0);
+    private void postBounceSelected() {
+        post(new Runnable() {
+            @Override
+            public void run() {
+                if (playerPeekActive) return;
+                for (int i = 0; i < slots.length; i += 1) {
+                    Slot s = slots[i];
+                    if (s == null || !s.selected) continue;
+                    s.icon.animate().cancel();
+                    s.icon.setScaleX(0.84f);
+                    s.icon.setScaleY(0.84f);
+                    s.icon.animate().scaleX(1.1f).scaleY(1.1f).setDuration(280L)
+                        .setInterpolator(new OvershootInterpolator(2.2f)).start();
+                }
+            }
+        });
+    }
+
+    private int blend(int from, int to, float t) {
+        Integer value = (Integer) argb.evaluate(t, from, to);
+        return value == null ? to : value;
+    }
+
+    private void applySlotColors(Slot s, int bg, int icon, int label) {
+        s.bgColor = bg;
+        s.iconColor = icon;
+        s.labelColor = label;
+        s.background.setColor(bg);
+        s.icon.setColorFilter(icon);
+        s.label.setTextColor(label);
+    }
+
+    private void updateSlotStates(boolean animate) {
+        String[] compact = compactIds();
+        boolean dark = NativeTheme.isDark(context);
+        for (int i = 0; i < compact.length; i += 1) {
+            Slot s = slots[i];
+            if (s == null) continue;
+            String id = compact[i];
+            int idx = Math.max(0, indexOf(id));
+            boolean on = id.equals(selectedId);
+            boolean becameSelected = on && !s.selected;
+            boolean selectionChanged = on != s.selected;
+            int softColor = soft[idx];
+            int deepColor = deep[idx];
+            int iconTarget = on ? (dark ? ((deepColor & 0x00FFFFFF) | 0xFF000000) : deepColor)
+                : NativeTheme.secondary(context);
+            int labelTarget = iconTarget;
+            int bgTarget = on ? softColor : 0;
+            s.selected = on;
+            s.label.setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+            s.item.setSelected(on);
+            if (!selectionChanged) continue;
+
+            if (s.colorAnimator != null) {
+                s.colorAnimator.cancel();
+                s.colorAnimator = null;
+            }
+            if (!animate) {
+                applySlotColors(s, bgTarget, iconTarget, labelTarget);
+                s.icon.animate().cancel();
+                s.icon.setScaleX(on ? 1.1f : 1f);
+                s.icon.setScaleY(on ? 1.1f : 1f);
+                continue;
+            }
+            final int fromBg = s.bgColor;
+            final int fromIcon = s.iconColor;
+            final int fromLabel = s.labelColor;
+            ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+            animator.setDuration(220L);
+            animator.setInterpolator(new DecelerateInterpolator(1.6f));
+            animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    float t = ((Float) animation.getAnimatedValue()).floatValue();
+                    applySlotColors(s,
+                        blend(fromBg, bgTarget, t),
+                        blend(fromIcon, iconTarget, t),
+                        blend(fromLabel, labelTarget, t));
+                }
+            });
+            animator.addListener(new AnimatorListenerAdapter() {
+                private boolean cancelled;
+
+                @Override
+                public void onAnimationStart(Animator animation) {
+                    s.colorAnimator = (ValueAnimator) animation;
+                }
+
+                @Override
+                public void onAnimationCancel(Animator animation) {
+                    cancelled = true;
+                }
+
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (s.colorAnimator == animation) s.colorAnimator = null;
+                    if (!cancelled) applySlotColors(s, bgTarget, iconTarget, labelTarget);
+                }
+            });
+            s.colorAnimator = animator;
+            animator.start();
+            s.icon.animate().cancel();
+            if (on || becameSelected) {
+                s.icon.setScaleX(0.84f);
+                s.icon.setScaleY(0.84f);
+                s.icon.animate().scaleX(1.1f).scaleY(1.1f).setDuration(280L)
+                    .setInterpolator(new OvershootInterpolator(2.2f)).start();
+            } else {
+                s.icon.animate().scaleX(1f).scaleY(1f).setDuration(180L)
+                    .setInterpolator(new DecelerateInterpolator(1.5f)).start();
+            }
+        }
     }
 
     private LinearLayout buildRow() {
@@ -111,14 +261,14 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         nextRow.setPadding(dp(6), dp(4), dp(6), dp(10));
         nextRow.setMinimumHeight(dp(76));
         String[] compact = compactIds();
-        for (int slot = 0; slot < compact.length; slot += 1) {
-            final String id = compact[slot];
+        boolean dark = NativeTheme.isDark(context);
+        for (int slotIndex = 0; slotIndex < compact.length; slotIndex += 1) {
+            final String id = compact[slotIndex];
             final int idx = Math.max(0, indexOf(id));
             boolean on = id.equals(selectedId);
-            boolean dark = NativeTheme.isDark(context);
             int softColor = soft[idx];
             int deepColor = deep[idx];
-            LinearLayout item = new LinearLayout(context);
+            final LinearLayout item = new LinearLayout(context);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
             item.setPadding(dp(4), dp(5), dp(4), dp(5));
@@ -135,9 +285,12 @@ final class GlassTabBarView extends ChatDrawerOverlay {
 
             ImageView icon = new ImageView(context);
             icon.setImageResource(icons[idx]);
-            icon.setColorFilter(on ? (dark ? ((deepColor & 0x00FFFFFF) | 0xFF000000) : deepColor)
-                : NativeTheme.secondary(context));
-            item.addView(icon, new LinearLayout.LayoutParams(dp(on ? 24 : 22), dp(on ? 24 : 22)));
+            int iconColor = on ? (dark ? ((deepColor & 0x00FFFFFF) | 0xFF000000) : deepColor)
+                : NativeTheme.secondary(context);
+            icon.setColorFilter(iconColor);
+            icon.setScaleX(on ? 1.1f : 1f);
+            icon.setScaleY(on ? 1.1f : 1f);
+            item.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
 
             TextView label = new TextView(context);
             label.setText(titles[idx]);
@@ -145,31 +298,44 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             label.setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
             label.setIncludeFontPadding(false);
             label.setSingleLine(true);
-            label.setTextColor(on ? (dark ? ((deepColor & 0x00FFFFFF) | 0xFF000000) : deepColor)
-                : NativeTheme.secondary(context));
+            label.setTextColor(iconColor);
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-2, -2);
             labelLp.topMargin = dp(4);
             item.addView(label, labelLp);
+
+            final Slot state = new Slot(item, icon, label, bg);
+            state.id = id;
+            state.title = titles[idx];
+            state.iconRes = icons[idx];
+            state.idx = idx;
+            state.selected = on;
+            state.dark = dark;
+            state.bgColor = on ? softColor : 0;
+            state.iconColor = iconColor;
+            state.labelColor = iconColor;
+            slots[slotIndex] = state;
 
             item.setSelected(on);
             item.setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     Haptics.tap(v);
-                    if (ids[idx].equals(selectedId)) {
-                        if (onReselect != null) onReselect.reselect(ids[idx]);
+                    String clickId = state.id;
+                    if (clickId == null || clickId.isEmpty()) return;
+                    if (clickId.equals(selectedId)) {
+                        if (onReselect != null) onReselect.reselect(clickId);
                         return;
                     }
-                    if ("fish".equals(ids[idx])) {
+                    if ("fish".equals(clickId)) {
                         // AI has no separate page: the same bottom drawer lists all
                         // conversations, so keep the current tab highlighted.
                         if (onSelect != null) onSelect.select("fish");
                         return;
                     }
-                    activeExtraId = isFixed(ids[idx]) ? "settings" : ids[idx];
-                    selectedId = ids[idx];
+                    activeExtraId = isFixed(clickId) ? "settings" : clickId;
+                    selectedId = clickId;
                     rebuild();
-                    if (onSelect != null) onSelect.select(ids[idx]);
+                    if (onSelect != null) onSelect.select(clickId);
                 }
             });
             nextRow.addView(item, itemLp);
@@ -305,15 +471,13 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         this.playerPeekActive = false;
         prepareHomePeekRestore();
         if (isExpanded()) setMode(MODE_COLLAPSED, false);
-        LinearLayout next = buildRow();
-        this.row = next;
-        this.rowSignature = currentRowSignature();
         if (getMode() == MODE_HIDDEN) {
-            setPeekView(next, false);
+            setPeekView(this.row, false);
             syncPeekAfterViewSwap(true);
         } else {
             syncPeekAfterViewSwap(true);
-            setPeekView(next, true);
+            setPeekView(this.row, true);
+            postBounceSelected();
         }
     }
 

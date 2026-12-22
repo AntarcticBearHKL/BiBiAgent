@@ -613,9 +613,9 @@ class ChatDrawerOverlay extends FrameLayout {
         view.setTranslationY(dp(5f));
         this.peekSlot.addView(view, lp);
         final int newHeight = peekHeightFor(view);
-        final float shift = dp(4f);
+        final float shift = dp(6f);
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(190L);
+        animator.setDuration(230L);
         animator.setInterpolator(DrawerMotion.easeOut());
         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
@@ -1274,6 +1274,11 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void applyModePanels(int value) {
         cancelPanelAnimator();
+        peekSlot.animate().cancel();
+        if (value == MODE_COLLAPSED) {
+            peekSlot.setAlpha(1f);
+            peekSlot.setTranslationY(0f);
+        }
         peekSlot.setVisibility(value == MODE_COLLAPSED ? VISIBLE : GONE);
         resetPanelAlphas();
         historyPanel.setVisibility(value == MODE_HISTORY ? VISIBLE : GONE);
@@ -1326,10 +1331,10 @@ class ChatDrawerOverlay extends FrameLayout {
         next.setAlpha(0f);
         next.bringToFront();
         final View fadingOut = old;
-        final float shift = dp(8f);
+        final float shift = dp(10f);
         next.setTranslationY(shift * 0.5f);
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(210L);
+        animator.setDuration(230L);
         animator.setInterpolator(DrawerMotion.easeOut());
         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
@@ -1585,6 +1590,11 @@ class ChatDrawerOverlay extends FrameLayout {
                     scrim.setAlpha(0f);
                     scrim.setVisibility(GONE);
                     updateShadowForSheet();
+                    peekSlot.setVisibility(VISIBLE);
+                    peekSlot.setAlpha(0f);
+                    peekSlot.setTranslationY(dp(4f));
+                    peekSlot.animate().alpha(1f).translationY(0f).setDuration(160L)
+                        .setInterpolator(DrawerMotion.easeOut()).start();
                 }
             });
             sheetAnimator = animator;
