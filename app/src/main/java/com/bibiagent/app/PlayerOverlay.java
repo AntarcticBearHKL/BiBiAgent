@@ -2092,6 +2092,7 @@ final class PlayerOverlay extends FrameLayout {
                     return;
                 }
                 layoutStage();
+                updateDrawerStage();
                 PlayerOverlay.this.layoutChangedAt = System.currentTimeMillis();
                 updateGestureExclusion();
                 PlayerOverlay.this.postTutorialSync();
@@ -2129,6 +2130,7 @@ final class PlayerOverlay extends FrameLayout {
             setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
         }
         layoutStage();
+        updateDrawerStage();
         startOpeningTransition();
         updateGestureExclusion();
         postTutorialSync();

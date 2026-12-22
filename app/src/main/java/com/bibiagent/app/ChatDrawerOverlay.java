@@ -692,12 +692,23 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private void updatePeekVisibility(boolean animate) {
+        boolean visible = peekAllowedByHost && !peekHidden;
+        if (!visible && (isExpandedMode(mode) || peekDragPreview)) {
+            // Entering fullscreen (or another peek-suppressed state) discards any
+            // expanded drawer immediately so it never stretches over the video.
+            if (sheetAnimator != null) {
+                sheetAnimator.cancel();
+                sheetAnimator = null;
+            }
+            abortPeekDragPreview();
+            setMode(MODE_HIDDEN, false);
+            return;
+        }
         if (mode != MODE_COLLAPSED && mode != MODE_HIDDEN) return;
         // A close animation owns sheet height/translation until it settles on the
         // peek; resizing or sliding the sheet here would cancel that end action and
         // leave the expanded panel stuck at peek height.
         if (mode == MODE_COLLAPSED && sheetAnimator != null) return;
-        boolean visible = peekAllowedByHost && !peekHidden;
         if (visible) {
             if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
             if (mode == MODE_HIDDEN) {
