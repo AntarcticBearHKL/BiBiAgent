@@ -2,6 +2,7 @@ package com.bibiagent.app;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
@@ -15,7 +16,9 @@ import android.graphics.RenderEffect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.TransitionDrawable;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
@@ -247,6 +250,10 @@ final class PlayerOverlay extends FrameLayout {
     private boolean started;
     private final int statusInset;
     private final LinearLayout[] tabButtons;
+    private final boolean[] tabPillOn = new boolean[5];
+    private final Drawable[] tabPillBg = new Drawable[5];
+    private final int[] tabTextColor = new int[5];
+    private final ValueAnimator[] tabColorAnimators = new ValueAnimator[5];
     private final LinearLayout tabDock;
     private final TextView[] tabLabels;
     private long tabLockUntil;
@@ -255,6 +262,7 @@ final class PlayerOverlay extends FrameLayout {
     private float touchStartX;
     private float touchStartY;
     private ChatDrawerOverlay chatDrawer;
+    private boolean sharedDrawer;
     private ArCircleOverlayView arOverlay;
     private TextView arHint;
     private boolean arGestureActive;
@@ -1109,7 +1117,7 @@ final class PlayerOverlay extends FrameLayout {
 
     private void ensureChatDrawer() {
         if (this.chatDrawer != null) return;
-        this.chatDrawer = new ChatDrawerOverlay(getContext(), this.agentEngine, new ChatDrawerOverlay.Host() {
+        ChatDrawerOverlay.Host drawerHost = new ChatDrawerOverlay.Host() {
             @Override
             public void onDrawerModeChanged(int mode) {
                 if (mode == ChatDrawerOverlay.MODE_HISTORY || mode == ChatDrawerOverlay.MODE_CHAT || mode == ChatDrawerOverlay.MODE_ASK) {
@@ -1147,11 +1155,37 @@ final class PlayerOverlay extends FrameLayout {
             public String currentVideoBvid() {
                 return PlayerOverlay.this.item == null || PlayerOverlay.this.item.bvid == null ? "" : PlayerOverlay.this.item.bvid;
             }
-        });
+        };
+        Context context = getContext();
+        if (context instanceof MainActivity) {
+            GlassTabBarView shared = ((MainActivity) context).sharedTabBar();
+            if (shared != null) {
+                this.chatDrawer = shared;
+                this.sharedDrawer = true;
+                shared.setEngine(this.agentEngine);
+                shared.setHost(drawerHost);
+                shared.attachPlayerPeek(this.tabDock);
+                updateDrawerStage();
+                return;
+            }
+        }
+        this.chatDrawer = new ChatDrawerOverlay(context, this.agentEngine, drawerHost);
         this.chatDrawer.setPeekView(this.tabDock);
         addView(this.chatDrawer, new FrameLayout.LayoutParams(-1, -1));
         this.chatDrawer.bringToFront();
         updateDrawerStage();
+    }
+
+    /** Hand the shared shell drawer back to the home tabs (or keep player peek while switching videos). */
+    void releaseSharedDrawer(boolean restoreHome) {
+        if (!this.sharedDrawer || this.chatDrawer == null) return;
+        this.sharedDrawer = false;
+        ChatDrawerOverlay drawer = this.chatDrawer;
+        this.chatDrawer = null;
+        drawer.setHost(null);
+        if (restoreHome && drawer instanceof GlassTabBarView) {
+            ((GlassTabBarView) drawer).detachPlayerPeek();
+        }
     }
 
     @Override
@@ -4282,9 +4316,50 @@ final class PlayerOverlay extends FrameLayout {
                     int deep = TAB_DEEP[i];
                     int base = dark ? soft : deep;
                     int fg = on ? base : (base & ViewCompat.MEASURED_SIZE_MASK) | (-872415232);
-                    this.tabLabels[i].setTextColor(fg);
+                    if (this.tabTextColor[i] == 0) {
+                        this.tabLabels[i].setTextColor(fg);
+                    } else if (this.tabTextColor[i] != fg) {
+                        ValueAnimator old = this.tabColorAnimators[i];
+                        if (old != null) {
+                            old.cancel();
+                            this.tabColorAnimators[i] = null;
+                        }
+                        final TextView label = this.tabLabels[i];
+                        ValueAnimator animator = ValueAnimator.ofObject(new ArgbEvaluator(), this.tabTextColor[i], fg);
+                        animator.setDuration(180L);
+                        animator.setInterpolator(DrawerMotion.easeOut());
+                        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                            @Override
+                            public void onAnimationUpdate(ValueAnimator animation) {
+                                label.setTextColor((Integer) animation.getAnimatedValue());
+                            }
+                        });
+                        animator.addListener(new AnimatorListenerAdapter() {
+                            @Override
+                            public void onAnimationEnd(Animator animation) {
+                                label.setTextColor(fg);
+                            }
+                        });
+                        this.tabColorAnimators[i] = animator;
+                        animator.start();
+                    }
+                    this.tabTextColor[i] = fg;
                     int activeBackground = dark ? (16777215 & deep) | 1459617792 : soft;
-                    this.tabButtons[i].setBackground(on ? NativeTheme.rounded(activeBackground, NativeTheme.dp(getContext(), 18.0f)) : null);
+                    GradientDrawable targetBg = NativeTheme.rounded(on ? activeBackground : 0, NativeTheme.dp(getContext(), 18.0f));
+                    if (this.tabPillBg[i] == null) {
+                        this.tabButtons[i].setBackground(targetBg);
+                        this.tabPillOn[i] = on;
+                    } else if (this.tabPillOn[i] != on) {
+                        Drawable from = this.tabPillBg[i];
+                        TransitionDrawable transition = new TransitionDrawable(new Drawable[]{from, targetBg});
+                        transition.setCrossFadeEnabled(true);
+                        this.tabButtons[i].setBackground(transition);
+                        transition.startTransition(170);
+                        this.tabPillOn[i] = on;
+                    } else {
+                        this.tabButtons[i].setBackground(targetBg);
+                    }
+                    this.tabPillBg[i] = targetBg;
                 }
             }
             i++;
@@ -5250,6 +5325,7 @@ final class PlayerOverlay extends FrameLayout {
         if (this.destroyed) {
             return;
         }
+        releaseSharedDrawer(false);
         Log.i("BiBiAgentBack", "destroy start");
         this.main.removeCallbacks(this.guideCheckRunnable);
         discardActiveGuide(false);

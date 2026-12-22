@@ -44,18 +44,14 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     private String activeExtraId = "settings";
     private boolean hidden;
     private boolean forcedDark;
-    private final LinearLayout row;
+    private boolean playerPeekActive;
+    private LinearLayout row;
 
     GlassTabBarView(Context context) {
         super(context);
         this.context = context;
-        this.row = new LinearLayout(context);
-        this.row.setOrientation(LinearLayout.HORIZONTAL);
-        this.row.setGravity(Gravity.CENTER_VERTICAL);
-        this.row.setPadding(dp(6), dp(4), dp(6), dp(10));
-        this.row.setMinimumHeight(dp(76));
+        this.row = buildRow();
         setPeekView(this.row);
-        rebuild();
     }
 
     private int dp(float value) {
@@ -81,7 +77,22 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     }
 
     private void rebuild() {
-        this.row.removeAllViews();
+        rebuild(true);
+    }
+
+    private void rebuild(boolean animate) {
+        LinearLayout next = buildRow();
+        this.row = next;
+        if (playerPeekActive) return;
+        setPeekView(next, animate && getWidth() > 0);
+    }
+
+    private LinearLayout buildRow() {
+        LinearLayout nextRow = new LinearLayout(context);
+        nextRow.setOrientation(LinearLayout.HORIZONTAL);
+        nextRow.setGravity(Gravity.CENTER_VERTICAL);
+        nextRow.setPadding(dp(6), dp(4), dp(6), dp(10));
+        nextRow.setMinimumHeight(dp(76));
         String[] compact = compactIds();
         for (int slot = 0; slot < compact.length; slot += 1) {
             final String id = compact[slot];
@@ -144,8 +155,9 @@ final class GlassTabBarView extends ChatDrawerOverlay {
                     if (onSelect != null) onSelect.select(ids[idx]);
                 }
             });
-            this.row.addView(item, itemLp);
+            nextRow.addView(item, itemLp);
         }
+        return nextRow;
     }
 
     void setOnSelect(OnSelect value) {
@@ -176,15 +188,23 @@ final class GlassTabBarView extends ChatDrawerOverlay {
 
     void setFourth(String title, int iconRes, String id) {
         int idx = indexOf(id);
+        boolean changed = false;
         if (idx >= 0) {
-            if (title != null && !title.trim().isEmpty()) titles[idx] = title.trim();
-            if (iconRes != 0) icons[idx] = iconRes;
+            if (title != null && !title.trim().isEmpty() && !titles[idx].equals(title.trim())) {
+                titles[idx] = title.trim();
+                changed = true;
+            }
+            if (iconRes != 0 && icons[idx] != iconRes) {
+                icons[idx] = iconRes;
+                changed = true;
+            }
         }
         if (id != null && !id.isEmpty()) {
+            if (!id.equals(activeExtraId) || !id.equals(selectedId)) changed = true;
             activeExtraId = id;
             selectedId = id;
-            rebuild();
         }
+        if (changed) rebuild();
     }
 
     void selectId(String id, boolean notify) {
@@ -237,6 +257,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
                 else setVisibility(GONE);
             }
         } else {
+            boolean wasHidden = this.hidden;
             if (this.hidden) {
                 this.hidden = false;
                 setVisibility(VISIBLE);
@@ -244,7 +265,37 @@ final class GlassTabBarView extends ChatDrawerOverlay {
                 setAlpha(animate ? 0f : 1f);
                 if (animate) animate().alpha(1f).setDuration(160L).start();
             }
-            setPeekAllowed(true, animate);
+            if (wasHidden) setPeekAllowed(true, animate);
+        }
+    }
+
+    /** Cross-fade the persistent drawer peek from the home tabs to the player dock. */
+    void attachPlayerPeek(View playerPeek) {
+        this.playerPeekActive = true;
+        if (this.hidden) {
+            this.hidden = false;
+            animate().cancel();
+            setVisibility(VISIBLE);
+            setAlpha(1f);
+        }
+        prepareHomePeekRestore();
+        setPeekView(playerPeek, true);
+        if (getMode() == MODE_HIDDEN) syncPeekAfterViewSwap(true);
+    }
+
+    /** Cross-fade back to the home tabs without closing/reopening the drawer. */
+    void detachPlayerPeek() {
+        this.playerPeekActive = false;
+        prepareHomePeekRestore();
+        if (isExpanded()) setMode(MODE_COLLAPSED, false);
+        LinearLayout next = buildRow();
+        this.row = next;
+        if (getMode() == MODE_HIDDEN) {
+            setPeekView(next, false);
+            syncPeekAfterViewSwap(true);
+        } else {
+            syncPeekAfterViewSwap(true);
+            setPeekView(next, true);
         }
     }
 

@@ -466,6 +466,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return false;
     }
 
+    GlassTabBarView sharedTabBar() {
+        return this.tabBar;
+    }
+
     private void openAgentView() {
         if (this.loginGateView != null || this.root == null) {
             return;
@@ -588,6 +592,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.overlay != null) {
             this.root.bringChildToFront(this.overlay);
+            if (this.tabBar != null) {
+                this.root.bringChildToFront(this.tabBar);
+            }
         }
         if (index == 0 && this.feed != null && this.overlay == null && this.myView == null && !hasModuleOverlay() && !this.playerOpening) {
             this.feed.onResumeFeed();
@@ -962,7 +969,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             if (this.feed != null) {
                 this.feed.onPauseFeed(true);
             }
-            this.tabBar.setHidden(true, true);
             if (SideLyingMode.enabled(this)) {
                 beginPlayerOrientationTracking();
                 applySideLyingOrientation(this.lastOrientationDegrees);
@@ -995,7 +1001,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.overlay = view;
             this.playerOpening = false;
             refreshSystemEdgeGestures();
-            this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+            int tabIndex = this.root.indexOfChild(this.tabBar);
+            if (tabIndex >= 0) {
+                this.root.addView(view, tabIndex, new FrameLayout.LayoutParams(-1, -1));
+                this.root.bringChildToFront(this.tabBar);
+            } else {
+                this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+            }
             if (this.fish != null) {
                 this.fish.setHostActive(false);
             }
@@ -1055,6 +1067,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (handback != null && this.feed != null) {
             this.feed.adoptImmersiveHandback(handback);
         }
+        view.releaseSharedDrawer(allowHandback);
         this.root.removeView(view);
         if (this.fish != null) {
             this.fish.setHostActive(true);
@@ -2146,6 +2159,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.overlay != null) {
             PlayerOverlay view = this.overlay;
             this.overlay = null;
+            view.releaseSharedDrawer(false);
             try {
                 view.pausePlayback();
             } catch (Throwable ignored) {
