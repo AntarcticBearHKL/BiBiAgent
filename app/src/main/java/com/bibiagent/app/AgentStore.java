@@ -515,6 +515,21 @@ final class AgentStore {
         return null;
     }
 
+    /** Thread-safe copy for polling UIs (keeps the persisted bundle reference; steps are copied). */
+    synchronized AgentModels.Chat copyChatForUi(String id) {
+        if (id == null || id.isEmpty()) return null;
+        AgentModels.Chat src = null;
+        for (int i = 0; i < chats.size(); i += 1) {
+            AgentModels.Chat chat = chats.get(i);
+            if (chat != null && id.equals(chat.id)) {
+                src = chat;
+                break;
+            }
+        }
+        if (src == null) return null;
+        return snapshotForDb(src, false, true);
+    }
+
     private void sortChats() {
         Collections.sort(chats, new Comparator<AgentModels.Chat>() {
             @Override

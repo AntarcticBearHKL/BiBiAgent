@@ -68,11 +68,15 @@ class ChatDrawerOverlay extends FrameLayout {
     static final int MODE_HISTORY = 1;
     static final int MODE_CHAT = 2;
     static final int MODE_ASK = 3;
+    static final int MODE_VIDEO = 4;
 
     interface Host {
         void onDrawerModeChanged(int mode);
         default void onDrawerClosed() {}
         default String currentVideoBvid() { return ""; }
+        default String currentVideoTitle() { return ""; }
+        default String currentVideoCover() { return ""; }
+        default void seekVideo(String bvid, double seconds) {}
     }
 
     private static final int ACCENT_LIGHT = 0xFF2F5BEA;
@@ -116,9 +120,11 @@ class ChatDrawerOverlay extends FrameLayout {
     private final LinearLayout historyPanel;
     private final LinearLayout chatPanel;
     private final LinearLayout askPanel;
+    private VideoAiPanel videoPanel;
     private View historyHeader;
     private View chatHeader;
     private View askHeader;
+    private TextView historyHint;
     private ValueAnimator panelAnimator;
     private ValueAnimator peekSwapAnimator;
 
@@ -497,6 +503,32 @@ class ChatDrawerOverlay extends FrameLayout {
         tipLp.topMargin = dp(7);
         askFoot.addView(askTip, tipLp);
 
+        // video-scoped AI window: AI 速览 / AI 进阶分析 / AI 时间轴 / AI 问话
+        this.videoPanel = new VideoAiPanel(context, new VideoAiPanel.Callbacks() {
+            @Override
+            public AgentEngine engine() {
+                if (ChatDrawerOverlay.this.engine != null) return ChatDrawerOverlay.this.engine;
+                return lazyEngine();
+            }
+
+            @Override
+            public void onCloseRequested() {
+                closeDrawer();
+            }
+
+            @Override
+            public void onSeekRequested(String bvid, double seconds) {
+                if (host != null) host.seekVideo(bvid, seconds);
+            }
+
+            @Override
+            public boolean canSeek(String bvid) {
+                return host != null && bvid != null && !bvid.isEmpty() && bvid.equals(host.currentVideoBvid());
+            }
+        });
+        this.videoPanel.setVisibility(GONE);
+        this.panelHost.addView(this.videoPanel, new FrameLayout.LayoutParams(-1, -1));
+
         this.topShadow = new View(context);
         GradientDrawable shadow = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{0x00000000, isDark() ? 0x40000000 : 0x240C121C});
@@ -769,7 +801,7 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     boolean isExpanded() {
-        return mode == MODE_HISTORY || mode == MODE_CHAT || mode == MODE_ASK;
+        return mode == MODE_HISTORY || mode == MODE_CHAT || mode == MODE_ASK || mode == MODE_VIDEO;
     }
 
     boolean isCollapsedPeek() {
@@ -857,13 +889,13 @@ class ChatDrawerOverlay extends FrameLayout {
         });
         panel.addView(this.historyList, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        TextView hint = new TextView(context);
-        hint.setText("下滑标题栏收起 · 点击任意对话直接展开");
-        hint.setTextColor(NativeTheme.tertiary(context));
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, dp(7), 0, dp(11));
-        panel.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+        this.historyHint = new TextView(context);
+        this.historyHint.setText("下滑标题栏收起 · 点击任意对话直接展开");
+        this.historyHint.setTextColor(NativeTheme.tertiary(context));
+        this.historyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        this.historyHint.setGravity(Gravity.CENTER);
+        this.historyHint.setPadding(0, dp(7), 0, dp(11));
+        panel.addView(this.historyHint, new LinearLayout.LayoutParams(-1, -2));
         return panel;
     }
 
@@ -1000,6 +1032,11 @@ class ChatDrawerOverlay extends FrameLayout {
     private void updateHistoryCategoryTabs() {
         styleHistoryCategoryTab(this.historyTabVideo, historyCategory == HISTORY_CATEGORY_VIDEO);
         styleHistoryCategoryTab(this.historyTabChat, historyCategory == HISTORY_CATEGORY_CHAT);
+        if (this.historyHint != null) {
+            this.historyHint.setText(historyCategory == HISTORY_CATEGORY_VIDEO
+                ? "下滑标题栏收起 · 点击视频查看 AI 速览 / 进阶分析 / 时间轴 / 问话"
+                : "下滑标题栏收起 · 点击任意对话直接展开");
+        }
     }
 
     private void styleHistoryCategoryTab(TextView tab, boolean selected) {
@@ -1061,6 +1098,13 @@ class ChatDrawerOverlay extends FrameLayout {
     void openHistory() {
         if (engine == null) engine = lazyEngine();
         if (engine == null) return;
+        if (host != null) {
+            String current = host.currentVideoBvid();
+            if (current != null && !current.trim().isEmpty()) {
+                openVideo(current.trim(), host.currentVideoTitle(), host.currentVideoCover(), -1);
+                return;
+            }
+        }
         desiredChatId = "";
         if (historyCategory != HISTORY_CATEGORY_CHAT) {
             historyCategory = HISTORY_CATEGORY_CHAT;
@@ -1068,6 +1112,21 @@ class ChatDrawerOverlay extends FrameLayout {
             resetHistoryForCategory();
         }
         setMode(MODE_HISTORY, true);
+    }
+
+    /** Open the video-scoped AI window (4 tabs) bound to [bvid]. */
+    void openVideo(String bvid, String title, String cover, int forcedTab) {
+        if (killed) return;
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty() || videoPanel == null) return;
+        if (engine == null) engine = lazyEngine();
+        if (engine == null) return;
+        videoPanel.bind(id, title == null ? "" : title, cover == null ? "" : cover, forcedTab);
+        setMode(MODE_VIDEO, true);
+    }
+
+    void openVideo(String bvid, String title) {
+        openVideo(bvid, title, "", -1);
     }
 
     void openChat(String chatId) {
@@ -1159,13 +1218,14 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private boolean isExpandedMode(int value) {
-        return value == MODE_HISTORY || value == MODE_CHAT || value == MODE_ASK;
+        return value == MODE_HISTORY || value == MODE_CHAT || value == MODE_ASK || value == MODE_VIDEO;
     }
 
     private int targetHeightFor(int value) {
         if (value == MODE_HISTORY) return historyHeight();
         if (value == MODE_CHAT) return chatHeight();
         if (value == MODE_ASK) return askHeight();
+        if (value == MODE_VIDEO) return chatHeight();
         if (value == MODE_COLLAPSED) return peekHeight();
         return 0;
     }
@@ -1183,12 +1243,14 @@ class ChatDrawerOverlay extends FrameLayout {
         historyPanel.setVisibility(value == MODE_HISTORY ? VISIBLE : GONE);
         chatPanel.setVisibility(value == MODE_CHAT ? VISIBLE : GONE);
         askPanel.setVisibility(value == MODE_ASK ? VISIBLE : GONE);
+        if (videoPanel != null) videoPanel.setVisibility(value == MODE_VIDEO ? VISIBLE : GONE);
     }
 
     private View panelFor(int value) {
         if (value == MODE_HISTORY) return historyPanel;
         if (value == MODE_CHAT) return chatPanel;
         if (value == MODE_ASK) return askPanel;
+        if (value == MODE_VIDEO) return videoPanel;
         return null;
     }
 
@@ -1196,6 +1258,7 @@ class ChatDrawerOverlay extends FrameLayout {
         historyPanel.setAlpha(1f);
         chatPanel.setAlpha(1f);
         askPanel.setAlpha(1f);
+        if (videoPanel != null) videoPanel.setAlpha(1f);
     }
 
     private void cancelPanelAnimator() {
@@ -1217,6 +1280,7 @@ class ChatDrawerOverlay extends FrameLayout {
         historyPanel.setVisibility(historyPanel == next || historyPanel == old ? VISIBLE : GONE);
         chatPanel.setVisibility(chatPanel == next || chatPanel == old ? VISIBLE : GONE);
         askPanel.setVisibility(askPanel == next || askPanel == old ? VISIBLE : GONE);
+        if (videoPanel != null) videoPanel.setVisibility(videoPanel == next || videoPanel == old ? VISIBLE : GONE);
         if (old != null) {
             old.setAlpha(1f);
             old.bringToFront();
@@ -1502,6 +1566,7 @@ class ChatDrawerOverlay extends FrameLayout {
         } else {
             main.removeCallbacks(phaseRunnable);
         }
+        if (nextMode != MODE_VIDEO && videoPanel != null) videoPanel.unbind();
         if (host != null) host.onDrawerModeChanged(nextMode);
     }
 
@@ -1560,6 +1625,7 @@ class ChatDrawerOverlay extends FrameLayout {
             } else if (mode == MODE_HISTORY) applySheetHeight(historyHeight());
             else if (mode == MODE_CHAT) applySheetHeight(chatHeight());
             else if (mode == MODE_ASK) applySheetHeight(askHeight());
+            else if (mode == MODE_VIDEO) applySheetHeight(chatHeight());
         }
     }
 
@@ -1662,6 +1728,13 @@ class ChatDrawerOverlay extends FrameLayout {
                         if (chat == null) continue;
                         sig.append(chat.id).append('|').append(chat.updatedAt).append('|')
                             .append(chat.title).append('|').append(chat.state).append(';');
+                        if (videoOnly) {
+                            JSONObject bundle = chat.sidebarBundle;
+                            sig.append(bundle == null ? "-" : (bundle.optLong("revision", 0L) + ":" + bundle.optString("phase", "")
+                                + ":" + bundle.optString("up_name", "") + ":" + bundle.optString("cover", ""))).append('|')
+                                .append(chat.clipCount).append('|')
+                                .append(chat.steps == null ? 0 : chat.steps.size()).append(';');
+                        }
                     }
                     sig.append('#').append(total);
                     final String nextSig = sig.toString();
@@ -1773,6 +1846,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private final class HistoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         private static final int TYPE_EMPTY = 0;
         private static final int TYPE_ROW = 1;
+        private static final int TYPE_VIDEO_ROW = 2;
 
         @Override
         public int getItemCount() {
@@ -1781,7 +1855,8 @@ class ChatDrawerOverlay extends FrameLayout {
 
         @Override
         public int getItemViewType(int position) {
-            return historyChats.isEmpty() ? TYPE_EMPTY : TYPE_ROW;
+            if (historyChats.isEmpty()) return TYPE_EMPTY;
+            return historyCategory == HISTORY_CATEGORY_VIDEO ? TYPE_VIDEO_ROW : TYPE_ROW;
         }
 
         @Override
@@ -1789,7 +1864,7 @@ class ChatDrawerOverlay extends FrameLayout {
             if (viewType == TYPE_EMPTY) {
                 TextView empty = new TextView(context);
                 empty.setText(historyCategoryLoading ? "加载中…"
-                    : (historyCategory == HISTORY_CATEGORY_VIDEO ? "还没有视频对话" : "还没有对话记录"));
+                    : (historyCategory == HISTORY_CATEGORY_VIDEO ? "还没有视频 AI 记录" : "还没有对话记录"));
                 empty.setTextColor(NativeTheme.secondary(context));
                 empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 empty.setGravity(Gravity.CENTER);
@@ -1798,6 +1873,7 @@ class ChatDrawerOverlay extends FrameLayout {
                 return new RecyclerView.ViewHolder(empty) {
                 };
             }
+            if (viewType == TYPE_VIDEO_ROW) return createVideoRowHolder();
             LinearLayout row = new LinearLayout(context);
             row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(dp(14), dp(11), dp(14), dp(11));
@@ -1842,6 +1918,11 @@ class ChatDrawerOverlay extends FrameLayout {
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (position < 0 || position >= historyChats.size()) return;
+            if (holder instanceof HistoryVideoHolder) {
+                bindVideoRow((HistoryVideoHolder) holder, historyChats.get(position));
+                return;
+            }
             if (!(holder instanceof HistoryHolder)) return;
             HistoryHolder h = (HistoryHolder) holder;
             final AgentModels.Chat chat = historyChats.get(position);
@@ -1884,6 +1965,273 @@ class ChatDrawerOverlay extends FrameLayout {
             this.badge = badge;
             this.subtitle = subtitle;
         }
+    }
+
+    private static final class HistoryVideoHolder extends RecyclerView.ViewHolder {
+        final LinearLayout row;
+        final FrameLayout coverWrap;
+        final ImageView cover;
+        final TextView fallback;
+        final TextView duration;
+        final TextView title;
+        final TextView badge;
+        final TextView subtitle;
+        final TextView overviewChip;
+        final TextView advancedChip;
+        final TextView timelineChip;
+        final TextView askChip;
+
+        HistoryVideoHolder(LinearLayout row, FrameLayout coverWrap, ImageView cover, TextView fallback,
+                           TextView duration, TextView title, TextView badge, TextView subtitle,
+                           TextView overviewChip, TextView advancedChip, TextView timelineChip, TextView askChip) {
+            super(row);
+            this.row = row;
+            this.coverWrap = coverWrap;
+            this.cover = cover;
+            this.fallback = fallback;
+            this.duration = duration;
+            this.title = title;
+            this.badge = badge;
+            this.subtitle = subtitle;
+            this.overviewChip = overviewChip;
+            this.advancedChip = advancedChip;
+            this.timelineChip = timelineChip;
+            this.askChip = askChip;
+        }
+    }
+
+    private RecyclerView.ViewHolder createVideoRowHolder() {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(8), dp(8), dp(8));
+        RecyclerView.LayoutParams rowLp = new RecyclerView.LayoutParams(-1, -2);
+        rowLp.bottomMargin = dp(3);
+        row.setLayoutParams(rowLp);
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        FrameLayout coverWrap = new FrameLayout(context);
+        coverWrap.setBackground(NativeTheme.rounded(isDark() ? 0xFF24262D : 0xFFEDE8DF, dp(10)));
+        coverWrap.setClipToOutline(true);
+        ImageView cover = new ImageView(context);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        coverWrap.addView(cover, new FrameLayout.LayoutParams(-1, -1));
+        TextView fallback = new TextView(context);
+        fallback.setText("AI");
+        fallback.setTextColor(accent());
+        fallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        fallback.setTypeface(NativeTheme.titleTypeface());
+        fallback.setGravity(Gravity.CENTER);
+        coverWrap.addView(fallback, new FrameLayout.LayoutParams(-1, -1));
+        TextView duration = new TextView(context);
+        duration.setTextColor(0xFFFFFFFF);
+        duration.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
+        duration.setTypeface(NativeTheme.numberTypeface());
+        duration.setGravity(Gravity.CENTER);
+        duration.setPadding(dp(4), 0, dp(4), 0);
+        duration.setBackground(NativeTheme.rounded(0x99000000, dp(3)));
+        duration.setVisibility(GONE);
+        FrameLayout.LayoutParams durLp = new FrameLayout.LayoutParams(-2, dp(15), Gravity.BOTTOM | Gravity.RIGHT);
+        durLp.rightMargin = dp(4);
+        durLp.bottomMargin = dp(4);
+        coverWrap.addView(duration, durLp);
+        row.addView(coverWrap, new LinearLayout.LayoutParams(dp(104), dp(58)));
+
+        LinearLayout info = new LinearLayout(context);
+        info.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        infoLp.leftMargin = dp(10);
+        row.addView(info, infoLp);
+
+        LinearLayout titleRow = new LinearLayout(context);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(context);
+        title.setTextColor(NativeTheme.foreground(context));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.3f);
+        title.setTypeface(NativeTheme.titleTypeface());
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setLineSpacing(dp(1.2f), 1.05f);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView badge = new TextView(context);
+        badge.setText("当前视频");
+        badge.setTextColor(accent());
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
+        badge.setTypeface(NativeTheme.titleTypeface());
+        badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        badge.setBackground(NativeTheme.rounded(isDark() ? SOFT_DARK : 0xFFE1E8FF, dp(9)));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
+        badgeLp.leftMargin = dp(6);
+        titleRow.addView(badge, badgeLp);
+        info.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView subtitle = new TextView(context);
+        subtitle.setTextColor(NativeTheme.secondary(context));
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
+        subtitle.setSingleLine(true);
+        subtitle.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
+        subLp.topMargin = dp(2);
+        info.addView(subtitle, subLp);
+
+        LinearLayout chips = new LinearLayout(context);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams chipsLp = new LinearLayout.LayoutParams(-1, -2);
+        chipsLp.topMargin = dp(6);
+        info.addView(chips, chipsLp);
+        TextView overviewChip = videoChip("速览");
+        TextView advancedChip = videoChip("进阶");
+        TextView timelineChip = videoChip("时间轴");
+        TextView askChip = videoChip("问话");
+        chips.addView(overviewChip, chipLp());
+        chips.addView(advancedChip, chipLp());
+        chips.addView(timelineChip, chipLp());
+        chips.addView(askChip, chipLp());
+        return new HistoryVideoHolder(row, coverWrap, cover, fallback, duration, title, badge, subtitle,
+            overviewChip, advancedChip, timelineChip, askChip);
+    }
+
+    private TextView videoChip(String label) {
+        TextView chip = new TextView(context);
+        chip.setText(label);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.3f);
+        chip.setTypeface(NativeTheme.titleTypeface());
+        chip.setGravity(Gravity.CENTER);
+        chip.setSingleLine(true);
+        chip.setPadding(dp(6), 0, dp(6), 0);
+        return chip;
+    }
+
+    private LinearLayout.LayoutParams chipLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(19));
+        lp.rightMargin = dp(4);
+        return lp;
+    }
+
+    private void styleVideoChip(TextView chip, boolean on, String text) {
+        if (chip == null) return;
+        if (text != null) chip.setText(text);
+        if (on) {
+            chip.setBackground(NativeTheme.rounded(isDark() ? SOFT_DARK : 0xFFE8ECFF, dp(10)));
+            chip.setTextColor(accent());
+        } else {
+            chip.setBackground(NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0A111827, dp(10)));
+            chip.setTextColor(NativeTheme.tertiary(context));
+        }
+    }
+
+    private void bindVideoRow(HistoryVideoHolder h, AgentModels.Chat chat) {
+        if (h == null || chat == null) return;
+        JSONObject bundle = chat.sidebarBundle;
+        String currentVideo = host == null ? "" : host.currentVideoBvid();
+        String bvid = chat.openedBvid != null && !chat.openedBvid.trim().isEmpty()
+            ? chat.openedBvid.trim() : SidebarAiService.bvidFromChatId(chat.id);
+        boolean isCurrentVideo = !currentVideo.isEmpty()
+            && (currentVideo.equals(bvid) || SidebarAiService.chatIdFor(currentVideo).equals(chat.id));
+        boolean active = isCurrentVideo || chat.id.equals(dbChatId == null ? "" : dbChatId);
+        GradientDrawable bg = NativeTheme.rounded(active ? (isDark() ? 0x334C9BFF : 0xFFEEF2FF) : 0, dp(15));
+        if (active && !isDark()) bg.setStroke(Math.max(1, dp(0.7f)), 0x292F5BEA);
+        h.row.setBackground(bg);
+        String title = conversationTitle(chat);
+        h.title.setText(title);
+        h.badge.setVisibility(isCurrentVideo ? VISIBLE : GONE);
+
+        String coverUrl = bundle == null ? "" : bundle.optString("cover", "");
+        coverUrl = coverUrl == null ? "" : coverUrl.trim();
+        if (coverUrl.isEmpty()) {
+            Glide.with(context).clear(h.cover);
+            h.cover.setVisibility(GONE);
+            h.fallback.setVisibility(VISIBLE);
+        } else {
+            h.cover.setVisibility(VISIBLE);
+            h.fallback.setVisibility(GONE);
+            Glide.with(context).load(coverUrl).centerCrop().into(h.cover);
+        }
+        double dur = bundle == null ? 0.0 : bundle.optDouble("duration_s", 0.0);
+        if (dur > 0.5) {
+            h.duration.setVisibility(VISIBLE);
+            h.duration.setText(SidebarAiService.mmss((long) Math.round(dur)));
+        } else {
+            h.duration.setVisibility(GONE);
+        }
+
+        String up = bundle == null ? "" : bundle.optString("up_name", "").trim();
+        String phase = bundle == null ? "" : bundle.optString("phase", "").trim();
+        boolean analyzing = "draft".equals(phase) || "enriching".equals(phase);
+        boolean hasOverview = (bundle != null && bundle.optJSONArray("overview") != null && bundle.optJSONArray("overview").length() > 0)
+            || hasStepText(chat, "side-overview") || hasStepText(chat, "side-draft");
+        boolean hasClips = (bundle != null && ((bundle.optJSONArray("clips") != null && bundle.optJSONArray("clips").length() > 0)
+            || (bundle.optJSONArray("highlights") != null && bundle.optJSONArray("highlights").length() > 0)))
+            || chat.clipCount > 0;
+        boolean hasInsights = bundle != null && hasInsightSections(bundle.optJSONObject("insights"));
+        boolean hasAdvanced = hasClips || hasInsights || "ready".equals(phase);
+        int asks = countAskSteps(chat);
+
+        String time = relativeTime(chat.updatedAt);
+        StringBuilder sub = new StringBuilder();
+        if (!up.isEmpty()) sub.append(up);
+        if (!time.isEmpty()) {
+            if (sub.length() > 0) sub.append(" · ");
+            sub.append(time);
+        }
+        if (analyzing) {
+            if (sub.length() > 0) sub.append(" · ");
+            sub.append("AI 分析中…");
+        }
+        h.subtitle.setText(sub.toString());
+        h.subtitle.setTextColor(analyzing ? accent() : NativeTheme.secondary(context));
+
+        styleVideoChip(h.overviewChip, hasOverview, "速览");
+        styleVideoChip(h.advancedChip, hasAdvanced || analyzing, "进阶");
+        styleVideoChip(h.timelineChip, hasClips, "时间轴");
+        styleVideoChip(h.askChip, asks > 0, asks > 0 ? "问话 " + asks : "问话");
+
+        final String finalBvid = bvid;
+        final String finalTitle = title;
+        final String finalCover = coverUrl;
+        h.row.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                openVideo(finalBvid, finalTitle, finalCover, -1);
+            }
+        });
+    }
+
+    private static boolean hasStepText(AgentModels.Chat chat, String id) {
+        if (chat == null || chat.steps == null || id == null) return false;
+        for (int i = 0; i < chat.steps.size(); i += 1) {
+            AgentModels.Step s = chat.steps.get(i);
+            if (s == null || !id.equals(s.id)) continue;
+            String text = s.thinking != null && !s.thinking.trim().isEmpty() ? s.thinking : s.detail;
+            if (text != null && !text.trim().isEmpty()) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasInsightSections(JSONObject insights) {
+        if (insights == null) return false;
+        JSONArray sections = insights.optJSONArray("sections");
+        if (sections == null) return false;
+        for (int i = 0; i < sections.length(); i += 1) {
+            JSONObject sec = sections.optJSONObject(i);
+            if (sec == null) continue;
+            JSONArray items = sec.optJSONArray("items");
+            if (items != null && items.length() > 0) return true;
+        }
+        return false;
+    }
+
+    private static int countAskSteps(AgentModels.Chat chat) {
+        if (chat == null || chat.steps == null) return 0;
+        int count = 0;
+        for (int i = 0; i < chat.steps.size(); i += 1) {
+            AgentModels.Step s = chat.steps.get(i);
+            if (s != null && "user".equals(s.kind) && s.id != null && s.id.startsWith("side-user-")) count += 1;
+        }
+        return count;
     }
 
     private String conversationTitle(AgentModels.Chat chat) {
@@ -1932,6 +2280,18 @@ class ChatDrawerOverlay extends FrameLayout {
     private void selectedConversation(String chatId) {
         if (engine == null) engine = lazyEngine();
         if (engine == null) return;
+        if (isSidebarChat(chatId) && !chatId.endsWith("-initial")) {
+            AgentModels.Chat meta = engine.storeRef() == null ? null : engine.storeRef().get(chatId);
+            String bvid = meta != null && meta.openedBvid != null && !meta.openedBvid.trim().isEmpty()
+                ? meta.openedBvid.trim() : SidebarAiService.bvidFromChatId(chatId);
+            if (!bvid.isEmpty()) {
+                String title = meta != null && meta.openedTitle != null ? meta.openedTitle : "";
+                String cover = meta != null && meta.sidebarBundle != null
+                    ? meta.sidebarBundle.optString("cover", "") : "";
+                openVideo(bvid, title, cover, -1);
+                return;
+            }
+        }
         if (engine.isBusy()) {
             Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
             return;
@@ -2575,7 +2935,7 @@ class ChatDrawerOverlay extends FrameLayout {
                         dbMetaSig = "";
                         pollHasResult = false;
                         engine.focusSidebarChat(chatId);
-                        setMode(MODE_CHAT, true);
+                        openVideo(bvid, askTitle, "", VideoAiPanel.TAB_ASK);
                     }
                 });
             }
@@ -2667,6 +3027,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (this.sheetAnimator != null) this.sheetAnimator.cancel();
         if (this.panelAnimator != null) this.panelAnimator.cancel();
         if (this.peekSwapAnimator != null) this.peekSwapAnimator.cancel();
+        if (this.videoPanel != null) this.videoPanel.destroy();
         setBlurPausedForDrawer(false);
         pollPool.shutdownNow();
         actionPool.shutdownNow();
@@ -2677,9 +3038,12 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private int titlebarBottom() {
         View panel = panelFor(mode);
-        View head = mode == MODE_HISTORY ? historyHeader : (mode == MODE_CHAT ? chatHeader : (mode == MODE_ASK ? askHeader : null));
+        View head = mode == MODE_HISTORY ? historyHeader
+            : (mode == MODE_CHAT ? chatHeader
+            : (mode == MODE_ASK ? askHeader : (mode == MODE_VIDEO && videoPanel != null ? videoPanel.dragHeader() : null)));
         if (panel == null || head == null || head.getBottom() <= 0) return dp(78f);
-        return Math.max(dp(52f), panelHost.getTop() + panel.getTop() + head.getBottom());
+        int panelTop = panel == videoPanel ? 0 : panel.getTop();
+        return Math.max(dp(52f), panelHost.getTop() + panelTop + head.getBottom());
     }
 
     private final class DrawerSheet extends LinearLayout {

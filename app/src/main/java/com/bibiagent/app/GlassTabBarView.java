@@ -236,7 +236,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
 
     void setExpanded(boolean expanded, boolean animate) {
         if (expanded) {
-            if (getMode() != MODE_HISTORY && getMode() != MODE_CHAT) openHistory();
+            if (getMode() != MODE_HISTORY && getMode() != MODE_CHAT && getMode() != MODE_VIDEO) openHistory();
         } else if (isExpanded()) {
             closeDrawer();
         }

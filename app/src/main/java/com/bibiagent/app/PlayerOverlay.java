@@ -1120,10 +1120,12 @@ final class PlayerOverlay extends FrameLayout {
         ChatDrawerOverlay.Host drawerHost = new ChatDrawerOverlay.Host() {
             @Override
             public void onDrawerModeChanged(int mode) {
-                if (mode == ChatDrawerOverlay.MODE_HISTORY || mode == ChatDrawerOverlay.MODE_CHAT || mode == ChatDrawerOverlay.MODE_ASK) {
+                if (mode == ChatDrawerOverlay.MODE_HISTORY || mode == ChatDrawerOverlay.MODE_CHAT
+                    || mode == ChatDrawerOverlay.MODE_ASK || mode == ChatDrawerOverlay.MODE_VIDEO) {
                     hideControls();
                     hideArHint();
-                    if (mode == ChatDrawerOverlay.MODE_CHAT && PlayerOverlay.this.askDrawerActive) {
+                    if ((mode == ChatDrawerOverlay.MODE_CHAT || mode == ChatDrawerOverlay.MODE_VIDEO)
+                        && PlayerOverlay.this.askDrawerActive) {
                         PlayerOverlay.this.arSubmitted = true;
                         PlayerOverlay.this.askDrawerActive = false;
                     }
@@ -1155,6 +1157,35 @@ final class PlayerOverlay extends FrameLayout {
             public String currentVideoBvid() {
                 return PlayerOverlay.this.item == null || PlayerOverlay.this.item.bvid == null ? "" : PlayerOverlay.this.item.bvid;
             }
+
+            @Override
+            public String currentVideoTitle() {
+                return PlayerOverlay.this.item == null || PlayerOverlay.this.item.title == null ? "" : PlayerOverlay.this.item.title;
+            }
+
+            @Override
+            public String currentVideoCover() {
+                return PlayerOverlay.this.item == null || PlayerOverlay.this.item.pic == null ? "" : PlayerOverlay.this.item.pic;
+            }
+
+            @Override
+            public void seekVideo(String bvid, double seconds) {
+                if (PlayerOverlay.this.item == null || PlayerOverlay.this.item.bvid == null || bvid == null
+                    || !bvid.equals(PlayerOverlay.this.item.bvid)) {
+                    return;
+                }
+                long target = Math.max(0L, Math.round(seconds * 1000.0));
+                if (PlayerOverlay.this.durationMs > 0 && target > PlayerOverlay.this.durationMs) {
+                    target = PlayerOverlay.this.durationMs;
+                }
+                PlayerOverlay.this.engine.seekTo(target);
+                PlayerOverlay.this.danmaku.seekTo(target);
+                PlayerOverlay.this.aiPositionMs = target;
+                if (PlayerOverlay.this.aiView != null) {
+                    PlayerOverlay.this.aiView.updatePlayback(target, PlayerOverlay.this.durationMs,
+                        PlayerOverlay.this.engine.isPlaying());
+                }
+            }
         };
         Context context = getContext();
         if (context instanceof MainActivity) {
@@ -1182,6 +1213,7 @@ final class PlayerOverlay extends FrameLayout {
         this.sharedDrawer = false;
         ChatDrawerOverlay drawer = this.chatDrawer;
         this.chatDrawer = null;
+        if (drawer.isExpanded()) drawer.closeDrawer();
         drawer.setHost(null);
         if (restoreHome && drawer instanceof GlassTabBarView) {
             ((GlassTabBarView) drawer).detachPlayerPeek();
@@ -4768,7 +4800,8 @@ final class PlayerOverlay extends FrameLayout {
         }
         if (this.chatDrawer != null) {
             int drawerMode = this.chatDrawer.getMode();
-            if (drawerMode == ChatDrawerOverlay.MODE_HISTORY || drawerMode == ChatDrawerOverlay.MODE_CHAT || drawerMode == ChatDrawerOverlay.MODE_ASK) {
+            if (drawerMode == ChatDrawerOverlay.MODE_HISTORY || drawerMode == ChatDrawerOverlay.MODE_CHAT
+                || drawerMode == ChatDrawerOverlay.MODE_ASK || drawerMode == ChatDrawerOverlay.MODE_VIDEO) {
                 return false;
             }
             if (drawerMode == ChatDrawerOverlay.MODE_COLLAPSED && !this.portraitFullscreen && !this.landscapeStage
