@@ -877,7 +877,7 @@ final class MessagesView extends FrameLayout {
         composerRow.setOrientation(0);
         composerRow.setGravity(16);
         int side = NativeTheme.dp(this.context, 12.0f);
-        composerRow.setPadding(side, NativeTheme.dp(this.context, 8.0f), side, NativeTheme.dp(this.context, 8.0f) + navBar());
+        composerRow.setPadding(side, NativeTheme.dp(this.context, 8.0f), side, NativeTheme.dp(this.context, 110.0f) + navBar());
         chat.addView(composerRow, new LinearLayout.LayoutParams(-1, -2));
 
         this.composer = new EditText(this.context);

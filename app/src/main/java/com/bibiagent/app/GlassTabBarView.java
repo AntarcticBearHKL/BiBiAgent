@@ -46,11 +46,13 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     private boolean forcedDark;
     private boolean playerPeekActive;
     private LinearLayout row;
+    private String rowSignature = "";
 
     GlassTabBarView(Context context) {
         super(context);
         this.context = context;
         this.row = buildRow();
+        this.rowSignature = currentRowSignature();
         setPeekView(this.row);
     }
 
@@ -80,9 +82,24 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         rebuild(true);
     }
 
+    private String currentRowSignature() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("v1|").append(selectedId == null ? "" : selectedId)
+            .append('|').append(NativeTheme.isDark(context) ? '1' : '0');
+        String[] compact = compactIds();
+        for (int i = 0; i < compact.length; i += 1) {
+            int idx = Math.max(0, indexOf(compact[i]));
+            sb.append('|').append(compact[i]).append(':').append(titles[idx]).append(':').append(icons[idx]);
+        }
+        return sb.toString();
+    }
+
     private void rebuild(boolean animate) {
+        String sig = currentRowSignature();
+        if (sig.equals(this.rowSignature) && this.row != null && currentPeekView() == this.row) return;
         LinearLayout next = buildRow();
         this.row = next;
+        this.rowSignature = sig;
         if (playerPeekActive) return;
         setPeekView(next, animate && getWidth() > 0);
     }
@@ -290,6 +307,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         if (isExpanded()) setMode(MODE_COLLAPSED, false);
         LinearLayout next = buildRow();
         this.row = next;
+        this.rowSignature = currentRowSignature();
         if (getMode() == MODE_HIDDEN) {
             setPeekView(next, false);
             syncPeekAfterViewSwap(true);

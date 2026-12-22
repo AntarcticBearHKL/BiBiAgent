@@ -163,7 +163,7 @@ final class MyView extends FrameLayout {
         this.tourAccountBar = linearLayout2;
         linearLayout2.setOrientation(0);
         linearLayout2.setGravity(16);
-        linearLayout2.setPadding(NativeTheme.dp(context, 18.0f), NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 18.0f), bottomInset() + NativeTheme.dp(context, 12.0f));
+        linearLayout2.setPadding(NativeTheme.dp(context, 18.0f), NativeTheme.dp(context, 12.0f), NativeTheme.dp(context, 18.0f), bottomInset() + NativeTheme.dp(context, 108.0f));
         linearLayout2.setBackgroundColor(NativeTheme.background(context));
         linearLayout.addView(linearLayout2, new LinearLayout.LayoutParams(-1, -2));
         this.avatar.setBackground(NativeTheme.circle(-15461356));

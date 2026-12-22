@@ -669,6 +669,10 @@ class ChatDrawerOverlay extends FrameLayout {
         return peekView != null ? peekView : sheet;
     }
 
+    View currentPeekView() {
+        return peekView;
+    }
+
     void setPeekAllowed(boolean allowed) {
         setPeekAllowed(allowed, true);
     }
@@ -1498,60 +1502,93 @@ class ChatDrawerOverlay extends FrameLayout {
             scrim.setVisibility(expanded ? VISIBLE : GONE);
             updateShadowForSheet();
             setBlurPausedForDrawer(expanded);
-        } else if (nextMode == MODE_HIDDEN
-            || (nextMode == MODE_COLLAPSED && previous != MODE_HIDDEN && previous != MODE_COLLAPSED)) {
-            // Slide the current expanded sheet down, then settle on the peek/hidden state.
+        } else if (nextMode == MODE_HIDDEN) {
+            // Fullscreen video: slide the expanded sheet completely away.
             applyModePanels(previous);
             final int slideHeight = Math.max(oldHeight, target);
             applySheetHeight(slideHeight);
             sheet.setVisibility(VISIBLE);
             sheet.setAlpha(1f);
             float startY = Math.max(0f, sheet.getTranslationY());
-            if (previous != MODE_COLLAPSED) {
-                scrim.setVisibility(VISIBLE);
-                scrim.setAlpha(scrimAlpha);
-            }
+            scrim.setVisibility(VISIBLE);
+            scrim.setAlpha(scrimAlpha);
             float closeFraction = (slideHeight - startY) / Math.max(1f, slideHeight);
             animateSheetY(startY, slideHeight, scrimAlpha, 0f,
                 DrawerMotion.durationFor(false, closeFraction), new Runnable() {
                 @Override
                 public void run() {
-                    if (mode == MODE_COLLAPSED) {
-                        applyModePanels(MODE_COLLAPSED);
-                        int finalHeight = targetHeightFor(MODE_COLLAPSED);
-                        applySheetHeight(finalHeight);
-                        scrimAlpha = 0f;
-                        scrim.setAlpha(0f);
-                        scrim.setVisibility(GONE);
-                        final float peek = Math.max(1f, finalHeight);
-                        sheet.setTranslationY(peek);
-                        sheet.setAlpha(1f);
-                        sheet.setVisibility(VISIBLE);
-                        updateShadowForSheet();
-                        animateSheetY(peek, 0f, 0f, 0f, DrawerMotion.settleDuration(0.7f), new Runnable() {
-                            @Override
-                            public void run() {
-                                sheet.setTranslationY(0f);
-                                sheet.setAlpha(1f);
-                                scrimAlpha = 0f;
-                                scrim.setAlpha(0f);
-                                scrim.setVisibility(GONE);
-                                updateShadowForSheet();
-                            }
-                        });
-                    } else {
-                        applyModePanels(MODE_HIDDEN);
-                        applySheetHeight(0);
-                        sheet.setTranslationY(0f);
-                        sheet.setAlpha(1f);
-                        sheet.setVisibility(GONE);
-                        scrimAlpha = 0f;
-                        scrim.setAlpha(0f);
-                        scrim.setVisibility(GONE);
-                        updateShadowForSheet();
-                    }
+                    applyModePanels(MODE_HIDDEN);
+                    applySheetHeight(0);
+                    sheet.setTranslationY(0f);
+                    sheet.setAlpha(1f);
+                    sheet.setVisibility(GONE);
+                    scrimAlpha = 0f;
+                    scrim.setAlpha(0f);
+                    scrim.setVisibility(GONE);
+                    updateShadowForSheet();
                 }
             });
+        } else if (nextMode == MODE_COLLAPSED && previous != MODE_HIDDEN && previous != MODE_COLLAPSED) {
+            // Collapse in place: shrink the sheet back to the resident peek instead of
+            // sliding it off-screen and popping the peek up again.
+            applyModePanels(previous);
+            final float startHeight = Math.max(1f, oldHeight);
+            final float endHeight = Math.max(1f, target);
+            final float startY = Math.max(0f, sheet.getTranslationY());
+            final float startAlpha = scrimAlpha;
+            sheet.setVisibility(VISIBLE);
+            sheet.setAlpha(1f);
+            scrim.setVisibility(VISIBLE);
+            scrim.setAlpha(startAlpha);
+            if (sheet.getWidth() > 0) sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            setBlurPausedForDrawer(true);
+            float closeFraction = Math.max(0f, Math.min(1f, (startHeight - startY) / startHeight));
+            ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+            animator.setDuration(Math.max(80L, DrawerMotion.durationFor(false, closeFraction)));
+            animator.setInterpolator(DrawerMotion.easeOut());
+            animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    float t = ((Float) animation.getAnimatedValue()).floatValue();
+                    int h = Math.round(startHeight + (endHeight - startHeight) * t);
+                    applySheetHeight(h);
+                    sheet.setTranslationY(startY * (1f - t));
+                    float alpha = startAlpha * (1f - t);
+                    scrimAlpha = alpha;
+                    if (alpha > 0.001f && scrim.getVisibility() != VISIBLE) scrim.setVisibility(VISIBLE);
+                    scrim.setAlpha(alpha);
+                    updateShadowForSheet();
+                }
+            });
+            animator.addListener(new AnimatorListenerAdapter() {
+                private boolean cancelled;
+
+                @Override
+                public void onAnimationCancel(Animator animation) {
+                    cancelled = true;
+                }
+
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (sheetAnimator == animation) {
+                        sheetAnimator = null;
+                        sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+                        if (!isExpandedMode(mode)) setBlurPausedForDrawer(false);
+                    }
+                    if (cancelled || mode != MODE_COLLAPSED) return;
+                    applyModePanels(MODE_COLLAPSED);
+                    applySheetHeight(targetHeightFor(MODE_COLLAPSED));
+                    sheet.setTranslationY(0f);
+                    sheet.setAlpha(1f);
+                    sheet.setVisibility(VISIBLE);
+                    scrimAlpha = 0f;
+                    scrim.setAlpha(0f);
+                    scrim.setVisibility(GONE);
+                    updateShadowForSheet();
+                }
+            });
+            sheetAnimator = animator;
+            animator.start();
         } else {
             // Opening or switching expanded modes: lay out the new panel at its full height,
             // start it translated below so the sheet slides up cleanly from the previous height.

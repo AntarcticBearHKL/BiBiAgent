@@ -264,8 +264,8 @@ final class SearchView extends FrameLayout {
         FrameLayout.LayoutParams tintParams = (FrameLayout.LayoutParams) this.headerTint.getLayoutParams();
         tintParams.height = headerHeight;
         this.headerTint.setLayoutParams(tintParams);
-        this.list.setPadding(NativeTheme.dp(this.context, 10.0f), headerHeight, NativeTheme.dp(this.context, 10.0f), NativeTheme.dp(this.context, 24.0f));
-        this.suggestionList.setPadding(0, headerHeight, 0, NativeTheme.dp(this.context, 24.0f));
+        this.list.setPadding(NativeTheme.dp(this.context, 10.0f), headerHeight, NativeTheme.dp(this.context, 10.0f), NativeTheme.dp(this.context, 108.0f));
+        this.suggestionList.setPadding(0, headerHeight, 0, NativeTheme.dp(this.context, 108.0f));
     }
 
     void focus() {

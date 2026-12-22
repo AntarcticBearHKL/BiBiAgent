@@ -206,7 +206,7 @@ final class ModuleView extends FrameLayout {
         listParams.topMargin = 0;
         this.list.setClipToPadding(false);
         int historySide = isHistoryStyle() ? NativeTheme.dp(context, 10.0f) : 0;
-        int historyBottom = isHistoryStyle() ? NativeTheme.dp(context, 24.0f) : (embedded ? NativeTheme.dp(context, 96.0f) : 0);
+        int historyBottom = NativeTheme.dp(context, 108.0f);
         this.list.setPadding(historySide, headerHeight, historySide, historyBottom);
         FrameLayout contentHost = new FrameLayout(context);
         contentHost.setBackgroundColor(NativeTheme.background(context));

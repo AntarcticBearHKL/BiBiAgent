@@ -425,7 +425,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                         || MainActivity.this.tabBar == null) {
                     return;
                 }
-                MainActivity.this.tabBar.setHidden(MainActivity.this.toolbarHidden || MainActivity.this.hasModuleOverlay(), false);
+                MainActivity.this.showPersistentDrawer();
                 root.postDelayed(new Runnable() {
                     @Override // java.lang.Runnable
                     public void run() {
@@ -470,6 +470,17 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return this.tabBar;
     }
 
+    /** The bottom drawer stays resident on every non-fullscreen-video surface. */
+    private void showPersistentDrawer() {
+        if (this.tabBar == null || this.root == null) {
+            return;
+        }
+        this.tabBar.setHidden(false, false);
+        if (this.tabBar.getParent() == this.root) {
+            this.root.bringChildToFront(this.tabBar);
+        }
+    }
+
     private void openAgentView() {
         if (this.loginGateView != null || this.root == null) {
             return;
@@ -483,7 +494,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             return;
         }
         this.tabBar.selectId(this.currentEntryId, false);
-        this.tabBar.setHidden(false, false);
+        this.showPersistentDrawer();
         this.tabBar.openHistory();
     }
 
@@ -496,9 +507,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.fish.setVisibility(View.GONE);
         if (this.tabBar != null) {
             this.tabBar.selectId(this.currentEntryId, false);
-            boolean hidden = this.toolbarHidden || this.hasModuleOverlay() || this.overlay != null
-                || this.playerOpening || this.myView != null || this.messagesView != null || this.moduleView != null;
-            this.tabBar.setHidden(hidden, false);
+            this.showPersistentDrawer();
         }
         if (this.feed != null && this.currentView == this.feed && this.overlay == null
             && this.myView == null && !hasModuleOverlay()) {
@@ -523,9 +532,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (index == 0 && this.feed != null) {
             this.feed.resetToolbarHidden();
         }
-        if (this.overlay == null && this.myView == null && !hasModuleOverlay()) {
-            this.tabBar.setHidden(false, false);
-        }
+        this.showPersistentDrawer();
         switch (index) {
             case 0:
                 if (this.feed == null) {
@@ -832,7 +839,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.searchVisible) {
             return;
         }
-        this.tabBar.setHidden(false, true);
+        this.showPersistentDrawer();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -906,7 +913,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         } else if (this.feed != null) {
             this.toolbarHidden = this.feed.isToolbarHidden();
         }
-        this.tabBar.setHidden(visible || this.toolbarHidden || this.overlay != null || this.playerOpening, true);
+        this.showPersistentDrawer();
         refreshSystemEdgeGestures();
     }
 
@@ -1099,14 +1106,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.feed != null && this.currentView == this.feed && !agentVisible && !hasModuleOverlay()) {
             this.toolbarHidden = this.feed.isToolbarHidden();
         }
-        if (agentVisible) {
-            this.tabBar.setHidden(true, false);
-        } else if (hasModuleOverlay()) {
-            this.tabBar.setHidden(true, false);
-        } else {
-            this.tabBar.setHidden(this.toolbarHidden
-                || (this.feed != null && this.currentView == this.feed && this.feed.isSearchOpen()), false);
-        }
+        this.showPersistentDrawer();
         if (!agentVisible && this.feed != null && this.currentView == this.feed && !restoringProfile) {
             this.feed.onResumeFeed();
         }
@@ -1493,7 +1493,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         view.animate().translationX(0.0f).setDuration(240L).start();
         refreshPageOrientation();
-        this.tabBar.setHidden(true, true);
+        this.showPersistentDrawer();
         refreshSystemEdgeGestures();
         if (this.feed != null) {
             this.feed.onPauseFeed();
@@ -1521,9 +1521,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     public /* synthetic */ void lambda$closeMyView$20(MyView view) {
         this.root.removeView(view);
         view.destroy();
-        if (!hasModuleOverlay()) {
-            this.tabBar.setHidden(this.toolbarHidden, false);
-        }
+        this.showPersistentDrawer();
         if (this.feed != null && this.currentView == this.feed) {
             this.feed.onResumeFeed();
         }
@@ -1575,7 +1573,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.moduleView = view;
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         refreshPageOrientation();
-        this.tabBar.setHidden(true, true);
+        this.showPersistentDrawer();
         refreshSystemEdgeGestures();
         if (this.feed != null) {
             this.feed.onPauseFeed();
@@ -1593,9 +1591,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.moduleView = null;
         this.root.removeView(view);
         view.destroy();
-        if (this.myView == null) {
-            this.tabBar.setHidden(this.toolbarHidden, false);
-        }
+        this.showPersistentDrawer();
         refreshSystemEdgeGestures();
         refreshHomeStatusBar();
         refreshPageOrientation();
@@ -1645,7 +1641,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         this.root.bringChildToFront(view);
         refreshPageOrientation();
-        this.tabBar.setHidden(true, true);
+        this.showPersistentDrawer();
         refreshSystemEdgeGestures();
         if (this.feed != null) {
             this.feed.onPauseFeed();
@@ -1664,9 +1660,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.messagesView = null;
         this.root.removeView(view);
         view.destroy();
-        if (this.myView == null && this.moduleView == null) {
-            this.tabBar.setHidden(this.toolbarHidden, false);
-        }
+        this.showPersistentDrawer();
         refreshSystemEdgeGestures();
         refreshHomeStatusBar();
         if (this.feed != null && this.currentView == this.feed) {
@@ -2480,7 +2474,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         buildShell();
         this.currentEntryId = entry;
-        this.tabBar.setHidden(false, false);
+        this.showPersistentDrawer();
         selectEntry(entry);
     }
 
