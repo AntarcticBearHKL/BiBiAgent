@@ -44,7 +44,6 @@ final class FeedView extends FrameLayout {
     static final int REFRESH_COLD = 0;
     static final int REFRESH_AUTO_BACK = 1;
     static final int REFRESH_TAB = 5;
-    static final int REFRESH_PULL = 6;
     static final int REFRESH_SETTINGS = 12;
     private final CardAdapter adapter;
     private final BiliApi api;
@@ -378,10 +377,6 @@ final class FeedView extends FrameLayout {
     /* JADX INFO: renamed from: com.bibiagent.app.FeedView$1, reason: invalid class name */
     class AnonymousClass1 extends RecyclerView {
         private VelocityTracker touchTracker;
-        private float pullStartX;
-        private float pullStartY;
-        private boolean pullTracking;
-        private boolean pullReady;
         final /* synthetic */ Context val$context;
 
         /* JADX WARN: 'super' call moved to the top of the method (can break code semantics) */
@@ -390,49 +385,8 @@ final class FeedView extends FrameLayout {
             this.val$context = context2;
         }
 
-        private void trackPullToRefresh(MotionEvent event) {
-            int action = event.getActionMasked();
-            if (FeedView.this.immersiveMode || FeedView.this.searchOpen) {
-                this.pullTracking = false;
-                this.pullReady = false;
-                return;
-            }
-            float slop = FeedView.this.frictionlessSlop;
-            if (action == MotionEvent.ACTION_DOWN) {
-                this.pullTracking = !FeedView.this.list.canScrollVertically(-1);
-                this.pullReady = false;
-                this.pullStartX = event.getX();
-                this.pullStartY = event.getY();
-            } else if (action == MotionEvent.ACTION_MOVE && this.pullTracking) {
-                float dy = event.getY() - this.pullStartY;
-                float dx = event.getX() - this.pullStartX;
-                if (FeedView.this.list.canScrollVertically(-1) || dy < -slop) {
-                    this.pullTracking = false;
-                    this.pullReady = false;
-                } else if (dy > slop && dy > Math.abs(dx) * 1.2f) {
-                    this.pullReady = true;
-                }
-            } else if (action == MotionEvent.ACTION_UP) {
-                if (this.pullTracking && this.pullReady) {
-                    float dy = event.getY() - this.pullStartY;
-                    float dx = event.getX() - this.pullStartX;
-                    if (dy > NativeTheme.dp(FeedView.this.context, 110.0f)
-                            && dy > Math.abs(dx) * 1.2f
-                            && !FeedView.this.list.canScrollVertically(-1)) {
-                        FeedView.this.refreshFromPull();
-                    }
-                }
-                this.pullTracking = false;
-                this.pullReady = false;
-            } else if (action == MotionEvent.ACTION_CANCEL) {
-                this.pullTracking = false;
-                this.pullReady = false;
-            }
-        }
-
         @Override // android.view.ViewGroup, android.view.View
         public boolean dispatchTouchEvent(MotionEvent event) {
-            trackPullToRefresh(event);
             if (event.getActionMasked() == 0) {
                 FeedView.this.touching = true;
                 FeedView.this.suppressCardTapForTouch = FeedView.this.isFeedMoving();
@@ -764,7 +718,7 @@ final class FeedView extends FrameLayout {
                     boolean resumeExisting = this.loadAppStarted && this.loadQuery.app
                         && this.loadQuery.appCursor != null && !this.loadQuery.appCursor.isEmpty();
                     q.appCursor = resumeExisting ? this.loadQuery.appCursor : "0";
-                    q.appFlush = resumeExisting ? (reason > 0 ? reason : REFRESH_PULL) : REFRESH_COLD;
+                    q.appFlush = resumeExisting ? (reason > 0 ? reason : REFRESH_TAB) : REFRESH_COLD;
                     q.appPull = true;
                     this.loadAppStarted = true;
                 } else {
@@ -1863,7 +1817,7 @@ final class FeedView extends FrameLayout {
                 && this.gridQuery.appCursor != null && !this.gridQuery.appCursor.isEmpty();
             appCold = !resumeExisting;
             q.appCursor = resumeExisting ? this.gridQuery.appCursor : "0";
-            q.appFlush = resumeExisting ? (reason > 0 ? reason : REFRESH_PULL) : REFRESH_COLD;
+            q.appFlush = resumeExisting ? (reason > 0 ? reason : REFRESH_TAB) : REFRESH_COLD;
             q.appPull = true;
             this.gridAppStarted = true;
         } else {
@@ -2272,14 +2226,6 @@ final class FeedView extends FrameLayout {
     void refreshFromTabClick() {
         Toast.makeText(this.context, "正在刷新推荐…", Toast.LENGTH_SHORT).show();
         refreshHomeFeed(REFRESH_TAB);
-    }
-
-    private void refreshFromPull() {
-        if (this.immersiveMode) {
-            return;
-        }
-        Toast.makeText(this.context, "正在刷新推荐…", Toast.LENGTH_SHORT).show();
-        refreshHomeFeed(REFRESH_PULL);
     }
 
     void onActivityPaused() {
