@@ -325,8 +325,16 @@ final class AgentEngine {
         return store.chatsPage(offset, limit);
     }
 
+    List<AgentModels.Chat> listChatsPage(int offset, int limit, boolean videoOnly) {
+        return store.chatsPage(offset, limit, videoOnly);
+    }
+
     int chatCount() {
         return store.chatCount();
+    }
+
+    int chatCount(boolean videoOnly) {
+        return store.chatCount(videoOnly);
     }
 
     static int messageCount(AgentModels.Chat chat) {

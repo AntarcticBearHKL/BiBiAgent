@@ -458,15 +458,40 @@ final class AgentStore {
         return chats.size();
     }
 
+    synchronized int chatCount(boolean videoOnly) {
+        int count = 0;
+        for (int i = 0; i < chats.size(); i += 1) {
+            if (isVideoChat(chats.get(i)) == videoOnly) count += 1;
+        }
+        return count;
+    }
+
     /** Copy only one page of chat metadata for the lazily loaded history drawer. */
     synchronized List<AgentModels.Chat> chatsPage(int offset, int limit) {
+        return chatsPage(offset, limit, false, false);
+    }
+
+    /** Copy one page of either video conversations or manually created chats. */
+    synchronized List<AgentModels.Chat> chatsPage(int offset, int limit, boolean videoOnly) {
+        return chatsPage(offset, limit, videoOnly, true);
+    }
+
+    private List<AgentModels.Chat> chatsPage(int offset, int limit, boolean videoOnly, boolean filter) {
         List<AgentModels.Chat> copy = new ArrayList<>();
         if (limit <= 0) return copy;
         int start = Math.max(0, offset);
-        if (start >= chats.size()) return copy;
-        int end = Math.min(chats.size(), start + limit);
-        for (int i = start; i < end; i += 1) copy.add(chats.get(i).copyMeta());
+        int seen = 0;
+        for (int i = 0; i < chats.size() && copy.size() < limit; i += 1) {
+            AgentModels.Chat chat = chats.get(i);
+            if (filter && isVideoChat(chat) != videoOnly) continue;
+            if (seen >= start) copy.add(chat.copyMeta());
+            seen += 1;
+        }
         return copy;
+    }
+
+    private static boolean isVideoChat(AgentModels.Chat chat) {
+        return chat != null && chat.id != null && chat.id.startsWith("sidebar-");
     }
 
     synchronized AgentModels.Chat get(String id) {

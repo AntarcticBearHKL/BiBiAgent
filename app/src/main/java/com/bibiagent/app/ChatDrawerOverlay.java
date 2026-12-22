@@ -124,9 +124,15 @@ class ChatDrawerOverlay extends FrameLayout {
 
     // history
     private static final int HISTORY_PAGE_SIZE = 20;
+    private static final int HISTORY_CATEGORY_CHAT = 0;
+    private static final int HISTORY_CATEGORY_VIDEO = 1;
     private RecyclerView historyList;
     private HistoryAdapter historyAdapter;
     private final List<AgentModels.Chat> historyChats = new ArrayList<>();
+    private int historyCategory = HISTORY_CATEGORY_CHAT;
+    private boolean historyCategoryLoading;
+    private TextView historyTabVideo;
+    private TextView historyTabChat;
     private int historyNextOffset;
     private boolean historyHasMore;
     private boolean historyLoading;
@@ -300,19 +306,13 @@ class ChatDrawerOverlay extends FrameLayout {
         LinearLayout askHead = new LinearLayout(context);
         askHead.setOrientation(LinearLayout.HORIZONTAL);
         askHead.setGravity(Gravity.CENTER_VERTICAL);
-        askHead.setPadding(dp(17), dp(2), dp(12), dp(8));
+        askHead.setPadding(dp(17), dp(2), dp(17), dp(8));
         TextView askTitleView = new TextView(context);
         askTitleView.setText("问画面");
         askTitleView.setTextColor(NativeTheme.foreground(context));
         askTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         askTitleView.setTypeface(NativeTheme.titleTypeface());
         askHead.addView(askTitleView, new LinearLayout.LayoutParams(0, -2, 1f));
-        askHead.addView(chevronButton(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                closeDrawer();
-            }
-        }));
         this.askHeader = askHead;
         this.askPanel.addView(askHead, new LinearLayout.LayoutParams(-1, -2));
 
@@ -773,33 +773,21 @@ class ChatDrawerOverlay extends FrameLayout {
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(17), dp(2), dp(12), dp(10));
-        LinearLayout titles = new LinearLayout(context);
-        titles.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(17), dp(6), dp(14), dp(6));
         TextView title = new TextView(context);
         title.setText("对话历史");
         title.setTextColor(NativeTheme.foreground(context));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         title.setTypeface(NativeTheme.titleTypeface());
-        titles.addView(title, new LinearLayout.LayoutParams(-1, -2));
-        TextView sub = new TextView(context);
-        sub.setText("一条对话 = 一个视频 · 所有 AI 行为都在该对话内");
-        sub.setTextColor(NativeTheme.secondary(context));
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
-        subLp.topMargin = dp(3);
-        titles.addView(sub, subLp);
-        head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView newChatBtn = new TextView(context);
         newChatBtn.setText("+ 新对话");
         newChatBtn.setTextColor(accent());
-        newChatBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        newChatBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         newChatBtn.setTypeface(NativeTheme.titleTypeface());
         newChatBtn.setGravity(Gravity.CENTER);
-        newChatBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
-        GradientDrawable newChatBg = NativeTheme.rounded(isDark() ? SOFT_DARK : SOFT_LIGHT, dp(14));
-        newChatBg.setStroke(Math.max(1, dp(0.7f)), isDark() ? 0x558AA7FF : 0x332F5BEA);
-        newChatBtn.setBackground(newChatBg);
+        newChatBtn.setBackground(null);
+        newChatBtn.setPadding(dp(8), dp(6), dp(2), dp(6));
         newChatBtn.setContentDescription("新对话");
         newChatBtn.setOnClickListener(new OnClickListener() {
             @Override
@@ -808,17 +796,26 @@ class ChatDrawerOverlay extends FrameLayout {
                 openNewChat();
             }
         });
-        LinearLayout.LayoutParams newChatLp = new LinearLayout.LayoutParams(-2, dp(30));
-        newChatLp.rightMargin = dp(6);
-        head.addView(newChatBtn, newChatLp);
-        head.addView(chevronButton(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                closeDrawer();
-            }
-        }));
+        head.addView(newChatBtn, new LinearLayout.LayoutParams(-2, -2));
         this.historyHeader = head;
         panel.addView(head, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout categoryTabs = new LinearLayout(context);
+        categoryTabs.setOrientation(LinearLayout.HORIZONTAL);
+        categoryTabs.setPadding(dp(13), dp(4), dp(13), dp(8));
+        this.historyTabVideo = historyCategoryTab("视频", HISTORY_CATEGORY_VIDEO);
+        this.historyTabChat = historyCategoryTab("对话", HISTORY_CATEGORY_CHAT);
+        LinearLayout.LayoutParams videoTabLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        videoTabLp.leftMargin = dp(3);
+        videoTabLp.rightMargin = dp(3);
+        categoryTabs.addView(this.historyTabVideo, videoTabLp);
+        LinearLayout.LayoutParams chatTabLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        chatTabLp.leftMargin = dp(3);
+        chatTabLp.rightMargin = dp(3);
+        categoryTabs.addView(this.historyTabChat, chatTabLp);
+        panel.addView(categoryTabs, new LinearLayout.LayoutParams(-1, -2));
+        updateHistoryCategoryTabs();
+
         panel.addView(hairline(), new LinearLayout.LayoutParams(-1, 1));
 
         this.historyList = new RecyclerView(context);
@@ -845,7 +842,7 @@ class ChatDrawerOverlay extends FrameLayout {
         panel.addView(this.historyList, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         TextView hint = new TextView(context);
-        hint.setText("点右上角收起 · 点击任意对话直接展开");
+        hint.setText("下滑标题栏收起 · 点击任意对话直接展开");
         hint.setTextColor(NativeTheme.tertiary(context));
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         hint.setGravity(Gravity.CENTER);
@@ -861,7 +858,7 @@ class ChatDrawerOverlay extends FrameLayout {
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(17), dp(2), dp(12), dp(9));
+        head.setPadding(dp(17), dp(2), dp(17), dp(9));
         LinearLayout titles = new LinearLayout(context);
         titles.setOrientation(LinearLayout.VERTICAL);
         LinearLayout titleRow = new LinearLayout(context);
@@ -894,12 +891,6 @@ class ChatDrawerOverlay extends FrameLayout {
         subLp.topMargin = dp(3);
         titles.addView(this.chatSub, subLp);
         head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
-        head.addView(chevronButton(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                closeDrawer();
-            }
-        }));
         this.chatHeader = head;
         panel.addView(head, new LinearLayout.LayoutParams(-1, -2));
         panel.addView(hairline(), new LinearLayout.LayoutParams(-1, 1));
@@ -970,18 +961,71 @@ class ChatDrawerOverlay extends FrameLayout {
         return panel;
     }
 
-    private View chevronButton(OnClickListener click) {
-        TextView button = new TextView(context);
-        button.setText("⌄");
-        button.setTextColor(NativeTheme.secondary(context));
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        button.setGravity(Gravity.CENTER);
-        button.setBackground(NativeTheme.circle(NativeTheme.isDark(context) ? 0x14FFFFFF : 0x0D000000));
-        button.setOnClickListener(click);
-        ViewGroup.LayoutParams raw = button.getLayoutParams();
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        button.setLayoutParams(lp);
-        return button;
+    private TextView historyCategoryTab(String label, final int category) {
+        TextView tab = new TextView(context);
+        tab.setText(label);
+        tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tab.setGravity(Gravity.CENTER);
+        tab.setSingleLine(true);
+        tab.setClickable(true);
+        tab.setFocusable(true);
+        tab.setContentDescription(label);
+        tab.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (historyCategory == category) return;
+                Haptics.tap(v);
+                selectHistoryCategory(category);
+            }
+        });
+        return tab;
+    }
+
+    private void updateHistoryCategoryTabs() {
+        styleHistoryCategoryTab(this.historyTabVideo, historyCategory == HISTORY_CATEGORY_VIDEO);
+        styleHistoryCategoryTab(this.historyTabChat, historyCategory == HISTORY_CATEGORY_CHAT);
+    }
+
+    private void styleHistoryCategoryTab(TextView tab, boolean selected) {
+        if (tab == null) return;
+        if (selected) {
+            GradientDrawable bg = NativeTheme.rounded(isDark() ? SOFT_DARK : SOFT_LIGHT, dp(16));
+            bg.setStroke(Math.max(1, dp(0.7f)), isDark() ? 0x558AA7FF : 0x332F5BEA);
+            tab.setBackground(bg);
+        } else {
+            tab.setBackground(null);
+        }
+        tab.setTextColor(selected ? accent() : NativeTheme.secondary(context));
+        tab.setTypeface(selected ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+    }
+
+    private void selectHistoryCategory(int category) {
+        int next = category == HISTORY_CATEGORY_VIDEO ? HISTORY_CATEGORY_VIDEO : HISTORY_CATEGORY_CHAT;
+        if (historyCategory == next) return;
+        historyCategory = next;
+        updateHistoryCategoryTabs();
+        resetHistoryForCategory();
+        if (mode == MODE_HISTORY) {
+            refreshHistory(true);
+        }
+    }
+
+    private void resetHistoryForCategory() {
+        historyGeneration++;
+        historyLoading = false;
+        historyLoadQueued = false;
+        historySignature = "";
+        historyHasMore = false;
+        historyNextOffset = 0;
+        historyCategoryLoading = true;
+        main.removeCallbacks(historyRefreshRunnable);
+        historyRefreshPosted = false;
+        if (historyChats != null) historyChats.clear();
+        if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+        if (historyList != null) {
+            historyList.animate().cancel();
+            historyList.setAlpha(mode == MODE_HISTORY ? 0.35f : 1f);
+        }
     }
 
     private View hairline() {
@@ -1002,6 +1046,11 @@ class ChatDrawerOverlay extends FrameLayout {
         if (engine == null) engine = lazyEngine();
         if (engine == null) return;
         desiredChatId = "";
+        if (historyCategory != HISTORY_CATEGORY_CHAT) {
+            historyCategory = HISTORY_CATEGORY_CHAT;
+            updateHistoryCategoryTabs();
+            resetHistoryForCategory();
+        }
         setMode(MODE_HISTORY, true);
     }
 
@@ -1569,7 +1618,9 @@ class ChatDrawerOverlay extends FrameLayout {
     /** Load just one lightweight page off the UI thread; bind rows lazily. */
     private void refreshHistory(boolean force) {
         if (engine == null) engine = lazyEngine();
-        if (engine == null || historyList == null || historyLoading) return;
+        if (engine == null || historyList == null) return;
+        if (historyLoading && !force) return;
+        final boolean videoOnly = historyCategory == HISTORY_CATEGORY_VIDEO;
         final AgentEngine currentEngine = engine;
         final int generation = ++historyGeneration;
         historyLoading = true;
@@ -1580,11 +1631,12 @@ class ChatDrawerOverlay extends FrameLayout {
                     List<AgentModels.Chat> page = new ArrayList<>();
                     int total = 0;
                     try {
-                        total = currentEngine.chatCount();
-                        page = currentEngine.listChatsPage(0, HISTORY_PAGE_SIZE);
+                        total = currentEngine.chatCount(videoOnly);
+                        page = currentEngine.listChatsPage(0, HISTORY_PAGE_SIZE, videoOnly);
                     } catch (Throwable ignored) {
                     }
                     StringBuilder sig = new StringBuilder();
+                    sig.append(videoOnly ? "v|" : "c|");
                     for (int i = 0; i < page.size(); i += 1) {
                         AgentModels.Chat chat = page.get(i);
                         if (chat == null) continue;
@@ -1601,14 +1653,16 @@ class ChatDrawerOverlay extends FrameLayout {
                             if (killed || generation != historyGeneration) return;
                             historyLoading = false;
                             if (nextSig.equals(historySignature)) {
+                                finishHistoryLoading();
                                 scheduleHistoryRefresh();
                                 return;
                             }
                             Runnable apply = new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (killed) return;
+                                    if (killed || generation != historyGeneration) return;
                                     historySignature = nextSig;
+                                    historyCategoryLoading = false;
                                     historyChats.clear();
                                     for (int i = 0; i < rows.size(); i += 1) {
                                         AgentModels.Chat chat = rows.get(i);
@@ -1618,6 +1672,10 @@ class ChatDrawerOverlay extends FrameLayout {
                                     historyHasMore = rows.size() >= HISTORY_PAGE_SIZE && rows.size() < totalCount;
                                     historyLoadQueued = false;
                                     if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+                                    if (historyList != null) {
+                                        historyList.animate().cancel();
+                                        historyList.animate().alpha(1f).setDuration(140L).start();
+                                    }
                                     scheduleHistoryRefresh();
                                 }
                             };
@@ -1632,14 +1690,26 @@ class ChatDrawerOverlay extends FrameLayout {
             });
         } catch (Throwable ignored) {
             historyLoading = false;
+            finishHistoryLoading();
         }
     }
 
+    private void finishHistoryLoading() {
+        if (!historyCategoryLoading) return;
+        historyCategoryLoading = false;
+        if (historyList != null) {
+            historyList.animate().cancel();
+            historyList.animate().alpha(1f).setDuration(140L).start();
+        }
+        if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+    }
+
     private void scheduleHistoryPage() {
-        if (historyLoading || historyLoadQueued || !historyHasMore || engine == null) return;
+        if (historyLoading || historyLoadQueued || !historyHasMore || engine == null || historyCategoryLoading) return;
         historyLoadQueued = true;
         final int generation = historyGeneration;
         final int offset = historyNextOffset;
+        final boolean videoOnly = historyCategory == HISTORY_CATEGORY_VIDEO;
         final AgentEngine currentEngine = engine;
         try {
             historyPool.execute(new Runnable() {
@@ -1648,8 +1718,8 @@ class ChatDrawerOverlay extends FrameLayout {
                     List<AgentModels.Chat> page = new ArrayList<>();
                     int total = 0;
                     try {
-                        total = currentEngine.chatCount();
-                        page = currentEngine.listChatsPage(offset, HISTORY_PAGE_SIZE);
+                        total = currentEngine.chatCount(videoOnly);
+                        page = currentEngine.listChatsPage(offset, HISTORY_PAGE_SIZE, videoOnly);
                     } catch (Throwable ignored) {
                     }
                     final int used = page.size();
@@ -1698,7 +1768,8 @@ class ChatDrawerOverlay extends FrameLayout {
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             if (viewType == TYPE_EMPTY) {
                 TextView empty = new TextView(context);
-                empty.setText("还没有对话记录");
+                empty.setText(historyCategoryLoading ? "加载中…"
+                    : (historyCategory == HISTORY_CATEGORY_VIDEO ? "还没有视频对话" : "还没有对话记录"));
                 empty.setTextColor(NativeTheme.secondary(context));
                 empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 empty.setGravity(Gravity.CENTER);
@@ -1708,38 +1779,20 @@ class ChatDrawerOverlay extends FrameLayout {
                 };
             }
             LinearLayout row = new LinearLayout(context);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), dp(10), dp(10), dp(10));
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(14), dp(11), dp(14), dp(11));
             RecyclerView.LayoutParams rowLp = new RecyclerView.LayoutParams(-1, -2);
             rowLp.bottomMargin = dp(2);
             row.setLayoutParams(rowLp);
             row.setClickable(true);
             row.setFocusable(true);
 
-            FrameLayout thumb = new FrameLayout(context);
-            GradientDrawable thumbBg = NativeTheme.rounded(isDark() ? 0xFF272A31 : 0xFFF1ECE2, dp(10));
-            thumb.setBackground(thumbBg);
-            TextView play = new TextView(context);
-            play.setText("▶");
-            play.setTextColor(accent());
-            play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            play.setGravity(Gravity.CENTER);
-            thumb.addView(play, new FrameLayout.LayoutParams(-1, -1));
-            row.addView(thumb, new LinearLayout.LayoutParams(dp(62), dp(42)));
-
-            LinearLayout body = new LinearLayout(context);
-            body.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(0, -2, 1f);
-            bodyLp.leftMargin = dp(10);
-            row.addView(body, bodyLp);
-
             LinearLayout titleRow = new LinearLayout(context);
             titleRow.setOrientation(LinearLayout.HORIZONTAL);
             titleRow.setGravity(Gravity.CENTER_VERTICAL);
             TextView title = new TextView(context);
             title.setTextColor(NativeTheme.foreground(context));
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             title.setTypeface(NativeTheme.titleTypeface());
             title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
@@ -1754,26 +1807,17 @@ class ChatDrawerOverlay extends FrameLayout {
             LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
             badgeLp.leftMargin = dp(6);
             titleRow.addView(badge, badgeLp);
-            body.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
+            row.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
 
-            TextView preview = new TextView(context);
-            preview.setTextColor(NativeTheme.secondary(context));
-            preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            preview.setSingleLine(true);
-            preview.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(-1, -2);
-            pLp.topMargin = dp(3);
-            body.addView(preview, pLp);
-
-            TextView meta = new TextView(context);
-            meta.setTextColor(NativeTheme.tertiary(context));
-            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-            meta.setSingleLine(true);
-            meta.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(-1, -2);
-            mLp.topMargin = dp(3);
-            body.addView(meta, mLp);
-            return new HistoryHolder(row, title, badge, preview, meta);
+            TextView subtitle = new TextView(context);
+            subtitle.setTextColor(NativeTheme.secondary(context));
+            subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
+            subtitle.setSingleLine(true);
+            subtitle.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
+            subLp.topMargin = dp(4);
+            row.addView(subtitle, subLp);
+            return new HistoryHolder(row, title, badge, subtitle);
         }
 
         @Override
@@ -1792,16 +1836,11 @@ class ChatDrawerOverlay extends FrameLayout {
             h.row.setBackground(bg);
             h.title.setText(conversationTitle(chat));
             h.badge.setVisibility(isCurrentVideo ? VISIBLE : GONE);
-            h.preview.setText(chatPreview(chat));
+            String preview = chatPreview(chat);
             String time = relativeTime(chat.updatedAt);
-            JSONObject bundle = chat.sidebarBundle;
-            String phase = bundle == null ? "" : bundle.optString("phase", "");
-            String extra = "";
-            if (chat.id != null && chat.id.startsWith("sidebar-")) {
-                if ("ready".equals(phase) || phase.isEmpty()) extra = " · 视频上下文已就绪";
-                else extra = " · 分析进行中";
-            }
-            h.meta.setText(time + extra);
+            String subtitle = preview;
+            if (!time.isEmpty()) subtitle = preview.isEmpty() ? time : preview + " · " + time;
+            h.subtitle.setText(subtitle);
             h.row.setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -1816,16 +1855,14 @@ class ChatDrawerOverlay extends FrameLayout {
         final LinearLayout row;
         final TextView title;
         final TextView badge;
-        final TextView preview;
-        final TextView meta;
+        final TextView subtitle;
 
-        HistoryHolder(LinearLayout row, TextView title, TextView badge, TextView preview, TextView meta) {
+        HistoryHolder(LinearLayout row, TextView title, TextView badge, TextView subtitle) {
             super(row);
             this.row = row;
             this.title = title;
             this.badge = badge;
-            this.preview = preview;
-            this.meta = meta;
+            this.subtitle = subtitle;
         }
     }
 
@@ -1850,14 +1887,14 @@ class ChatDrawerOverlay extends FrameLayout {
             if (step == null) continue;
             if ("user".equals(step.kind) && step.id != null && !step.id.startsWith("side-prompt")) {
                 String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
-                if (!isEmpty(text)) return AgentModels.clip(AgentModels.collapseWs(text), 60);
+                if (!isEmpty(text)) return AgentModels.clip(AgentModels.collapseWs(text), 34);
             }
             if ("assistant".equals(step.kind) && step.id != null && (step.id.startsWith("side-reply-") || "side-overview".equals(step.id))) {
                 String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
-                if (!isEmpty(text)) return "AI · " + AgentModels.clip(AgentModels.collapseWs(text), 54);
+                if (!isEmpty(text)) return "AI · " + AgentModels.clip(AgentModels.collapseWs(text), 30);
             }
         }
-        return !isEmpty(chat.note) ? AgentModels.clip(AgentModels.collapseWs(chat.note), 60) : "开始新的对话";
+        return !isEmpty(chat.note) ? AgentModels.clip(AgentModels.collapseWs(chat.note), 34) : "开始新的对话";
     }
 
     private String relativeTime(long tsSec) {

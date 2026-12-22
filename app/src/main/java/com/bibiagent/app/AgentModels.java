@@ -273,6 +273,10 @@ final class AgentModels {
             row.modelMs = modelMs;
             row.steps = steps == null ? new ArrayList<>() : new ArrayList<>(steps);
             row.state = state;
+            row.note = note;
+            row.openedBvid = openedBvid == null ? "" : openedBvid;
+            row.openedTitle = openedTitle == null ? "" : openedTitle;
+            row.sidebarBundle = sidebarBundle;
             return row;
         }
     }
