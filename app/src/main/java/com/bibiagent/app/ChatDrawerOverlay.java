@@ -239,6 +239,10 @@ class ChatDrawerOverlay extends FrameLayout {
     private int mode = MODE_COLLAPSED;
     private boolean peekHidden = false;
     private boolean peekAllowedByHost = true;
+    private boolean peekDragPreview = false;
+    private int peekDragMode = MODE_COLLAPSED;
+    private int peekDragBaseHeight = 0;
+    private int peekDragMaxHeight = 0;
     private ValueAnimator sheetAnimator;
     private float scrimAlpha = 0f;
     private boolean chatRenderPending;
@@ -1131,6 +1135,320 @@ class ChatDrawerOverlay extends FrameLayout {
 
     // ------------------------------------------------------------------ modes
 
+    /** Progress-driven preview used by tutorial swipe hints. */
+    void previewPeekDrag(float progress) {
+        if (mode != MODE_COLLAPSED) return;
+        if (!peekDragPreview) beginPeekDragPreview();
+        if (!peekDragPreview) return;
+        float p = Math.max(0f, Math.min(1f, progress));
+        float maxExtra = Math.max(1f, peekDragMaxHeight - peekDragBaseHeight);
+        updatePeekDragPreview(p * maxExtra);
+    }
+
+    boolean isPeekDragPreviewActive() {
+        return peekDragPreview;
+    }
+
+    void cancelPeekDragPreview() {
+        finishPeekDragPreview(true, 0f);
+    }
+
+    void openPeekDragPreview() {
+        finishPeekDragPreview(false, 1000f);
+    }
+
+    private int peekUpTargetMode() {
+        if (host != null) {
+            String current = host.currentVideoBvid();
+            if (current != null && !current.trim().isEmpty() && videoPanel != null) {
+                return MODE_VIDEO;
+            }
+        }
+        return MODE_HISTORY;
+    }
+
+    private void prepareHistoryOpen() {
+        desiredChatId = "";
+        if (historyCategory != HISTORY_CATEGORY_CHAT) {
+            historyCategory = HISTORY_CATEGORY_CHAT;
+            updateHistoryCategoryTabs();
+            resetHistoryForCategory();
+        }
+    }
+
+    /** Prepare an interactive upward drag preview from the collapsed peek. */
+    private void beginPeekDragPreview() {
+        if (peekDragPreview) return;
+        if (engine == null) engine = lazyEngine();
+        if (engine == null) return;
+        int target = peekUpTargetMode();
+        if (target == MODE_VIDEO) {
+            String bvid = host == null ? "" : host.currentVideoBvid().trim();
+            if (bvid.isEmpty() || videoPanel == null) {
+                target = MODE_HISTORY;
+            } else {
+                videoPanel.bind(bvid, host.currentVideoTitle(), host.currentVideoCover(), -1);
+            }
+        }
+        if (target == MODE_HISTORY) {
+            prepareHistoryOpen();
+            refreshHistory(false);
+        }
+        int base = Math.max(1, peekHeight());
+        int max = Math.max(base, targetHeightFor(target));
+        peekDragPreview = true;
+        peekDragMode = target;
+        peekDragBaseHeight = base;
+        peekDragMaxHeight = max;
+        View targetView = panelFor(target);
+        resetPanelAlphas();
+        if (historyPanel != null) historyPanel.setVisibility(targetView == historyPanel ? VISIBLE : GONE);
+        if (chatPanel != null) chatPanel.setVisibility(targetView == chatPanel ? VISIBLE : GONE);
+        if (askPanel != null) askPanel.setVisibility(targetView == askPanel ? VISIBLE : GONE);
+        if (videoPanel != null) videoPanel.setVisibility(targetView == videoPanel ? VISIBLE : GONE);
+        if (targetView != null) {
+            targetView.setAlpha(Float.MIN_NORMAL);
+            targetView.bringToFront();
+        }
+        peekSlot.animate().cancel();
+        restorePeekSlotLayout();
+        peekSlot.setVisibility(VISIBLE);
+        peekSlot.setAlpha(1f);
+        peekSlot.setTranslationY(0f);
+        scrim.setVisibility(GONE);
+        scrimAlpha = 0f;
+        sheet.setVisibility(VISIBLE);
+        sheet.setAlpha(1f);
+        sheet.setTranslationY(0f);
+        applySheetHeight(base);
+        setBlurPausedForDrawer(true);
+        if (sheet.getWidth() > 0) sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        updateShadowForSheet();
+    }
+
+    private void updatePeekDragPreview(float upDistance) {
+        if (!peekDragPreview) return;
+        float maxExtra = Math.max(1f, peekDragMaxHeight - peekDragBaseHeight);
+        float extra = Math.max(0f, Math.min(maxExtra, upDistance));
+        float progress = extra / maxExtra;
+        applySheetHeight(Math.round(peekDragBaseHeight + extra));
+        sheet.setTranslationY(0f);
+        float alpha = progress * 0.96f;
+        scrimAlpha = alpha;
+        if (alpha > 0.001f) {
+            scrim.setVisibility(VISIBLE);
+            scrim.setAlpha(alpha);
+        } else {
+            scrim.setAlpha(0f);
+            scrim.setVisibility(GONE);
+        }
+        View targetView = panelFor(peekDragMode);
+        if (targetView != null) targetView.setAlpha(0.35f + progress * 0.65f);
+        updateShadowForSheet();
+    }
+
+    /** Release the upward peek drag: snap open or settle back depending on distance/velocity. */
+    private void finishPeekDragPreview(boolean cancelled, float upVelocity) {
+        if (!peekDragPreview) return;
+        peekDragPreview = false;
+        final int target = peekDragMode;
+        peekDragMode = MODE_COLLAPSED;
+        float maxExtra = Math.max(1f, peekDragMaxHeight - peekDragBaseHeight);
+        float currentExtra = Math.max(0f, Math.min(maxExtra, sheetHeight() - peekDragBaseHeight));
+        float threshold = Math.max(dp(42f), maxExtra * 0.24f);
+        boolean open = !cancelled && target != MODE_COLLAPSED
+            && (currentExtra >= threshold || upVelocity > 460f);
+        if (open) {
+            openFromPeekDrag(target);
+        } else {
+            cancelPeekDragPreview(target);
+        }
+    }
+
+    private void openFromPeekDrag(final int target) {
+        if (sheetAnimator != null) {
+            sheetAnimator.cancel();
+            sheetAnimator = null;
+        }
+        final float startHeight = Math.max(1f, sheetHeight());
+        final int endHeight = Math.max(1, targetHeightFor(target));
+        final float startAlpha = scrimAlpha;
+        final View targetView = panelFor(target);
+        final int peekHeightPx = Math.max(1, peekSlot.getHeight() > 0 ? peekSlot.getHeight() : dp(76f));
+        ViewGroup.LayoutParams peekLp = peekSlot.getLayoutParams();
+        if (peekLp == null) peekLp = new LinearLayout.LayoutParams(-1, peekHeightPx);
+        peekLp.height = peekHeightPx;
+        peekSlot.setLayoutParams(peekLp);
+        peekSlot.setVisibility(VISIBLE);
+        peekSlot.setAlpha(1f);
+        peekSlot.setTranslationY(0f);
+        resetPanelAlphas();
+        if (historyPanel != null) historyPanel.setVisibility(targetView == historyPanel ? VISIBLE : GONE);
+        if (chatPanel != null) chatPanel.setVisibility(targetView == chatPanel ? VISIBLE : GONE);
+        if (askPanel != null) askPanel.setVisibility(targetView == askPanel ? VISIBLE : GONE);
+        if (videoPanel != null) videoPanel.setVisibility(targetView == videoPanel ? VISIBLE : GONE);
+        if (targetView != null) {
+            targetView.setVisibility(VISIBLE);
+            targetView.setAlpha(1f);
+            targetView.bringToFront();
+        }
+        sheet.setVisibility(VISIBLE);
+        sheet.setAlpha(1f);
+        sheet.setTranslationY(0f);
+        scrim.setVisibility(VISIBLE);
+        scrim.setAlpha(startAlpha);
+        mode = target;
+        activateMode(target, false);
+        if (sheet.getWidth() > 0) sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        float closeFraction = Math.max(0f, Math.min(1f, (endHeight - startHeight) / Math.max(1f, endHeight)));
+        animator.setDuration(Math.max(140L, DrawerMotion.durationFor(true, closeFraction)));
+        animator.setInterpolator(DrawerMotion.easeOut());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                applySheetHeight(Math.round(startHeight + (endHeight - startHeight) * t));
+                ViewGroup.LayoutParams lp = peekSlot.getLayoutParams();
+                int ph = Math.max(0, Math.round(peekHeightPx * (1f - t)));
+                if (lp != null && lp.height != ph) {
+                    lp.height = ph;
+                    peekSlot.setLayoutParams(lp);
+                }
+                peekSlot.setAlpha(1f - t);
+                float alpha = startAlpha + (1f - startAlpha) * t;
+                scrimAlpha = alpha;
+                scrim.setAlpha(alpha);
+                if (targetView != null) targetView.setAlpha(1f);
+                updateShadowForSheet();
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+                restorePeekSlotLayout();
+                peekSlot.setAlpha(1f);
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (sheetAnimator == animation) {
+                    sheetAnimator = null;
+                    sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+                }
+                if (cancelled) {
+                    restorePeekSlotLayout();
+                    peekSlot.setAlpha(1f);
+                    return;
+                }
+                restorePeekSlotLayout();
+                peekSlot.setAlpha(1f);
+                applyModePanels(mode);
+                applySheetHeight(targetHeightFor(mode));
+                sheet.setTranslationY(0f);
+                sheet.setAlpha(1f);
+                sheet.setVisibility(VISIBLE);
+                scrimAlpha = 1f;
+                scrim.setAlpha(1f);
+                scrim.setVisibility(VISIBLE);
+                updateShadowForSheet();
+                setBlurPausedForDrawer(isExpandedMode(mode));
+            }
+        });
+        sheetAnimator = animator;
+        animator.start();
+    }
+
+    private void cancelPeekDragPreview(final int target) {
+        if (target == MODE_VIDEO && videoPanel != null) {
+            videoPanel.unbind();
+        }
+        final float startHeight = Math.max(1f, sheetHeight());
+        final float endHeight = Math.max(1f, peekHeight());
+        final float startAlpha = scrimAlpha;
+        final View targetView = panelFor(target);
+        if (sheetAnimator != null) {
+            sheetAnimator.cancel();
+            sheetAnimator = null;
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        float remaining = Math.abs(startHeight - endHeight) / Math.max(1f, sheetHeight());
+        animator.setDuration(Math.max(120L, DrawerMotion.settleDuration(Math.max(0.25f, remaining))));
+        animator.setInterpolator(DrawerMotion.easeOut());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                applySheetHeight(Math.round(startHeight + (endHeight - startHeight) * t));
+                sheet.setTranslationY(0f);
+                float alpha = startAlpha * (1f - t);
+                scrimAlpha = alpha;
+                scrim.setAlpha(alpha);
+                if (alpha <= 0.001f) scrim.setVisibility(GONE);
+                if (targetView != null) targetView.setAlpha(Math.max(0f, 1f - t));
+                updateShadowForSheet();
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (sheetAnimator == animation) {
+                    sheetAnimator = null;
+                    sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+                }
+                if (cancelled || mode != MODE_COLLAPSED) return;
+                restorePeekSlotLayout();
+                if (targetView != null) targetView.setAlpha(1f);
+                applyModePanels(MODE_COLLAPSED);
+                applySheetHeight(peekHeight());
+                sheet.setTranslationY(0f);
+                sheet.setAlpha(1f);
+                sheet.setVisibility(VISIBLE);
+                scrimAlpha = 0f;
+                scrim.setAlpha(0f);
+                scrim.setVisibility(GONE);
+                setBlurPausedForDrawer(false);
+                updateShadowForSheet();
+            }
+        });
+        sheetAnimator = animator;
+        animator.start();
+    }
+
+    private void restorePeekSlotLayout() {
+        if (peekSlot == null) return;
+        ViewGroup.LayoutParams lp = peekSlot.getLayoutParams();
+        if (lp != null && lp.height != -2) {
+            lp.height = -2;
+            peekSlot.setLayoutParams(lp);
+        }
+    }
+
+    private void abortPeekDragPreview() {
+        if (!peekDragPreview) return;
+        int target = peekDragMode;
+        peekDragPreview = false;
+        peekDragMode = MODE_COLLAPSED;
+        if (target == MODE_VIDEO && videoPanel != null) videoPanel.unbind();
+        if (sheetAnimator != null) {
+            sheetAnimator.cancel();
+            sheetAnimator = null;
+        }
+        sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+        restorePeekSlotLayout();
+        peekSlot.setAlpha(1f);
+    }
+
     void openHistory() {
         if (engine == null) engine = lazyEngine();
         if (engine == null) return;
@@ -1141,12 +1459,7 @@ class ChatDrawerOverlay extends FrameLayout {
                 return;
             }
         }
-        desiredChatId = "";
-        if (historyCategory != HISTORY_CATEGORY_CHAT) {
-            historyCategory = HISTORY_CATEGORY_CHAT;
-            updateHistoryCategoryTabs();
-            resetHistoryForCategory();
-        }
+        prepareHistoryOpen();
         setMode(MODE_HISTORY, true);
     }
 
@@ -1243,6 +1556,10 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     void closeDrawer() {
+        if (peekDragPreview) {
+            finishPeekDragPreview(true, 0f);
+            return;
+        }
         if (mode == MODE_COLLAPSED || mode == MODE_HIDDEN) return;
         hideKeyboard();
         if (!peekAllowedByHost || peekHidden) {
@@ -1480,6 +1797,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
     void setMode(int nextMode, boolean animate) {
         if (killed) return;
+        abortPeekDragPreview();
         if (nextMode == MODE_COLLAPSED && (!peekAllowedByHost || peekHidden)) nextMode = MODE_HIDDEN;
         int previous = mode;
         cancelPanelAnimator();
@@ -1628,12 +1946,16 @@ class ChatDrawerOverlay extends FrameLayout {
                 }
             });
         }
+        activateMode(nextMode, previous != MODE_CHAT && nextMode == MODE_CHAT);
+    }
+
+    private void activateMode(int nextMode, boolean resetChatPanel) {
         if (nextMode == MODE_HISTORY) {
             main.removeCallbacks(historyRefreshRunnable);
             refreshHistory(false);
         }
         if (nextMode == MODE_CHAT) {
-            if (previous != MODE_CHAT) resetChatPanelForOpen();
+            if (resetChatPanel) resetChatPanelForOpen();
             main.removeCallbacks(pollRunnable);
             schedulePoll(0L);
         } else {
@@ -3157,8 +3479,26 @@ class ChatDrawerOverlay extends FrameLayout {
         private boolean dragging;
         private int dragMode = DRAG_NONE;
         private boolean downInTitlebar;
+        private boolean downCanDismiss;
         private float dragStartY;
         private float dragStartScrim;
+
+        private boolean pointCanScrollUp(View view, float x, float y) {
+            if (view == null || view.getVisibility() != VISIBLE) return false;
+            boolean can = view.canScrollVertically(-1);
+            if (view instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) view;
+                for (int i = group.getChildCount() - 1; i >= 0; i -= 1) {
+                    View child = group.getChildAt(i);
+                    if (child == null || child.getVisibility() != VISIBLE) continue;
+                    float cx = x - child.getLeft() - child.getTranslationX();
+                    float cy = y - child.getTop() - child.getTranslationY();
+                    if (cx < 0f || cy < 0f || cx >= child.getWidth() || cy >= child.getHeight()) continue;
+                    if (pointCanScrollUp(child, cx, cy)) return true;
+                }
+            }
+            return can;
+        }
 
         DrawerSheet(Context ctx) {
             super(ctx);
@@ -3173,6 +3513,8 @@ class ChatDrawerOverlay extends FrameLayout {
             dragging = false;
             dragMode = DRAG_NONE;
             downInTitlebar = isExpandedMode(mode) && ev.getY() <= titlebarBottom();
+            downCanDismiss = isExpandedMode(mode)
+                && (downInTitlebar || !pointCanScrollUp(sheet, ev.getX(), ev.getY()));
         }
 
         @Override
@@ -3189,13 +3531,16 @@ class ChatDrawerOverlay extends FrameLayout {
                     // Collapsed peek: upward swipe opens the conversation history.
                     if (dy < -touchSlop && Math.abs(dy) > Math.abs(dx) * 1.15f) {
                         startDrag(DRAG_PEEK_UP);
+                        updatePeekDragPreview(Math.max(0f, -dy));
                         return true;
                     }
-                } else if (isExpandedMode(mode) && downInTitlebar) {
-                    // Expanded panels: swiping down on the titlebar always dismisses,
-                    // while body content keeps all of its own vertical scrolling.
+                } else if (isExpandedMode(mode) && downCanDismiss) {
+                    // Expanded panels: swiping down when content is at the top or
+                    // on the titlebar dismisses, while scrollable body content keeps
+                    // all of its own vertical scrolling.
                     if (dy > touchSlop && Math.abs(dy) > Math.abs(dx) * 1.15f) {
                         startDrag(DRAG_DISMISS);
+                        updateDismissDrag(ev.getRawY());
                         return true;
                     }
                 }
@@ -3217,7 +3562,22 @@ class ChatDrawerOverlay extends FrameLayout {
                 if (sheet.getWidth() > 0 && sheetHeight() > 0) {
                     sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                 }
+            } else if (type == DRAG_PEEK_UP) {
+                beginPeekDragPreview();
             }
+        }
+
+        private void updateDismissDrag(float rawY) {
+            float dy = Math.max(0f, rawY - downY);
+            float translation = dragStartY + dy;
+            float height = Math.max(1f, sheetHeight());
+            sheet.setTranslationY(translation);
+            float progress = Math.max(0f, Math.min(1f, translation / Math.max(1f, height * 0.78f)));
+            float alpha = dragStartScrim * Math.max(0f, 1f - progress);
+            scrimAlpha = alpha;
+            if (alpha > 0.001f && scrim.getVisibility() != VISIBLE) scrim.setVisibility(VISIBLE);
+            scrim.setAlpha(alpha);
+            updateShadowForSheet();
         }
 
         @Override
@@ -3232,15 +3592,12 @@ class ChatDrawerOverlay extends FrameLayout {
                     float dy = ev.getRawY() - downY;
                     if (!dragging && dy < -touchSlop) startDrag(DRAG_PEEK_UP);
                     if (dragging) {
-                        // Keep the peek anchored to the bottom edge while swiping up;
-                        // the opening slide starts once the gesture is released.
-                        sheet.setTranslationY(0f);
-                        updateShadowForSheet();
+                        updatePeekDragPreview(Math.max(0f, -dy));
                     }
                     return true;
                 }
                 if (isExpandedMode(mode)) {
-                    if (!dragging && downInTitlebar) {
+                    if (!dragging && downCanDismiss) {
                         float dx = ev.getRawX() - downX;
                         float dyCheck = ev.getRawY() - downY;
                         if (dyCheck > touchSlop && Math.abs(dyCheck) > Math.abs(dx) * 1.15f) {
@@ -3248,16 +3605,7 @@ class ChatDrawerOverlay extends FrameLayout {
                         }
                     }
                     if (!dragging || dragMode != DRAG_DISMISS) return true;
-                    float dy = Math.max(0f, ev.getRawY() - downY);
-                    float translation = dragStartY + dy;
-                    float height = Math.max(1f, sheetHeight());
-                    sheet.setTranslationY(translation);
-                    float progress = Math.max(0f, Math.min(1f, translation / Math.max(1f, height * 0.78f)));
-                    float alpha = dragStartScrim * Math.max(0f, 1f - progress);
-                    scrimAlpha = alpha;
-                    if (alpha > 0.001f && scrim.getVisibility() != VISIBLE) scrim.setVisibility(VISIBLE);
-                    scrim.setAlpha(alpha);
-                    updateShadowForSheet();
+                    updateDismissDrag(ev.getRawY());
                     return true;
                 }
                 return true;
@@ -3273,12 +3621,7 @@ class ChatDrawerOverlay extends FrameLayout {
                 long elapsed = Math.max(1L, SystemClock.uptimeMillis() - downAt);
                 float velocity = dy / (elapsed / 1000.0f);
                 if (usedMode == DRAG_PEEK_UP && mode == MODE_COLLAPSED) {
-                    if (action == MotionEvent.ACTION_UP && (-dy > dp(30) || velocity < -420f)) {
-                        openHistory();
-                    } else {
-                        setBlurPausedForDrawer(false);
-                        updateShadowForSheet();
-                    }
+                    finishPeekDragPreview(action != MotionEvent.ACTION_UP, -velocity);
                 } else if (usedMode == DRAG_DISMISS && isExpandedMode(mode)) {
                     float dragged = Math.max(0f, sheet.getTranslationY() - dragStartY);
                     float height = Math.max(1f, sheetHeight());

@@ -407,9 +407,10 @@ final class GlassTabBarView extends ChatDrawerOverlay {
 
     void previewExpansion(float value) {
         if (value <= 0.01f) {
-            if (isExpanded()) closeDrawer();
-        } else if (value > 0.3f && !isExpanded() && getMode() == MODE_COLLAPSED) {
-            openHistory();
+            if (isPeekDragPreviewActive()) cancelPeekDragPreview();
+            else if (isExpanded()) closeDrawer();
+        } else if (!isExpanded() && getMode() == MODE_COLLAPSED) {
+            previewPeekDrag(value);
         }
     }
 
@@ -419,9 +420,14 @@ final class GlassTabBarView extends ChatDrawerOverlay {
 
     void setExpanded(boolean expanded, boolean animate) {
         if (expanded) {
+            if (isPeekDragPreviewActive()) {
+                openPeekDragPreview();
+                return;
+            }
             if (getMode() != MODE_HISTORY && getMode() != MODE_CHAT && getMode() != MODE_VIDEO) openHistory();
-        } else if (isExpanded()) {
-            closeDrawer();
+        } else {
+            if (isPeekDragPreviewActive()) cancelPeekDragPreview();
+            if (isExpanded()) closeDrawer();
         }
     }
 
