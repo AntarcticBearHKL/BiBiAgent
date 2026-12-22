@@ -83,7 +83,8 @@ final class AgentStore {
             chats.addAll(fromDb);
             sortChats();
             String savedCurrent = db.readCurrent();
-            if (savedCurrent != null && !savedCurrent.isEmpty() && findChat(savedCurrent) != null) {
+            AgentModels.Chat savedChat = findChat(savedCurrent);
+            if (savedChat != null && !isHiddenDraftChat(savedChat)) {
                 currentId = savedCurrent;
             }
             return;
@@ -450,18 +451,26 @@ final class AgentStore {
 
     synchronized List<AgentModels.Chat> chats() {
         List<AgentModels.Chat> copy = new ArrayList<>();
-        for (AgentModels.Chat chat : chats) copy.add(chat.copyMeta());
+        for (AgentModels.Chat chat : chats) {
+            if (!isHiddenDraftChat(chat)) copy.add(chat.copyMeta());
+        }
         return copy;
     }
 
     synchronized int chatCount() {
-        return chats.size();
+        int count = 0;
+        for (int i = 0; i < chats.size(); i += 1) {
+            if (!isHiddenDraftChat(chats.get(i))) count += 1;
+        }
+        return count;
     }
 
     synchronized int chatCount(boolean videoOnly) {
         int count = 0;
         for (int i = 0; i < chats.size(); i += 1) {
-            if (isVideoChat(chats.get(i)) == videoOnly) count += 1;
+            AgentModels.Chat chat = chats.get(i);
+            if (isHiddenDraftChat(chat)) continue;
+            if (isVideoChat(chat) == videoOnly) count += 1;
         }
         return count;
     }
@@ -483,6 +492,7 @@ final class AgentStore {
         int seen = 0;
         for (int i = 0; i < chats.size() && copy.size() < limit; i += 1) {
             AgentModels.Chat chat = chats.get(i);
+            if (isHiddenDraftChat(chat)) continue;
             if (filter && isVideoChat(chat) != videoOnly) continue;
             if (seen >= start) copy.add(chat.copyMeta());
             seen += 1;
@@ -492,6 +502,10 @@ final class AgentStore {
 
     private static boolean isVideoChat(AgentModels.Chat chat) {
         return chat != null && chat.id != null && chat.id.startsWith("sidebar-");
+    }
+
+    static boolean isHiddenDraftChat(AgentModels.Chat chat) {
+        return chat != null && chat.id != null && chat.id.startsWith("sidebar-") && chat.id.endsWith("-initial");
     }
 
     synchronized AgentModels.Chat get(String id) {

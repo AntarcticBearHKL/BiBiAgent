@@ -91,7 +91,10 @@ final class AgentEngine {
         this.sidebar = new SidebarAiService(this, this.context, this.store, this.toolkit);
         AgentModels.Chat chosen = null;
         String cur = store.currentId();
-        if (cur != null && !cur.isEmpty()) chosen = store.get(cur);
+        if (cur != null && !cur.isEmpty()) {
+            chosen = store.get(cur);
+            if (AgentStore.isHiddenDraftChat(chosen)) chosen = null;
+        }
         if (chosen == null) {
             List<AgentModels.Chat> metas = store.chats();
             if (!metas.isEmpty()) {

@@ -165,6 +165,9 @@ class ChatDrawerOverlay extends FrameLayout {
     private LinearLayout chatStack;
     private EditText chatInput;
     private TextView chatSend;
+    private final Map<String, View> chatRowViews = new LinkedHashMap<>();
+    private final Map<String, String> chatRowSignatures = new LinkedHashMap<>();
+    private String chatRenderedChatId = "";
     private final Map<String, AgentModels.Step> dbSteps = new LinkedHashMap<>();
     private final List<String> dbOrder = new ArrayList<>();
     private String dbChatId = "";
@@ -1306,6 +1309,9 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void resetChatPanelForOpen() {
         chatRenderPending = false;
+        chatRowViews.clear();
+        chatRowSignatures.clear();
+        chatRenderedChatId = "";
         chatTitle.setText("对话");
         chatBadge.setVisibility(GONE);
         chatSub.setText("正在加载对话…");
@@ -2089,9 +2095,12 @@ class ChatDrawerOverlay extends FrameLayout {
     private void renderChat() {
         if (chatStack == null) return;
         if (chatScroll == null) return;
-        boolean wasAtBottom = true;
-        // rebuild conversation cards
-        chatStack.removeAllViews();
+        if (!dbChatId.equals(chatRenderedChatId)) {
+            chatRenderedChatId = dbChatId;
+            chatRowViews.clear();
+            chatRowSignatures.clear();
+            chatStack.removeAllViews();
+        }
         JSONObject meta = dbMeta;
         String title = meta == null ? "" : meta.optString("opened_title", "");
         if (title == null || title.trim().isEmpty()) {
@@ -2102,51 +2111,102 @@ class ChatDrawerOverlay extends FrameLayout {
         boolean sidebar = isSidebarChat(dbChatId);
         chatBadge.setVisibility(sidebar ? VISIBLE : GONE);
 
-        boolean first = true;
-        String lastVisibleKind = "";
+        List<AgentModels.Step> visible = new ArrayList<>();
         for (int i = 0; i < dbOrder.size(); i += 1) {
             AgentModels.Step step = dbSteps.get(dbOrder.get(i));
             if (step == null) continue;
             if (!isVisibleStep(step, sidebar)) continue;
-            if (first) {
-                TextView day = new TextView(context);
-                day.setText("今天");
-                day.setGravity(Gravity.CENTER);
-                day.setTextColor(NativeTheme.tertiary(context));
-                day.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(-1, -2);
-                dLp.topMargin = dp(4);
-                dLp.bottomMargin = dp(10);
-                chatStack.addView(day, dLp);
-                first = false;
+            visible.add(step);
+        }
+        List<String> desiredKeys = new ArrayList<>();
+        boolean changed = false;
+        if (visible.isEmpty()) {
+            String key = "__placeholder";
+            desiredKeys.add(key);
+            View placeholder = chatRowViews.get(key);
+            if (!(placeholder instanceof TextView)) {
+                TextView empty = new TextView(context);
+                empty.setTextColor(NativeTheme.secondary(context));
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(0, dp(40), 0, dp(40));
+                empty.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+                chatRowViews.put(key, empty);
+                chatRowSignatures.put(key, "");
+                placeholder = empty;
+                changed = true;
             }
-            if ("user".equals(step.kind)) {
-                chatStack.addView(buildUserMessage(step), new LinearLayout.LayoutParams(-1, -2));
-                lastVisibleKind = "user";
-            } else {
-                chatStack.addView(buildAssistantMessage(step), new LinearLayout.LayoutParams(-1, -2));
-                lastVisibleKind = "assistant";
+            String text = sidebar ? "正在准备这条视频的对话…" : "开始新的对话";
+            ((TextView) placeholder).setText(text);
+        } else {
+            String dayKey = "__day";
+            desiredKeys.add(dayKey);
+            View day = chatRowViews.get(dayKey);
+            if (!(day instanceof TextView)) {
+                TextView label = new TextView(context);
+                label.setText("今天");
+                label.setGravity(Gravity.CENTER);
+                label.setTextColor(NativeTheme.tertiary(context));
+                label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+                label.setPadding(0, dp(4), 0, dp(10));
+                label.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+                chatRowViews.put(dayKey, label);
+                chatRowSignatures.put(dayKey, "");
+                day = label;
+                changed = true;
+            }
+            for (int i = 0; i < visible.size(); i += 1) {
+                AgentModels.Step step = visible.get(i);
+                String key = step.id == null || step.id.isEmpty() ? "step-" + i : step.id;
+                String sig = step.toJson().toString();
+                desiredKeys.add(key);
+                View row = chatRowViews.get(key);
+                String oldSig = chatRowSignatures.get(key);
+                if (row == null || !sig.equals(oldSig)) {
+                    View built = "user".equals(step.kind) ? buildUserMessage(step) : buildAssistantMessage(step);
+                    chatRowViews.put(key, built);
+                    chatRowSignatures.put(key, sig);
+                    row = built;
+                    changed = true;
+                }
             }
         }
-        if (first) {
-            TextView placeholder = new TextView(context);
-            placeholder.setText(sidebar ? "正在准备这条视频的对话…" : "开始新的对话");
-            placeholder.setTextColor(NativeTheme.secondary(context));
-            placeholder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            placeholder.setGravity(Gravity.CENTER);
-            placeholder.setPadding(0, dp(40), 0, dp(40));
-            chatStack.addView(placeholder, new LinearLayout.LayoutParams(-1, -2));
+        // Remove rows that disappeared.
+        List<String> stale = new ArrayList<>();
+        for (String key : chatRowViews.keySet()) {
+            if (!desiredKeys.contains(key)) stale.add(key);
+        }
+        for (String key : stale) {
+            View old = chatRowViews.remove(key);
+            chatRowSignatures.remove(key);
+            if (old != null && old.getParent() == chatStack) chatStack.removeView(old);
+            changed = true;
+        }
+        // Reconcile order in place: existing rows keep their instances and only move/insert.
+        for (int i = 0; i < desiredKeys.size(); i += 1) {
+            String key = desiredKeys.get(i);
+            View view = chatRowViews.get(key);
+            if (view == null) continue;
+            if (chatStack.getChildAt(i) == view) continue;
+            ViewGroup.LayoutParams lp = view.getLayoutParams();
+            if (!(lp instanceof LinearLayout.LayoutParams)) lp = new LinearLayout.LayoutParams(-1, -2);
+            if (view.getParent() == chatStack) chatStack.removeView(view);
+            else if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+            chatStack.addView(view, i, lp);
+            changed = true;
         }
         updateChatHeader();
-        chatPending.setVisibility(sidebar && !isVideoAnalysisReady(sidebarBvid(dbChatId, meta)) ? VISIBLE : GONE);
-        chatPending.setText(isVideoAnalysisReady(sidebarBvid(dbChatId, meta))
-            ? "" : "视频进阶分析进行中 · 完成后自动回答");
-        chatScroll.post(new Runnable() {
-            @Override
-            public void run() {
-                chatScroll.fullScroll(View.FOCUS_DOWN);
-            }
-        });
+        boolean ready = isVideoAnalysisReady(sidebarBvid(dbChatId, meta));
+        chatPending.setVisibility(sidebar && !ready ? VISIBLE : GONE);
+        chatPending.setText(ready ? "" : "视频进阶分析进行中 · 完成后自动回答");
+        if (changed) {
+            chatScroll.post(new Runnable() {
+                @Override
+                public void run() {
+                    chatScroll.fullScroll(View.FOCUS_DOWN);
+                }
+            });
+        }
     }
 
     private boolean isVisibleStep(AgentModels.Step step, boolean sidebar) {
