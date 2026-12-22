@@ -77,6 +77,8 @@ class ChatDrawerOverlay extends FrameLayout {
         default String currentVideoTitle() { return ""; }
         default String currentVideoCover() { return ""; }
         default void seekVideo(String bvid, double seconds) {}
+        /** Bottom edge of the visible video stage in pixels, or 0 when unknown. */
+        default int currentVideoBottom() { return 0; }
     }
 
     private static final int ACCENT_LIGHT = 0xFF2F5BEA;
@@ -591,7 +593,8 @@ class ChatDrawerOverlay extends FrameLayout {
         if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(view);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2);
         boolean canAnimate = animate && previous != null && previous.getParent() == this.peekSlot
-            && mode == MODE_COLLAPSED && sheet.getVisibility() == VISIBLE && getWidth() > 0;
+            && mode == MODE_COLLAPSED && sheet.getVisibility() == VISIBLE && getWidth() > 0
+            && sheetAnimator == null;
         if (!canAnimate) {
             if (previous != null && previous.getParent() == this.peekSlot) this.peekSlot.removeView(previous);
             this.peekSlot.addView(view, lp);
@@ -682,6 +685,10 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void updatePeekVisibility(boolean animate) {
         if (mode != MODE_COLLAPSED && mode != MODE_HIDDEN) return;
+        // A close animation owns sheet height/translation until it settles on the
+        // peek; resizing or sliding the sheet here would cancel that end action and
+        // leave the expanded panel stuck at peek height.
+        if (mode == MODE_COLLAPSED && sheetAnimator != null) return;
         boolean visible = peekAllowedByHost && !peekHidden;
         if (visible) {
             if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
@@ -818,35 +825,7 @@ class ChatDrawerOverlay extends FrameLayout {
         LinearLayout panel = new LinearLayout(context);
         panel.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout head = new LinearLayout(context);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(17), dp(6), dp(14), dp(6));
-        TextView title = new TextView(context);
-        title.setText("对话历史");
-        title.setTextColor(NativeTheme.foreground(context));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
-        title.setTypeface(NativeTheme.titleTypeface());
-        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView newChatBtn = new TextView(context);
-        newChatBtn.setText("+ 新对话");
-        newChatBtn.setTextColor(accent());
-        newChatBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        newChatBtn.setTypeface(NativeTheme.titleTypeface());
-        newChatBtn.setGravity(Gravity.CENTER);
-        newChatBtn.setBackground(null);
-        newChatBtn.setPadding(dp(8), dp(6), dp(2), dp(6));
-        newChatBtn.setContentDescription("新对话");
-        newChatBtn.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Haptics.tap(v);
-                openNewChat();
-            }
-        });
-        head.addView(newChatBtn, new LinearLayout.LayoutParams(-2, -2));
-        this.historyHeader = head;
-        panel.addView(head, new LinearLayout.LayoutParams(-1, -2));
+        panel.addView(buildHistoryShortcutRow(), new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout categoryTabs = new LinearLayout(context);
         categoryTabs.setOrientation(LinearLayout.HORIZONTAL);
@@ -861,6 +840,7 @@ class ChatDrawerOverlay extends FrameLayout {
         chatTabLp.leftMargin = dp(3);
         chatTabLp.rightMargin = dp(3);
         categoryTabs.addView(this.historyTabChat, chatTabLp);
+        this.historyHeader = categoryTabs;
         panel.addView(categoryTabs, new LinearLayout.LayoutParams(-1, -2));
         updateHistoryCategoryTabs();
 
@@ -897,6 +877,58 @@ class ChatDrawerOverlay extends FrameLayout {
         this.historyHint.setPadding(0, dp(7), 0, dp(11));
         panel.addView(this.historyHint, new LinearLayout.LayoutParams(-1, -2));
         return panel;
+    }
+
+    /** First row of the home pull-up drawer: modules that used to require expanding the toolbar. */
+    private LinearLayout buildHistoryShortcutRow() {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(10), dp(10), dp(6));
+        String[] ids = {"watch_later", "history", "search", "messages", "settings"};
+        String[] labels = {"稍后再看", "播放历史", "搜索", "消息", "设置"};
+        int[] icons = {R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history,
+            R.drawable.ic_nav_search, R.drawable.ic_nav_messages, R.drawable.ic_nav_settings};
+        for (int i = 0; i < ids.length; i += 1) {
+            final String id = ids[i];
+            LinearLayout item = new LinearLayout(context);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setContentDescription(labels[i]);
+            item.setPadding(dp(2), dp(5), dp(2), dp(5));
+            item.setBackground(NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0A111827, dp(14)));
+            ImageView icon = new ImageView(context);
+            icon.setImageResource(icons[i]);
+            icon.setColorFilter(NativeTheme.secondary(context));
+            item.addView(icon, new LinearLayout.LayoutParams(dp(21), dp(21)));
+            TextView label = new TextView(context);
+            label.setText(labels[i]);
+            label.setTextColor(NativeTheme.secondary(context));
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
+            label.setTypeface(NativeTheme.bodyTypeface());
+            label.setIncludeFontPadding(false);
+            label.setSingleLine(true);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-2, -2);
+            labelLp.topMargin = dp(3);
+            item.addView(label, labelLp);
+            item.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Haptics.tap(v);
+                    closeDrawer();
+                    onHistoryShortcutSelected(id);
+                }
+            });
+            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+            if (i > 0) itemLp.leftMargin = dp(4);
+            row.addView(item, itemLp);
+        }
+        return row;
+    }
+
+    void onHistoryShortcutSelected(String id) {
     }
 
     private LinearLayout buildChatPanel() {
@@ -1225,7 +1257,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (value == MODE_HISTORY) return historyHeight();
         if (value == MODE_CHAT) return chatHeight();
         if (value == MODE_ASK) return askHeight();
-        if (value == MODE_VIDEO) return chatHeight();
+        if (value == MODE_VIDEO) return videoHeight();
         if (value == MODE_COLLAPSED) return peekHeight();
         return 0;
     }
@@ -1625,7 +1657,7 @@ class ChatDrawerOverlay extends FrameLayout {
             } else if (mode == MODE_HISTORY) applySheetHeight(historyHeight());
             else if (mode == MODE_CHAT) applySheetHeight(chatHeight());
             else if (mode == MODE_ASK) applySheetHeight(askHeight());
-            else if (mode == MODE_VIDEO) applySheetHeight(chatHeight());
+            else if (mode == MODE_VIDEO) applySheetHeight(videoHeight());
         }
     }
 
@@ -1660,6 +1692,21 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private int askHeight() {
         return Math.min(Math.round(rootHeight() * 0.80f), rootHeight() - dp(64));
+    }
+
+    /** Video AI window stays below the video stage and never grows to cover it. */
+    private int videoHeight() {
+        int root = Math.max(1, rootHeight());
+        int reserved = dp(48);
+        int max = Math.min(Math.round(root * 0.58f), root - reserved);
+        if (host != null) {
+            int bottom = host.currentVideoBottom();
+            if (bottom > 0 && bottom < root) {
+                int available = root - bottom - dp(4);
+                if (available > dp(160)) max = Math.min(max, available);
+            }
+        }
+        return Math.max(Math.min(dp(160), root - reserved), Math.min(max, root - reserved));
     }
 
     private int dp(float value) {

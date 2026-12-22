@@ -10,9 +10,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Global bottom drawer for the main shell. The peek keeps the original four
- * compact slots (视频流 / 动态 / AI / 当前第四个入口，默认设置); swiping up opens
- * global conversation history; tapping a conversation expands the chat.
+ * Global bottom drawer for the main shell. The peek keeps four compact slots
+ * (视频流 / 动态 / 收藏夹 / 当前第四个入口，默认设置); swiping up opens the
+ * drawer with module shortcuts and conversation history.
  */
 final class GlassTabBarView extends ChatDrawerOverlay {
     interface OnReselect {
@@ -67,13 +67,13 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     }
 
     private boolean isFixed(String id) {
-        return "recommend".equals(id) || "dynamic".equals(id) || "fish".equals(id);
+        return "recommend".equals(id) || "dynamic".equals(id) || "favorites".equals(id) || "fish".equals(id);
     }
 
     private String[] compactIds() {
         String extra = activeExtraId;
         if (isFixed(extra) || indexOf(extra) < 0) extra = "settings";
-        return new String[]{"recommend", "dynamic", "fish", extra};
+        return new String[]{"recommend", "dynamic", "favorites", extra};
     }
 
     private void rebuild() {
@@ -297,6 +297,11 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             syncPeekAfterViewSwap(true);
             setPeekView(next, true);
         }
+    }
+
+    @Override
+    void onHistoryShortcutSelected(String id) {
+        if (onSelect != null) onSelect.select(id);
     }
 
     View peekAnchor() {
