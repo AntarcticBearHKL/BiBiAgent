@@ -1535,6 +1535,44 @@ final class SidebarAiService {
         return cloneJson(merged);
     }
 
+    private void notifyProcessChanged(String bvid) {
+        String key = bvid == null ? "" : bvid.trim();
+        if (key.isEmpty()) return;
+        boolean changed = false;
+        synchronized (publishLock) {
+            synchronized (lock) {
+                JSONObject merged = mergedSnapshots.get(key);
+                if (merged == null) return;
+                long rev = publishedRevisions.containsKey(key) ? publishedRevisions.get(key) + 1L
+                    : Math.max(1L, merged.optLong("revision", 1L)) + 1L;
+                publishedRevisions.put(key, rev);
+                try {
+                    merged.put("revision", rev);
+                    merged.put("process_revision", rev);
+                    changed = true;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (changed) notifyListeners(key);
+    }
+
+    /** Live process timeline for the video's main conversation (advanced, initial and ask threads). */
+    JSONArray processSteps(String bvid) {
+        JSONArray out = new JSONArray();
+        String key = bvid == null ? "" : bvid.trim();
+        if (key.isEmpty()) return out;
+        synchronized (store) {
+            AgentModels.Chat chat = store.get(chatIdFor(key));
+            if (chat == null || chat.steps == null) return out;
+            for (int i = 0; i < chat.steps.size(); i += 1) {
+                AgentModels.Step step = chat.steps.get(i);
+                if (step != null) out.put(step.toJson());
+            }
+        }
+        return out;
+    }
+
     private void hydrateWorkingFromMergedLocked(String key, JSONObject merged) {
         if (merged == null) return;
         JSONObject fin = merged.optJSONObject("final");
@@ -3420,6 +3458,7 @@ final class SidebarAiService {
         } else {
             engine.notifySidebarHistoryChanged(entryId);
         }
+        notifyProcessChanged(bvid);
     }
 
     private void upsertStepsInChat(String entryId, List<AgentModels.Step> steps, double[] usage, boolean beforeOverview) {
@@ -3523,6 +3562,7 @@ final class SidebarAiService {
             store.saveFromSidebar(chat);
         }
         if (!inInitialTask()) engine.notifySidebarHistoryChanged(entryId);
+        notifyProcessChanged(bvid);
     }
 
     private AgentModels.Chat chatForSidebar(String bvid) {
@@ -4000,6 +4040,7 @@ final class SidebarAiService {
         } else if (changed) {
             engine.notifySidebarLiveChanged(entryId);
         }
+        if (changed) notifyProcessChanged(bvid);
     }
 
     private boolean updateRunningThinkingInChat(String entryId, String thinkId, String thinking, String detail) {
@@ -4632,6 +4673,7 @@ final class SidebarAiService {
             }
         }
         engine.notifySidebarHistoryChanged(entryId);
+        notifyProcessChanged(bvid);
     }
 
     // ------------------------------------------------------------ generation conversation
@@ -4849,6 +4891,7 @@ final class SidebarAiService {
             }
         }
         if (!inInitialTask()) engine.notifySidebarHistoryChanged(entryId);
+        notifyProcessChanged(bvid);
     }
 
     private static void insertAssistantMessageBeforeFollowups(JSONArray messages, String content) {
@@ -5272,6 +5315,7 @@ final class SidebarAiService {
             }
         }
         engine.notifySidebarHistoryChanged(chatIdFor(bvid));
+        notifyProcessChanged(bvid);
         setPhase(bvid, generation, "ready");
         publishMergedAndPersist(bvid);
     }

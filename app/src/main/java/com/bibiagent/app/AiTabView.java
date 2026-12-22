@@ -123,6 +123,8 @@ final class AiTabView extends FrameLayout {
     private final Map<String, SectionEntry> sectionCache = new HashMap<>();
 
     private JSONObject bundle;
+    private JSONArray processSteps = new JSONArray();
+    private String processSignature = "";
     private boolean bundleLoaded;
     private boolean analyzing;
     private String analyzeError = "";
@@ -421,6 +423,8 @@ final class AiTabView extends FrameLayout {
         this.lastCid = item == null ? 0L : item.cid;
         this.bound = true;
         this.bundle = null;
+        this.processSteps = new JSONArray();
+        this.processSignature = "";
         this.bundleLoaded = false;
         this.analyzing = false;
         this.analyzeError = "";
@@ -463,11 +467,14 @@ final class AiTabView extends FrameLayout {
                         bundleLoaded = true;
                         bundleDirty = false;
                         if (result != null) {
-                            acceptBundle(result);
+                            JSONObject cachedProcess = result;
+                            acceptBundle(cachedProcess);
                             renderFeed();
-                            String phase = result.optString("phase", "ready");
+                            String phase = cachedProcess.optString("phase", "ready");
                             if ("draft".equals(phase) || "enriching".equals(phase)) {
                                 runAnalyze(id, false);
+                            } else {
+                                scheduleBundleRefresh(0L);
                             }
                         } else {
                             renderFeed();
@@ -514,6 +521,7 @@ final class AiTabView extends FrameLayout {
                             }
                         }
                         renderFeed();
+                        scheduleBundleRefresh(0L);
                     }
                 });
             }
@@ -541,26 +549,41 @@ final class AiTabView extends FrameLayout {
             @Override
             public void run() {
                 JSONObject next = null;
+                JSONArray nextProcess = null;
                 try {
                     next = sidebar.cachedBundle(id);
                 } catch (Throwable ignored) {
                 }
+                try {
+                    nextProcess = sidebar.processSteps(id);
+                } catch (Throwable ignored) {
+                }
                 final JSONObject result = next;
+                final JSONArray processResult = nextProcess;
                 main.post(new Runnable() {
                     @Override
                     public void run() {
                         if (seq == refreshSeq) refreshInFlight = false;
                         if (destroyed || !bound || token != loadToken || !key.equals(videoKey())) return;
-                        if (result != null) {
-                            boolean accepted = acceptBundle(result);
-                            if ((accepted || pendingRender) && isUiActive()) renderFeed();
-                            else if (accepted || pendingRender) pendingRender = true;
-                        }
+                        boolean processChanged = updateProcessSteps(processResult);
+                        boolean accepted = result != null && acceptBundle(result);
+                        if ((accepted || processChanged || pendingRender) && isUiActive()) renderFeed();
+                        else if (accepted || processChanged || pendingRender) pendingRender = true;
                         if (bundleDirty && isUiActive()) scheduleBundleRefresh(REFRESH_DEBOUNCE_MS);
                     }
                 });
             }
         });
+    }
+
+    private boolean updateProcessSteps(JSONArray next) {
+        if (next == null) next = new JSONArray();
+        String raw = next.toString();
+        String sig = Integer.toHexString(raw.hashCode()) + "|" + raw.length();
+        if (sig.equals(processSignature)) return false;
+        processSignature = sig;
+        processSteps = next;
+        return true;
     }
 
     private boolean acceptBundle(JSONObject next) {
@@ -1106,6 +1129,15 @@ final class AiTabView extends FrameLayout {
                     }));
                 }
             }
+            if (processSteps != null && processSteps.length() > 0) {
+                final JSONArray stepsRef = processSteps;
+                desired.add(obtainSection("process", processSignature, new SectionFactory() {
+                    @Override
+                    public View create() {
+                        return buildProcessSection(stepsRef);
+                    }
+                }));
+            }
             List<JsonBlock> blocks = overviewOf(bundle);
             if (bundle != null && !blocks.isEmpty()) {
                 final List<JsonBlock> heroBlocks = blocks;
@@ -1306,6 +1338,102 @@ final class AiTabView extends FrameLayout {
         });
         flow.addView(action);
         return wrap;
+    }
+
+    private View buildProcessSection(JSONArray steps) {
+        LinearLayout sec = baseSection();
+        TextView count = new TextView(context);
+        count.setTextColor(colTextFaint);
+        count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        count.setTypeface(NativeTheme.bodyTypeface());
+        count.setText(steps.length() + " 步");
+        LinearLayout title = sectionTitle("生成过程", count);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+        titleParams.bottomMargin = dp(10f);
+        sec.addView(title, titleParams);
+        for (int i = 0; i < steps.length(); i += 1) {
+            JSONObject step = steps.optJSONObject(i);
+            if (step == null) continue;
+            String kind = step.optString("kind", "");
+            String id = step.optString("id", "");
+            String state = step.optString("state", "");
+            boolean running = "running".equals(state);
+            boolean failed = "failed".equals(state);
+            String titleText = step.optString("title", "").trim();
+            if ("user".equals(kind)) titleText = "你";
+            else if ("side-draft".equals(id)) titleText = "初始对话 · 初稿";
+            else if ("side-overview".equals(id)) titleText = "进阶主线 · 定稿";
+            else if (id.startsWith("side-reply-")) titleText = "追问回复";
+            if (titleText.isEmpty()) {
+                if ("prompt".equals(kind)) titleText = "提示词";
+                else if ("thinking".equals(kind)) titleText = "思考";
+                else if ("tool_call".equals(kind) || "tool_result".equals(kind)) {
+                    titleText = step.optString("tool", "");
+                    if (titleText.isEmpty()) titleText = "工具";
+                } else if ("user".equals(kind)) titleText = "你";
+                else titleText = "过程";
+            }
+            String meta = step.optString("meta", "").trim();
+            StringBuilder header = new StringBuilder(titleText);
+            if (!meta.isEmpty() && !meta.equals(titleText)) header.append(" · ").append(meta);
+            if (running) header.append(" · 进行中");
+            else if (failed) header.append(" · 失败");
+            long ms = step.optLong("ms", 0L);
+            long tokens = step.optLong("tokens", 0L);
+            if (ms > 0 && !running) header.append(" · ").append(ms).append("ms");
+            if (tokens > 0 && !running) header.append(" · ").append(tokens).append(" tok");
+
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(10f), dp(8f), dp(10f), dp(8f));
+            row.setBackground(NativeTheme.rounded(colSurface2, dp(10f)));
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+            if (i > 0) rowLp.topMargin = dp(7f);
+            TextView head = new TextView(context);
+            head.setText(header.toString());
+            head.setTextColor(failed ? colDanger : (running ? colAccent : colTextDim));
+            head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            head.setTypeface(NativeTheme.boldTypeface());
+            head.setSingleLine(true);
+            head.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(head, new LinearLayout.LayoutParams(-1, -2));
+
+            String body = "";
+            if ("prompt".equals(kind) || "thinking".equals(kind)) {
+                body = nonEmpty(step.optString("thinking", ""), step.optString("detail", ""));
+            } else if ("tool_call".equals(kind)) {
+                body = nonEmpty(step.optString("arguments", ""), step.optString("detail", ""));
+            } else if ("tool_result".equals(kind)) {
+                body = nonEmpty(step.optString("output", ""), step.optString("detail", ""));
+            } else {
+                body = nonEmpty(step.optString("thinking", ""), nonEmpty(step.optString("detail", ""), step.optString("output", "")));
+            }
+            if (!body.trim().isEmpty()) {
+                TextView bodyView = new TextView(context);
+                bodyView.setText(clipProcessText(body, 1400));
+                bodyView.setTextColor(failed ? colDanger : (running ? colText : colTextDim));
+                bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                bodyView.setTypeface(NativeTheme.bodyTypeface());
+                applyLineHeight(bodyView, 11f, 1.5f);
+                LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
+                bodyLp.topMargin = dp(3f);
+                row.addView(bodyView, bodyLp);
+            }
+            sec.addView(row, rowLp);
+        }
+        return sec;
+    }
+
+    private static String nonEmpty(String first, String fallback) {
+        if (first != null && !first.trim().isEmpty()) return first;
+        return fallback == null ? "" : fallback;
+    }
+
+    private static String clipProcessText(String text, int max) {
+        if (text == null) return "";
+        String value = text.trim();
+        if (value.length() <= max) return value;
+        return value.substring(0, max) + "…";
     }
 
     private View buildHeroSection(List<JsonBlock> blocks) {
