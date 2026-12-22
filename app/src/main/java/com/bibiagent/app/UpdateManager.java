@@ -31,7 +31,7 @@ import org.json.JSONObject;
 /* JADX INFO: GitHub Releases updater with optional download-and-overwrite install. */
 final class UpdateManager {
     private static final String TAG = "BiBiAgentUpdate";
-    private static final String REPO = "AntarcticBearHKL/BiBiAgent";
+    private static final String REPO = "AntarcticBearHKL/BiBiAgent-Mobile";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases?per_page=30";
     private static final String KEY_AUTO = "github_auto_update";
     private static final String KEY_LAST_CHECK = "github_last_check";

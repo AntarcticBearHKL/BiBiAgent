@@ -19,7 +19,7 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Net.Http
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$Repo = "AntarcticBearHKL/BiBiAgent"
+$Repo = "AntarcticBearHKL/BiBiAgent-Mobile"
 $ApiBase = "https://api.github.com"
 $DownloadDir = [Environment]::GetFolderPath("Desktop")
 

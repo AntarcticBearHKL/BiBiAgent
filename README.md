@@ -1,6 +1,6 @@
-# BiBiAgent（哔哔姬）— native mobile client
+# BiBiAgent-Mobile
 
-BiBiAgent（中文名：哔哔姬）is a native iOS + Android Bilibili video client. The app contains **no
+哔哔姬移动端 — native iOS + Android Bilibili video client. The app contains **no
 WebView, HTML, CSS, JavaScript, local web server, or bundled web UI**.
 
 - iOS: Swift, UIKit, AVFoundation, AVKit.

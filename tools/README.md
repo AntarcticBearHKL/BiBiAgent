@@ -4,7 +4,7 @@
 
 ## 用途
 
-- 读取 `AntarcticBearHKL/BiBiAgent` 最近成功的 `ios-native` 和 `android-debug` 运行
+- 读取 `AntarcticBearHKL/BiBiAgent-Mobile` 最近成功的 `ios-native` 和 `android-debug` 运行
 - 显示运行号、提交、时间，以及 **IPA / APK 安装包的实际大小**
 - 点“下载双端”把两个安装包直接下载到**桌面**：
   - `C:\Users\antar\Desktop\bibiagent-ios-unsigned.ipa`
