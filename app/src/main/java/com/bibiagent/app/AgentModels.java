@@ -276,6 +276,7 @@ final class AgentModels {
             row.note = note;
             row.openedBvid = openedBvid == null ? "" : openedBvid;
             row.openedTitle = openedTitle == null ? "" : openedTitle;
+            row.clipCount = clipCount;
             row.sidebarBundle = sidebarBundle;
             return row;
         }

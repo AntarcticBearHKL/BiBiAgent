@@ -815,7 +815,7 @@ final class VideoAiPanel extends LinearLayout {
         if (steps != null) {
             for (int i = 0; i < steps.size(); i += 1) {
                 AgentModels.Step s = steps.get(i);
-                if (s != null && isProcessKind(s.kind)) process.add(s);
+                if (s != null && isAdvancedStep(s)) process.add(s);
             }
         }
         JSONObject insights = bundle == null ? null : bundle.optJSONObject("insights");
@@ -891,6 +891,15 @@ final class VideoAiPanel extends LinearLayout {
     private static boolean isProcessKind(String kind) {
         return "prompt".equals(kind) || "thinking".equals(kind) || "tool_call".equals(kind)
             || "tool_result".equals(kind) || "error".equals(kind);
+    }
+
+    /** Analysis process rows shown in the advanced tab (exclude follow-up Q&A rows). */
+    private static boolean isAdvancedStep(AgentModels.Step s) {
+        if (s == null) return false;
+        String id = safe(s.id);
+        if (id.startsWith("side-follow-")) return false;
+        if ("side-draft".equals(id) || "side-overview".equals(id)) return true;
+        return isProcessKind(s.kind);
     }
 
     private static boolean hasInsightsContent(JSONObject insights) {
@@ -973,9 +982,12 @@ final class VideoAiPanel extends LinearLayout {
     private void addProcessCard(LinearLayout box, AgentModels.Step step, boolean first) {
         if (step == null) return;
         String kind = safe(step.kind);
+        String stepId = safe(step.id);
         boolean running = "running".equals(step.state);
         boolean failed = "failed".equals(step.state);
         String title = safe(step.title).trim();
+        if ("side-draft".equals(stepId)) title = "初始对话 · 初稿";
+        else if ("side-overview".equals(stepId)) title = "进阶主线 · 定稿";
         if (title.isEmpty()) {
             if ("prompt".equals(kind)) title = "提示词";
             else if ("thinking".equals(kind)) title = "思考";
@@ -1792,10 +1804,14 @@ final class VideoAiPanel extends LinearLayout {
         h = 31 * h + safe(s.kind).hashCode();
         h = 31 * h + safe(s.state).hashCode();
         h = 31 * h + safe(s.title).hashCode();
+        h = 31 * h + safe(s.meta).hashCode();
+        h = 31 * h + safe(s.tool).hashCode();
         h = 31 * h + safe(s.detail).hashCode();
         h = 31 * h + safe(s.thinking).hashCode();
         h = 31 * h + safe(s.output).hashCode();
         h = 31 * h + safe(s.arguments).hashCode();
+        h = 31 * h + (int) (s.ms ^ (s.ms >>> 32));
+        h = 31 * h + (int) (s.tokens ^ (s.tokens >>> 32));
         h = 31 * h + (s.images == null ? 0 : s.images.size());
         return h;
     }

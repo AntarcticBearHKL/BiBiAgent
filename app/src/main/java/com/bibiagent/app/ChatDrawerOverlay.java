@@ -1918,12 +1918,18 @@ class ChatDrawerOverlay extends FrameLayout {
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (!(holder instanceof HistoryHolder) && !(holder instanceof HistoryVideoHolder)) {
+                if (holder.itemView instanceof TextView) {
+                    ((TextView) holder.itemView).setText(historyCategoryLoading ? "加载中…"
+                        : (historyCategory == HISTORY_CATEGORY_VIDEO ? "还没有视频 AI 记录" : "还没有对话记录"));
+                }
+                return;
+            }
             if (position < 0 || position >= historyChats.size()) return;
             if (holder instanceof HistoryVideoHolder) {
                 bindVideoRow((HistoryVideoHolder) holder, historyChats.get(position));
                 return;
             }
-            if (!(holder instanceof HistoryHolder)) return;
             HistoryHolder h = (HistoryHolder) holder;
             final AgentModels.Chat chat = historyChats.get(position);
             String currentVideo = host == null ? "" : host.currentVideoBvid();

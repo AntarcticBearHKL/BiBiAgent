@@ -4860,37 +4860,61 @@ final class SidebarAiService {
         String entryId = taskChatId(bvid);
         String warningText = warning == null ? "" : warning;
         String stepId = "side-enrich-warning-" + (runTag == null || runTag.isEmpty() ? "error" : runTag);
+        boolean initialTask = inInitialTask();
         synchronized (store) {
+            AgentModels.Step step = new AgentModels.Step();
+            step.id = stepId;
+            step.at = System.currentTimeMillis();
+            step.kind = "thinking";
+            step.title = "未完成";
+            step.meta = "系统检查";
+            step.state = "failed";
+            step.detail = warningText;
+            step.thinking = warningText;
+            step.tool = "system";
             AgentModels.Chat saved = store.get(entryId);
             if (saved != null) {
                 for (int i = 0; i < saved.steps.size(); i += 1) {
-                    AgentModels.Step step = saved.steps.get(i);
-                    if (step != null && "running".equals(step.state)) {
-                        AgentModels.Step copy = step.copy();
+                    AgentModels.Step row = saved.steps.get(i);
+                    if (row != null && "running".equals(row.state)) {
+                        AgentModels.Step copy = row.copy();
                         copy.state = "failed";
                         saved.steps.set(i, copy);
                     }
                 }
-                AgentModels.Step step = new AgentModels.Step();
-                step.id = stepId;
-                step.at = System.currentTimeMillis();
-                step.kind = "thinking";
-                step.title = "未完成";
-                step.meta = "系统检查";
-                step.state = "failed";
-                step.detail = warningText;
-                step.thinking = warningText;
-                step.tool = "system";
                 insertGeneratedStepLocked(saved.steps, step);
-                if (!inInitialTask()) saved.sidebarBundle = cloneJson(updated);
+                if (!initialTask) saved.sidebarBundle = cloneJson(updated);
                 saved.systemPrompt = "";
                 saved.state = "idle";
                 saved.note = "AI 陪看 · 未完成";
                 saved.updatedAt = System.currentTimeMillis() / 1000L;
                 store.saveFromSidebar(saved);
             }
+            if (initialTask) {
+                // Mirror the initial draft's failure into the video's main chat:
+                // settle its mirrored running rows and show the same system warning.
+                AgentModels.Chat main = store.get(chatIdFor(bvid));
+                if (main != null) {
+                    boolean changed = false;
+                    for (int i = 0; i < main.steps.size(); i += 1) {
+                        AgentModels.Step row = main.steps.get(i);
+                        String sid = row == null || row.id == null ? "" : row.id;
+                        if (row != null && "running".equals(row.state) && sid.startsWith("side-draft-")) {
+                            AgentModels.Step copy = row.copy();
+                            copy.state = "failed";
+                            main.steps.set(i, copy);
+                            changed = true;
+                        }
+                    }
+                    if (insertGeneratedStepLocked(main.steps, step.copy())) changed = true;
+                    if (changed) {
+                        main.updatedAt = System.currentTimeMillis() / 1000L;
+                        store.saveFromSidebar(main);
+                    }
+                }
+            }
         }
-        if (!inInitialTask()) engine.notifySidebarHistoryChanged(entryId);
+        engine.notifySidebarHistoryChanged(initialTask ? chatIdFor(bvid) : entryId);
         notifyProcessChanged(bvid);
     }
 
