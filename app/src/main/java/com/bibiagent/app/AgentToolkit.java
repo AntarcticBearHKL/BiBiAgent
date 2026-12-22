@@ -764,12 +764,12 @@ final class AgentToolkit {
             mmr.setDataSource(range);
             Bitmap frame = null;
             try {
-                frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST);
             } catch (Throwable ignored) {
             }
             if (frame == null) {
                 try {
-                    frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST);
+                    frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                 } catch (Throwable ignored) {
                 }
             }
@@ -800,12 +800,12 @@ final class AgentToolkit {
             }
             Bitmap frame = null;
             try {
-                frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST);
             } catch (Throwable ignored) {
             }
             if (frame == null) {
                 try {
-                    frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST);
+                    frame = mmr.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                 } catch (Throwable ignored) {
                 }
             }

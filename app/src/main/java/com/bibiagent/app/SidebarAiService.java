@@ -2104,6 +2104,19 @@ final class SidebarAiService {
     String captureFrameRegion(String bvid, long cid, double seconds,
                               float left, float top, float right, float bottom,
                               Path normalizedStrokePath) throws Exception {
+        return captureFrameRegion(bvid, cid, seconds, left, top, right, bottom,
+            normalizedStrokePath, null);
+    }
+
+    /**
+     * Crop the circled region from the exact frame currently shown on screen when
+     * available; only fall back to media extraction when no displayed frame was
+     * supplied. This keeps both the picture and the ring position identical to
+     * what the user saw while circling.
+     */
+    String captureFrameRegion(String bvid, long cid, double seconds,
+                              float left, float top, float right, float bottom,
+                              Path normalizedStrokePath, Bitmap displayedFrame) throws Exception {
         String id = bvid == null ? "" : bvid.trim();
         if (id.isEmpty() || cid <= 0) throw new IllegalStateException("缺少视频信息");
         float l = Math.max(0f, Math.min(1f, Math.min(left, right)));
@@ -2112,9 +2125,14 @@ final class SidebarAiService {
         float b = Math.max(0f, Math.min(1f, Math.max(top, bottom)));
         if (r - l < 0.02f) { l = Math.max(0f, l - 0.05f); r = Math.min(1f, r + 0.05f); }
         if (b - t < 0.02f) { t = Math.max(0f, t - 0.08f); b = Math.min(1f, b + 0.08f); }
-        byte[] jpeg = toolkit.sidebarPreviewFrameJpeg(id, cid, seconds, 960);
-        Bitmap src = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-        if (src == null) throw new IllegalStateException("无法解码当前画面");
+        Bitmap src = displayedFrame;
+        boolean ownSrc = false;
+        if (src == null || src.isRecycled()) {
+            byte[] jpeg = toolkit.sidebarPreviewFrameJpeg(id, cid, seconds, 960);
+            src = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+            if (src == null) throw new IllegalStateException("无法解码当前画面");
+            ownSrc = true;
+        }
         try {
             int sw = src.getWidth();
             int sh = src.getHeight();
@@ -2146,7 +2164,9 @@ final class SidebarAiService {
                 try { output.recycle(); } catch (Throwable ignored) {}
             }
         } finally {
-            try { src.recycle(); } catch (Throwable ignored) {}
+            if (ownSrc) {
+                try { src.recycle(); } catch (Throwable ignored) {}
+            }
         }
     }
 

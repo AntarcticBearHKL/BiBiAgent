@@ -11,6 +11,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.graphics.RenderEffect;
 import android.graphics.RectF;
@@ -29,6 +30,7 @@ import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -267,6 +269,8 @@ final class PlayerOverlay extends FrameLayout {
     private boolean arDispatchActive;
     private boolean arSwallowUntilUp;
     private boolean arPausedWasPlaying;
+    private long arStartPositionMs;
+    private Bitmap arStartFrame;
     private boolean askDrawerActive;
     private boolean arSubmitted;
     private long arCaptureToken;
@@ -1131,6 +1135,7 @@ final class PlayerOverlay extends FrameLayout {
             @Override
             public void onDrawerClosed() {
                 if (PlayerOverlay.this.arOverlay != null) PlayerOverlay.this.arOverlay.cancel();
+                PlayerOverlay.this.recycleArStartFrame();
                 PlayerOverlay.this.arGestureActive = false;
                 PlayerOverlay.this.askDrawerActive = false;
                 PlayerOverlay.this.arCaptureToken++;
@@ -1310,7 +1315,34 @@ final class PlayerOverlay extends FrameLayout {
             hideArHint();
             if (this.arOverlay != null && this.arOverlay.isActive()) {
                 this.arOverlay.cancel();
+                this.recycleArStartFrame();
                 this.arGestureActive = false;
+            }
+        }
+    }
+
+    /** Capture the exact frame currently drawn by the texture surface. */
+    private Bitmap captureArVideoFrame() {
+        try {
+            View surface = this.engine.videoSurface();
+            if (surface instanceof TextureView) {
+                TextureView texture = (TextureView) surface;
+                if (texture.isAvailable() && texture.getWidth() > 0 && texture.getHeight() > 0) {
+                    return texture.getBitmap(texture.getWidth(), texture.getHeight());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private void recycleArStartFrame() {
+        Bitmap frame = this.arStartFrame;
+        this.arStartFrame = null;
+        if (frame != null) {
+            try {
+                frame.recycle();
+            } catch (Throwable ignored) {
             }
         }
     }
@@ -1343,6 +1375,9 @@ final class PlayerOverlay extends FrameLayout {
         if (!isFullscreenArStage() || this.arGestureActive) return;
         this.arGestureActive = true;
         this.arPausedWasPlaying = this.engine.isPlaying() || this.engine.isWantPlay();
+        this.arStartPositionMs = Math.max(0L, this.engine.player().getCurrentPosition());
+        this.recycleArStartFrame();
+        this.arStartFrame = captureArVideoFrame();
         if (this.engine.isPlaying()) {
             this.engine.pause();
             updatePlayState(false);
@@ -1378,6 +1413,7 @@ final class PlayerOverlay extends FrameLayout {
         Log.i(TAG, "ar gesture finish selected=" + selected + " region=" + (region == null ? "null" : region[0] + "," + region[1] + "," + region[2] + "," + region[3]));
         if (!selected || region == null || this.item == null || this.item.bvid == null || this.item.bvid.trim().isEmpty()) {
             if (this.arOverlay != null) this.arOverlay.cancel();
+            this.recycleArStartFrame();
             if (this.arPausedWasPlaying) {
                 this.arPausedWasPlaying = false;
                 this.engine.play();
@@ -1391,8 +1427,10 @@ final class PlayerOverlay extends FrameLayout {
         final float b = region[3];
         final Path stroke = strokePath;
         final long cid = this.currentPageCid > 0 ? this.currentPageCid : (this.item.cid > 0 ? this.item.cid : 0L);
-        final long positionMs = Math.max(0L, this.engine.player().getCurrentPosition());
+        final long positionMs = Math.max(0L, this.arStartPositionMs);
         final double seconds = positionMs / 1000.0;
+        final Bitmap frameBitmap = this.arStartFrame;
+        this.arStartFrame = null;
         final String bvid = this.item.bvid.trim();
         final String title = this.item.title == null ? "" : this.item.title;
         ensureChatDrawer();
@@ -1403,33 +1441,50 @@ final class PlayerOverlay extends FrameLayout {
             this.chatDrawer.showAsk(bvid, title, seconds);
             this.chatDrawer.bringToFront();
         }
-        this.arPool.execute(new Runnable() {
-            @Override
-            public void run() {
-                String path = "";
-                String failure = "";
-                try {
-                    path = agentEngine.sidebar().captureFrameRegion(bvid, cid, seconds, l, t, r, b, stroke);
-                } catch (Throwable error) {
-                    failure = AgentEngine.messageOf(error);
-                }
-                final String captured = path;
-                final String error = failure;
-                main.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (token != arCaptureToken || destroyed || closing || chatDrawer == null) return;
-                        if (!error.isEmpty() || captured == null || captured.isEmpty()) {
-                            chatDrawer.markAskFrameFailed();
-                            return;
+        try {
+            this.arPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    String path = "";
+                    String failure = "";
+                    try {
+                        path = agentEngine.sidebar().captureFrameRegion(bvid, cid, seconds, l, t, r, b, stroke, frameBitmap);
+                    } catch (Throwable error) {
+                        failure = AgentEngine.messageOf(error);
+                    } finally {
+                        if (frameBitmap != null) {
+                            try {
+                                frameBitmap.recycle();
+                            } catch (Throwable ignored) {
+                            }
                         }
-                        long total = Math.round(seconds);
-                        String label = "圈选画面 · " + String.format(Locale.US, "%02d:%02d", total / 60, total % 60);
-                        chatDrawer.setAskFrame(captured, label);
                     }
-                });
+                    final String captured = path;
+                    final String error = failure;
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (token != arCaptureToken || destroyed || closing || chatDrawer == null) return;
+                            if (!error.isEmpty() || captured == null || captured.isEmpty()) {
+                                chatDrawer.markAskFrameFailed();
+                                return;
+                            }
+                            long total = Math.round(seconds);
+                            String label = "圈选画面 · " + String.format(Locale.US, "%02d:%02d", total / 60, total % 60);
+                            chatDrawer.setAskFrame(captured, label);
+                        }
+                    });
+                }
+            });
+        } catch (Throwable error) {
+            if (frameBitmap != null) {
+                try {
+                    frameBitmap.recycle();
+                } catch (Throwable ignored) {
+                }
             }
-        });
+            if (this.chatDrawer != null) this.chatDrawer.markAskFrameFailed();
+        }
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -5329,6 +5384,7 @@ final class PlayerOverlay extends FrameLayout {
         Log.i("BiBiAgentBack", "destroy child views");
         this.main.removeCallbacks(this.arHintHideRunnable);
         this.arCaptureToken++;
+        this.recycleArStartFrame();
         try { this.arPool.shutdownNow(); } catch (Throwable ignored) {}
         this.danmaku.destroy();
         Log.i("BiBiAgentBack", "destroy danmaku done");
