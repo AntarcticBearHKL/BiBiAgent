@@ -167,7 +167,20 @@ class ChatDrawerOverlay extends FrameLayout {
     private TextView chatSend;
     private final Map<String, View> chatRowViews = new LinkedHashMap<>();
     private final Map<String, String> chatRowSignatures = new LinkedHashMap<>();
+    private final Map<String, ProcessRow> chatProcessRows = new LinkedHashMap<>();
     private String chatRenderedChatId = "";
+
+    private static final class ProcessRow {
+        final LinearLayout root;
+        final TextView header;
+        final TextView body;
+
+        ProcessRow(LinearLayout root, TextView header, TextView body) {
+            this.root = root;
+            this.header = header;
+            this.body = body;
+        }
+    }
     private final Map<String, AgentModels.Step> dbSteps = new LinkedHashMap<>();
     private final List<String> dbOrder = new ArrayList<>();
     private String dbChatId = "";
@@ -1311,6 +1324,7 @@ class ChatDrawerOverlay extends FrameLayout {
         chatRenderPending = false;
         chatRowViews.clear();
         chatRowSignatures.clear();
+        chatProcessRows.clear();
         chatRenderedChatId = "";
         chatTitle.setText("对话");
         chatBadge.setVisibility(GONE);
@@ -2099,6 +2113,7 @@ class ChatDrawerOverlay extends FrameLayout {
             chatRenderedChatId = dbChatId;
             chatRowViews.clear();
             chatRowSignatures.clear();
+            chatProcessRows.clear();
             chatStack.removeAllViews();
         }
         JSONObject meta = dbMeta;
@@ -2160,6 +2175,24 @@ class ChatDrawerOverlay extends FrameLayout {
                 String key = step.id == null || step.id.isEmpty() ? "step-" + i : step.id;
                 String sig = step.toJson().toString();
                 desiredKeys.add(key);
+                if (isProcessKind(step.kind)) {
+                    ProcessRow holder = chatProcessRows.get(key);
+                    if (holder == null) {
+                        holder = buildProcessRow(step);
+                        chatProcessRows.put(key, holder);
+                        chatRowViews.put(key, holder.root);
+                        chatRowSignatures.put(key, sig);
+                        changed = true;
+                    } else {
+                        String oldSig = chatRowSignatures.get(key);
+                        bindProcessRow(holder, step);
+                        if (!sig.equals(oldSig)) {
+                            chatRowSignatures.put(key, sig);
+                            changed = true;
+                        }
+                    }
+                    continue;
+                }
                 View row = chatRowViews.get(key);
                 String oldSig = chatRowSignatures.get(key);
                 if (row == null || !sig.equals(oldSig)) {
@@ -2179,6 +2212,7 @@ class ChatDrawerOverlay extends FrameLayout {
         for (String key : stale) {
             View old = chatRowViews.remove(key);
             chatRowSignatures.remove(key);
+            chatProcessRows.remove(key);
             if (old != null && old.getParent() == chatStack) chatStack.removeView(old);
             changed = true;
         }
@@ -2211,20 +2245,109 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private boolean isVisibleStep(AgentModels.Step step, boolean sidebar) {
         if (step == null || step.kind == null) return false;
-        if ("user".equals(step.kind)) {
+        String kind = step.kind;
+        if ("user".equals(kind)) {
             if (step.id != null && step.id.startsWith("side-prompt")) return false;
             return !isEmpty(step.thinking) || !isEmpty(step.detail) || (step.images != null && !step.images.isEmpty());
         }
-        if ("assistant".equals(step.kind)) {
+        if ("assistant".equals(kind)) {
             String id = step.id == null ? "" : step.id;
             if (id.startsWith("side-prompt") || id.startsWith("side-follow-")) return false;
             if (sidebar) {
-                if (!"side-overview".equals(id) && !id.startsWith("side-reply-")) return false;
+                if (!"side-overview".equals(id) && !"side-draft".equals(id) && !id.startsWith("side-reply-")) return false;
             }
             String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
             return !isEmpty(text);
         }
-        return "error".equals(step.kind) && !isEmpty(step.thinking);
+        if (isProcessKind(kind)) return true;
+        return "error".equals(kind) && (!isEmpty(step.thinking) || !isEmpty(step.detail));
+    }
+
+    private static boolean isProcessKind(String kind) {
+        return "prompt".equals(kind) || "thinking".equals(kind) || "tool_call".equals(kind)
+            || "tool_result".equals(kind) || "error".equals(kind);
+    }
+
+    private ProcessRow buildProcessRow(AgentModels.Step step) {
+        LinearLayout wrapper = new LinearLayout(context);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0B111827, dp(12));
+        bg.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context));
+        wrapper.setBackground(bg);
+        wrapper.setPadding(dp(10), dp(7), dp(10), dp(7));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(7);
+        wrapper.setLayoutParams(lp);
+        TextView header = new TextView(context);
+        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        header.setTypeface(NativeTheme.titleTypeface());
+        header.setSingleLine(true);
+        header.setEllipsize(TextUtils.TruncateAt.END);
+        wrapper.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        TextView body = new TextView(context);
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
+        body.setLineSpacing(dp(1.2f), 1.25f);
+        body.setTextColor(NativeTheme.secondary(context));
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
+        bodyLp.topMargin = dp(2);
+        wrapper.addView(body, bodyLp);
+        ProcessRow holder = new ProcessRow(wrapper, header, body);
+        bindProcessRow(holder, step);
+        return holder;
+    }
+
+    private void bindProcessRow(ProcessRow holder, AgentModels.Step step) {
+        if (holder == null || step == null) return;
+        String kind = step.kind == null ? "" : step.kind;
+        boolean running = "running".equals(step.state);
+        boolean failed = "failed".equals(step.state);
+        String title = step.title == null ? "" : step.title.trim();
+        if (title.isEmpty()) {
+            if ("prompt".equals(kind)) title = "提示词";
+            else if ("thinking".equals(kind)) title = "思考";
+            else if ("tool_call".equals(kind) || "tool_result".equals(kind)) title = step.tool == null || step.tool.isEmpty() ? "工具" : step.tool;
+            else title = "过程";
+        }
+        StringBuilder head = new StringBuilder(title);
+        String meta = step.meta == null ? "" : step.meta.trim();
+        if (!meta.isEmpty() && !meta.equals(title)) head.append(" · ").append(meta);
+        if (running) head.append(" · 进行中");
+        else if (failed) head.append(" · 失败");
+        if (step.ms > 0 && !running) head.append(" · ").append(step.ms).append("ms");
+        if (step.tokens > 0 && !running) head.append(" · ").append(step.tokens).append(" tok");
+        holder.header.setText(head.toString());
+        int headerColor = failed ? DANGER : (running ? accent() : NativeTheme.secondary(context));
+        holder.header.setTextColor(headerColor);
+        String bodyText;
+        if ("prompt".equals(kind)) {
+            bodyText = !isEmpty(step.thinking) ? step.thinking : step.detail;
+            bodyText = clipText(bodyText, 2600);
+        } else if ("tool_call".equals(kind)) {
+            bodyText = !isEmpty(step.arguments) ? step.arguments : step.detail;
+            bodyText = clipText(bodyText, 1600);
+        } else if ("tool_result".equals(kind)) {
+            bodyText = !isEmpty(step.output) ? step.output : step.detail;
+            if (isEmpty(bodyText)) bodyText = step.thinking;
+            bodyText = clipText(bodyText, 1600);
+        } else {
+            bodyText = !isEmpty(step.thinking) ? step.thinking : step.detail;
+            if (isEmpty(bodyText)) bodyText = step.output;
+            bodyText = clipText(bodyText, running ? 2600 : 1800);
+        }
+        if (isEmpty(bodyText)) {
+            holder.body.setVisibility(GONE);
+        } else {
+            holder.body.setVisibility(VISIBLE);
+            holder.body.setText(bodyText);
+            holder.body.setTextColor(failed ? DANGER : (running ? NativeTheme.foreground(context) : NativeTheme.secondary(context)));
+        }
+    }
+
+    private static String clipText(String text, int max) {
+        if (text == null) return "";
+        String value = text.trim();
+        if (value.length() <= max) return value;
+        return value.substring(0, max) + "…";
     }
 
     private View buildUserMessage(AgentModels.Step step) {
@@ -2284,7 +2407,11 @@ class ChatDrawerOverlay extends FrameLayout {
         TextView label = new TextView(context);
         String id = step.id == null ? "" : step.id;
         String labelText = isSidebarChat(dbChatId) ? "✦ AI 陪看" : "✦ AI";
-        if (id.startsWith("side-reply-")) {
+        if ("side-draft".equals(id)) {
+            labelText = "✦ 初始对话 · 初稿";
+        } else if ("side-overview".equals(id)) {
+            labelText = "✦ 进阶主线 · 定稿";
+        } else if (id.startsWith("side-reply-")) {
             // follow-up answer with an image question can be labeled as a frame answer
             boolean hasImage = false;
             for (int i = 0; i < dbOrder.size(); i += 1) {

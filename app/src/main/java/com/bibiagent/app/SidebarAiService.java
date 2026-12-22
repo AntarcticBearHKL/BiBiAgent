@@ -3410,6 +3410,19 @@ final class SidebarAiService {
     private void upsertProcessSteps(String bvid, List<AgentModels.Step> steps, double[] usage, boolean beforeOverview) {
         if ((steps == null || steps.isEmpty()) && usage == null) return;
         String entryId = taskChatId(bvid);
+        upsertStepsInChat(entryId, steps, usage, beforeOverview);
+        if (inInitialTask()) {
+            // Mirror the separate initial conversation's live process into the
+            // video's main transcript so both concurrent analyses are visible.
+            String mainId = chatIdFor(bvid);
+            upsertStepsInChat(mainId, steps, null, beforeOverview);
+            engine.notifySidebarHistoryChanged(mainId);
+        } else {
+            engine.notifySidebarHistoryChanged(entryId);
+        }
+    }
+
+    private void upsertStepsInChat(String entryId, List<AgentModels.Step> steps, double[] usage, boolean beforeOverview) {
         boolean changed = false;
         synchronized (store) {
             AgentModels.Chat chat = store.get(entryId);
@@ -3429,7 +3442,6 @@ final class SidebarAiService {
                     if (position >= 0) {
                         if (!stepsEqual(chat.steps.get(position), step)) {
                             chat.steps.set(position, step);
-
                             changed = true;
                         }
                     } else {
@@ -3457,7 +3469,6 @@ final class SidebarAiService {
             chat.updatedAt = System.currentTimeMillis() / 1000L;
             store.saveFromSidebar(chat);
         }
-        if (!inInitialTask()) engine.notifySidebarHistoryChanged(entryId);
     }
 
     /**
@@ -3981,26 +3992,39 @@ final class SidebarAiService {
      */
     private void updateRunningThinkingLive(String bvid, String thinkId, String thinking, String detail) {
         String entryId = taskChatId(bvid);
+        boolean changed = updateRunningThinkingInChat(entryId, thinkId, thinking, detail);
+        if (inInitialTask()) {
+            String mainId = chatIdFor(bvid);
+            boolean mirrored = updateRunningThinkingInChat(mainId, thinkId, thinking, detail);
+            if (mirrored) engine.notifySidebarLiveChanged(mainId);
+        } else if (changed) {
+            engine.notifySidebarLiveChanged(entryId);
+        }
+    }
+
+    private boolean updateRunningThinkingInChat(String entryId, String thinkId, String thinking, String detail) {
         boolean changed = false;
         synchronized (store) {
             AgentModels.Chat chat = store.get(entryId);
-            if (chat == null) return;
+            if (chat == null) return false;
             for (int i = 0; i < chat.steps.size(); i += 1) {
                 AgentModels.Step step = chat.steps.get(i);
                 if (step == null || !thinkId.equals(step.id)) continue;
-                if (!"running".equals(step.state)) return;
+                if (!"running".equals(step.state)) return false;
                 String nextThinking = clip(thinking == null ? "" : thinking, 12000);
                 String nextDetail = clip(detail == null ? "" : detail, 180);
-                if (nextThinking.equals(step.thinking) && nextDetail.equals(step.detail)) return;
+                if (nextThinking.equals(step.thinking) && nextDetail.equals(step.detail)) return false;
                 AgentModels.Step copy = step.copy();
                 copy.thinking = nextThinking;
                 copy.detail = nextDetail;
                 chat.steps.set(i, copy);
+                chat.updatedAt = System.currentTimeMillis() / 1000L;
+                store.saveFromSidebar(chat);
                 changed = true;
                 break;
             }
         }
-        if (changed && !inInitialTask()) engine.notifySidebarLiveChanged(entryId);
+        return changed;
     }
 
     private TurnResult runAgentTurns(ProviderStore.Config config, OpenedVideo opened, String bvid, long generation,
@@ -5238,8 +5262,16 @@ final class SidebarAiService {
                 saved.note = "AI 陪看 · 初稿完成";
                 saved.updatedAt = System.currentTimeMillis() / 1000L;
                 store.saveFromSidebar(saved);
+                AgentModels.Chat mainChat = store.get(chatIdFor(bvid));
+                if (mainChat != null) {
+                    AgentModels.Step mirrored = draftStep.copy();
+                    insertGeneratedStepLocked(mainChat.steps, mirrored);
+                    mainChat.updatedAt = System.currentTimeMillis() / 1000L;
+                    store.saveFromSidebar(mainChat);
+                }
             }
         }
+        engine.notifySidebarHistoryChanged(chatIdFor(bvid));
         setPhase(bvid, generation, "ready");
         publishMergedAndPersist(bvid);
     }
