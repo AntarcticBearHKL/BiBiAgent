@@ -84,6 +84,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final int navInset;
+    private final int sheetBleed;
     private final int touchSlop;
     private final ExecutorService pollPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
@@ -226,6 +227,7 @@ class ChatDrawerOverlay extends FrameLayout {
         this.engine = engine;
         this.host = host;
         this.navInset = navBarHeight(context);
+        this.sheetBleed = Math.max(2, NativeTheme.dp(context, 6.0f));
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setClickable(false);
         setClipChildren(false);
@@ -1007,7 +1009,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private int sheetHeight() {
         ViewGroup.LayoutParams lp = sheet.getLayoutParams();
-        if (lp != null && lp.height > 0) return lp.height;
+        if (lp != null && lp.height > 0) return Math.max(0, lp.height - sheetBleed);
         return sheet.getVisibility() == VISIBLE ? sheet.getHeight() : 0;
     }
 
@@ -1259,10 +1261,21 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private void applySheetHeight(int height) {
-        ViewGroup.LayoutParams lp = sheet.getLayoutParams();
         int bounded = Math.max(0, Math.min(rootHeight(), height));
-        if (lp.height != bounded) {
-            lp.height = bounded;
+        int layoutHeight = bounded <= 0 ? 0 : bounded + sheetBleed;
+        int bottomMargin = bounded <= 0 ? 0 : -sheetBleed;
+        ViewGroup.LayoutParams raw = sheet.getLayoutParams();
+        FrameLayout.LayoutParams lp = raw instanceof FrameLayout.LayoutParams
+            ? (FrameLayout.LayoutParams) raw
+            : new FrameLayout.LayoutParams(-1, layoutHeight, Gravity.BOTTOM);
+        if (lp.height != layoutHeight || lp.width != -1 || lp.bottomMargin != bottomMargin
+            || lp.gravity != Gravity.BOTTOM || !(raw instanceof FrameLayout.LayoutParams)) {
+            lp.width = -1;
+            lp.height = layoutHeight;
+            lp.gravity = Gravity.BOTTOM;
+            lp.bottomMargin = bottomMargin;
+            // Extend the sheet background past the bottom edge so stroke anti-aliasing
+            // or the gesture-nav inset can never show a thin seam above the screen edge.
             sheet.setLayoutParams(lp);
         }
         updateShadowForSheet();

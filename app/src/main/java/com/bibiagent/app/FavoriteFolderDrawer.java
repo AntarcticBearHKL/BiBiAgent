@@ -12,6 +12,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.WindowInsetsController;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
@@ -139,6 +140,10 @@ final class FavoriteFolderDrawer {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(0));
             window.setDimAmount(0.0f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+            window.setStatusBarColor(0);
+            window.setNavigationBarColor(0);
+            window.getDecorView().setSystemUiVisibility(1792);
             window.setLayout(-1, -1);
             if (Build.VERSION.SDK_INT >= 30) {
                 WindowInsetsController controller = window.getInsetsController();

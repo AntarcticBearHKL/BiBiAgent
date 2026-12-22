@@ -17,6 +17,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewPropertyAnimator;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -1429,6 +1430,10 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         } else {
             window.setBackgroundDrawable(new ColorDrawable(0));
             window.setDimAmount(0.0f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+            window.setStatusBarColor(0);
+            window.setNavigationBarColor(0);
+            window.getDecorView().setSystemUiVisibility(1792);
             i = -1;
             window.setLayout(-1, -1);
         }
