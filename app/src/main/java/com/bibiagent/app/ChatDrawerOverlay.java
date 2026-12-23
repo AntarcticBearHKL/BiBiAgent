@@ -155,7 +155,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private RecyclerView historyList;
     private HistoryAdapter historyAdapter;
     private final List<AgentModels.Chat> historyChats = new ArrayList<>();
-    private int historyCategory = HISTORY_CATEGORY_CHAT;
+    private int historyCategory = HISTORY_CATEGORY_NEW;
     private boolean historyCategoryLoading;
     private TextView historyTabVideo;
     private TextView historyTabNew;
@@ -166,7 +166,6 @@ class ChatDrawerOverlay extends FrameLayout {
     private ValueAnimator historyTabAnimator;
     private FrameLayout historyNewWrap;
     private LinearLayout historyNewCard;
-    private GradientDrawable historyNewCardBg;
     private TextView historyNewTitle;
     private TextView historyNewSub;
     private LinearLayout historyNewInputWrap;
@@ -982,7 +981,6 @@ class ChatDrawerOverlay extends FrameLayout {
         });
         this.historyHeader = this.historyTabWrap;
         panel.addView(this.historyTabWrap, new LinearLayout.LayoutParams(-1, -2));
-        updateHistoryCategoryTabs();
 
         panel.addView(hairline(), new LinearLayout.LayoutParams(-1, 1));
 
@@ -1020,6 +1018,7 @@ class ChatDrawerOverlay extends FrameLayout {
         this.historyHint.setGravity(Gravity.CENTER);
         this.historyHint.setPadding(0, dp(7), 0, dp(11));
         panel.addView(this.historyHint, new LinearLayout.LayoutParams(-1, -2));
+        updateHistoryCategoryTabs();
         return panel;
     }
 
@@ -1029,22 +1028,18 @@ class ChatDrawerOverlay extends FrameLayout {
 
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(18), dp(16), dp(18), dp(16));
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(NativeTheme.card(context, isDark()));
-        cardBg.setCornerRadius(dp(22));
-        cardBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context, isDark()));
-        this.historyNewCardBg = cardBg;
-        card.setBackground(cardBg);
-        card.setElevation(dp(4));
+        card.setPadding(0, 0, 0, 0);
+        card.setBackground(null);
+        card.setElevation(0f);
         this.historyNewCard = card;
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
-        cardLp.leftMargin = dp(20);
-        cardLp.rightMargin = dp(20);
+        cardLp.leftMargin = dp(22);
+        cardLp.rightMargin = dp(22);
         wrap.addView(card, cardLp);
 
         this.historyNewTitle = new TextView(context);
-        this.historyNewTitle.setText("开启新提问");
+        this.historyNewTitle.setText("新建对话");
+        this.historyNewTitle.setGravity(Gravity.CENTER);
         this.historyNewTitle.setTextColor(NativeTheme.foreground(context, isDark()));
         this.historyNewTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         this.historyNewTitle.setTypeface(NativeTheme.titleTypeface());
@@ -1052,6 +1047,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
         this.historyNewSub = new TextView(context);
         this.historyNewSub.setText("直接描述你的问题，AI 会在新对话中回答");
+        this.historyNewSub.setGravity(Gravity.CENTER);
         this.historyNewSub.setTextColor(NativeTheme.secondary(context, isDark()));
         this.historyNewSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         this.historyNewSub.setTypeface(NativeTheme.bodyTypeface());
@@ -1116,6 +1112,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
         this.historyNewPresetLabel = new TextView(context);
         this.historyNewPresetLabel.setText("功能提示词预设");
+        this.historyNewPresetLabel.setGravity(Gravity.CENTER);
         this.historyNewPresetLabel.setTextColor(NativeTheme.tertiary(context, isDark()));
         this.historyNewPresetLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         this.historyNewPresetLabel.setTypeface(NativeTheme.bodyTypeface());
@@ -2048,10 +2045,18 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void prepareHistoryOpen() {
         desiredChatId = "";
-        if (historyCategory != HISTORY_CATEGORY_CHAT) {
-            historyCategory = HISTORY_CATEGORY_CHAT;
+        if (historyCategory != HISTORY_CATEGORY_NEW) {
+            historyCategory = HISTORY_CATEGORY_NEW;
+            historyGeneration++;
+            historyLoading = false;
+            historyLoadQueued = false;
+            historySignature = "";
+            historyHasMore = false;
+            historyNextOffset = 0;
+            historyCategoryLoading = false;
+            main.removeCallbacks(historyRefreshRunnable);
+            historyRefreshPosted = false;
             updateHistoryCategoryTabs();
-            resetHistoryForCategory();
         }
     }
 
@@ -2914,6 +2919,30 @@ class ChatDrawerOverlay extends FrameLayout {
             });
             sheetAnimator = animator;
             animator.start();
+        } else if (nextMode == MODE_COLLAPSED) {
+            // Reveal the home peek when returning from a hidden/fullscreen state.
+            applyModePanels(MODE_COLLAPSED);
+            applySheetHeight(target);
+            sheet.setVisibility(VISIBLE);
+            sheet.setAlpha(1f);
+            scrimAlpha = 0f;
+            scrim.setAlpha(0f);
+            scrim.setVisibility(GONE);
+            if (animate) {
+                sheet.setTranslationY(target);
+                updateShadowForSheet();
+                animatePeekSlide(target, 0f, 1f, 1f, DrawerMotion.OPEN_MS, new Runnable() {
+                    @Override
+                    public void run() {
+                        sheet.setTranslationY(0f);
+                        updateShadowForSheet();
+                    }
+                });
+            } else {
+                sheet.setTranslationY(0f);
+                updateShadowForSheet();
+                setBlurPausedForDrawer(false);
+            }
         } else {
             // Opening or switching expanded modes: lay out the new panel at its full height,
             // start it translated below so the sheet slides up cleanly from the previous height.
@@ -3132,10 +3161,6 @@ class ChatDrawerOverlay extends FrameLayout {
         styleHistoryCategoryTab(historyTabNew, historyCategory == HISTORY_CATEGORY_NEW);
         styleHistoryCategoryTab(historyTabChat, historyCategory == HISTORY_CATEGORY_CHAT);
         if (historyHint != null) historyHint.setTextColor(NativeTheme.tertiary(context, dark));
-        if (historyNewCardBg != null) {
-            historyNewCardBg.setColor(NativeTheme.card(context, dark));
-            historyNewCardBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context, dark));
-        }
         if (historyNewTitle != null) historyNewTitle.setTextColor(NativeTheme.foreground(context, dark));
         if (historyNewSub != null) historyNewSub.setTextColor(NativeTheme.secondary(context, dark));
         if (historyNewPresetLabel != null) historyNewPresetLabel.setTextColor(NativeTheme.tertiary(context, dark));
