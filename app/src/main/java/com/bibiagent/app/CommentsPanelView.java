@@ -1,5 +1,8 @@
 package com.bibiagent.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.ContentResolver;
 import android.content.ContentValues;
@@ -16,6 +19,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RotateDrawable;
+import android.graphics.drawable.TransitionDrawable;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -96,6 +100,10 @@ final class CommentsPanelView extends FrameLayout {
     private FrostedBackdropView headerBlur;
     private final TextView hot;
     private final TextView latest;
+    private final Drawable[] sortPillBg = new Drawable[2];
+    private final boolean[] sortPillOn = new boolean[2];
+    private final int[] sortTextColor = new int[2];
+    private final ValueAnimator[] sortColorAnimators = new ValueAnimator[2];
     private final RecyclerView list;
     private boolean loading;
     private final Handler main;
@@ -401,15 +409,58 @@ final class CommentsPanelView extends FrameLayout {
     private void updateSort() {
         int i = 0;
         while (i < 2) {
-            TextView button = i == 0 ? this.latest : this.hot;
-            boolean on = true;
-            if ((i != 0 || this.sort != 0) && (i != 1 || this.sort != 1)) {
-                on = false;
-            }
+            final TextView button = i == 0 ? this.latest : this.hot;
+            boolean on = (i == 0 && this.sort == 0) || (i == 1 && this.sort == 1);
             Context context = this.context;
-            button.setTextColor(on ? NativeTheme.foreground(context) : NativeTheme.secondary(context));
-            button.setTypeface(NativeTheme.boldTypeface());
-            button.setBackground(null);
+            int fg = on ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context);
+            button.setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+            if (this.sortTextColor[i] == 0 || this.sortTextColor[i] == fg) {
+                button.setTextColor(fg);
+            } else {
+                ValueAnimator old = this.sortColorAnimators[i];
+                if (old != null) {
+                    old.cancel();
+                    this.sortColorAnimators[i] = null;
+                }
+                ValueAnimator animator = ValueAnimator.ofObject(new ArgbEvaluator(), this.sortTextColor[i], fg);
+                animator.setDuration(220L);
+                animator.setInterpolator(DrawerMotion.easeOut());
+                animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    @Override
+                    public void onAnimationUpdate(ValueAnimator animation) {
+                        button.setTextColor((Integer) animation.getAnimatedValue());
+                    }
+                });
+                animator.addListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        button.setTextColor(fg);
+                    }
+                });
+                this.sortColorAnimators[i] = animator;
+                animator.start();
+            }
+            this.sortTextColor[i] = fg;
+            GradientDrawable targetBg = NativeTheme.rounded(on ? NativeTheme.tabPill(context) : 0,
+                NativeTheme.dp(context, 15.0f));
+            if (on) {
+                targetBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.7f)),
+                    NativeTheme.tabPillStroke(context));
+            }
+            if (this.sortPillBg[i] == null) {
+                button.setBackground(targetBg);
+                this.sortPillOn[i] = on;
+            } else if (this.sortPillOn[i] != on) {
+                Drawable from = this.sortPillBg[i];
+                TransitionDrawable transition = new TransitionDrawable(new Drawable[]{from, targetBg});
+                transition.setCrossFadeEnabled(true);
+                button.setBackground(transition);
+                transition.startTransition(220);
+                this.sortPillOn[i] = on;
+            } else {
+                button.setBackground(targetBg);
+            }
+            this.sortPillBg[i] = targetBg;
             i++;
         }
     }

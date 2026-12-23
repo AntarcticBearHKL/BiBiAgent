@@ -1,10 +1,15 @@
 package com.bibiagent.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -41,7 +46,11 @@ final class VideoListView extends FrameLayout {
     private int page;
     private TextView playSort;
     private final ExecutorService pool;
-    private LinearLayout sortDock;
+    private FrameLayout sortTabsWrap;
+    private View sortIndicator;
+    private ValueAnimator sortAnimator;
+    private final ArgbEvaluator argbEvaluator = new ArgbEvaluator();
+    private int shownSortIndex = -1;
     private final ImageView spaceAvatar;
     private final TextView spaceFans;
     private final TextView spaceFollow;
@@ -285,8 +294,8 @@ final class VideoListView extends FrameLayout {
         addView(this.status, statusParams);
         if (mode == Mode.SPACE) {
             int side = NativeTheme.dp(context, 10.0f);
-            int topGap = statusBar(context) + NativeTheme.dp(context, 112.0f);
-            this.list.setPadding(side, topGap, side, NativeTheme.dp(context, 96.0f) + navigationBar(context));
+            int topGap = statusBar(context) + NativeTheme.dp(context, 168.0f);
+            this.list.setPadding(side, topGap, side, NativeTheme.dp(context, 112.0f) + navigationBar(context));
             buildSortDock();
             this.spaceHeader.bringToFront();
         }
@@ -310,126 +319,185 @@ final class VideoListView extends FrameLayout {
         }
     }
 
+    /** Drawer-style sort switcher under the owner card (pink pill slides between tabs). */
     private void buildSortDock() {
         Context context = getContext();
-        int[] soft = {-603691, -3151625};
-        int[] deep = {-4825736, -11829348};
-        this.sortDock = new LinearLayout(context);
-        this.sortDock.setOrientation(0);
-        this.sortDock.setGravity(17);
-        this.sortDock.setPadding(NativeTheme.dp(context, 5.0f), 0, NativeTheme.dp(context, 5.0f), 0);
-        GradientDrawable sortOutline = NativeTheme.rounded(0, NativeTheme.dp(context, 18.0f));
-        sortOutline.setStroke(Math.max(1, NativeTheme.dp(context, 0.5f)), NativeTheme.hairline(context));
-        this.sortDock.setBackground(sortOutline);
-        this.sortDock.setElevation(NativeTheme.dp(context, 12.0f));
-        this.sortDock.setClipToOutline(true);
-        FrostedBackdropView sortBlur = new FrostedBackdropView(context);
-        sortBlur.setClickable(false);
-        sortBlur.setFadeBottom(false);
-        sortBlur.setSolidColor(NativeTheme.solidGlassColor(context));
-        sortBlur.setFrameIntervalMs(30L);
-        sortBlur.setBlurRadiusDp(38.0f);
-        sortBlur.setTint(NativeTheme.glassChromeColor(context));
-        GradientDrawable sortBlurOutline = NativeTheme.rounded(0, NativeTheme.dp(context, 18.0f));
-        sortBlur.setBackground(sortBlurOutline);
-        sortBlur.setClipToOutline(true);
-        sortBlur.setSource(this.list);
-        FrameLayout.LayoutParams blurParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 304.0f), NativeTheme.dp(context, 66.0f));
-        blurParams.gravity = 81;
-        blurParams.bottomMargin = NativeTheme.dp(context, 28.0f) + navigationBar(context);
-        addView(sortBlur, blurParams);
-        FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 304.0f), NativeTheme.dp(context, 66.0f));
-        dockParams.gravity = 81;
-        dockParams.bottomMargin = NativeTheme.dp(context, 28.0f) + navigationBar(context);
-        addView(this.sortDock, dockParams);
-        this.latestSort = sortButton("新发布", soft[0], deep[0]);
-        this.playSort = sortButton("播放量", soft[1], deep[1]);
+        this.sortTabsWrap = new FrameLayout(context);
+        this.sortTabsWrap.setBackgroundColor(NativeTheme.background(context));
+        this.sortTabsWrap.setPadding(NativeTheme.dp(context, 16.0f), NativeTheme.dp(context, 3.0f),
+            NativeTheme.dp(context, 16.0f), NativeTheme.dp(context, 3.0f));
+        this.sortIndicator = new View(context);
+        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), NativeTheme.dp(context, 19.0f));
+        indicatorBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.7f)), NativeTheme.tabPillStroke(context));
+        this.sortIndicator.setBackground(indicatorBg);
+        this.sortTabsWrap.addView(this.sortIndicator,
+            new FrameLayout.LayoutParams(0, NativeTheme.dp(context, 38.0f), Gravity.TOP | Gravity.START));
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        this.latestSort = sortButton("新发布");
+        this.playSort = sortButton("播放量");
         this.latestSort.setOnClickListener(new View.OnClickListener() {
-        final VideoListView f$0 = VideoListView.this; // from class: com.bibiagent.app.VideoListView$$ExternalSyntheticLambda6
-            @Override // android.view.View.OnClickListener
-            public final void onClick(View view) {
-                this.f$0.lambda$buildSortDock$3(view);
+            @Override
+            public void onClick(View view) {
+                Haptics.tap(view);
+                setOrder("pubdate");
             }
         });
         this.playSort.setOnClickListener(new View.OnClickListener() {
-        final VideoListView f$0 = VideoListView.this; // from class: com.bibiagent.app.VideoListView$$ExternalSyntheticLambda7
-            @Override // android.view.View.OnClickListener
-            public final void onClick(View view) {
-                this.f$0.lambda$buildSortDock$4(view);
+            @Override
+            public void onClick(View view) {
+                Haptics.tap(view);
+                setOrder("click");
             }
         });
-        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 52.0f), 1.0f);
-        first.leftMargin = NativeTheme.dp(context, 5.0f);
-        first.rightMargin = NativeTheme.dp(context, 2.0f);
-        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 52.0f), 1.0f);
-        second.leftMargin = NativeTheme.dp(context, 2.0f);
-        second.rightMargin = NativeTheme.dp(context, 5.0f);
-        this.sortDock.addView(this.latestSort, first);
-        this.sortDock.addView(this.playSort, second);
-        updateSortButtons();
+        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 38.0f), 1.0f);
+        first.leftMargin = NativeTheme.dp(context, 3.0f);
+        first.rightMargin = NativeTheme.dp(context, 3.0f);
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 38.0f), 1.0f);
+        second.leftMargin = NativeTheme.dp(context, 3.0f);
+        second.rightMargin = NativeTheme.dp(context, 3.0f);
+        row.addView(this.latestSort, first);
+        row.addView(this.playSort, second);
+        this.sortTabsWrap.addView(row, new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 38.0f)));
+        this.sortTabsWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if ((right - left) != (oldRight - oldLeft)) positionSortIndicator(false);
+            }
+        });
+        FrameLayout.LayoutParams wrapParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 44.0f));
+        wrapParams.topMargin = statusBar(context) + NativeTheme.dp(context, 120.0f);
+        addView(this.sortTabsWrap, wrapParams);
+        updateSortButtons(false);
     }
 
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$buildSortDock$3(View v) {
-        Haptics.tap(v);
-        setOrder("pubdate");
-    }
-
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$buildSortDock$4(View v) {
-        Haptics.tap(v);
-        setOrder("click");
-    }
-
-    private TextView sortButton(String label, int soft, int deep) {
+    private TextView sortButton(String label) {
         TextView button = new TextView(getContext());
         button.setText(label);
         button.setTextSize(2, 14.0f);
-        button.setTypeface(NativeTheme.boldTypeface());
+        button.setTypeface(NativeTheme.titleTypeface());
         button.setGravity(17);
         button.setClickable(true);
         button.setFocusable(true);
-        button.setTag(new int[]{soft, deep});
+        button.setBackground(null);
         return button;
     }
 
-    private void updateSortButtons() {
-        if (this.latestSort == null || this.playSort == null) {
-            return;
-        }
-        TextView[] buttons = {this.latestSort, this.playSort};
-        String[] values = {"pubdate", "click"};
-        boolean dark = NativeTheme.isDark(getContext());
-        for (int i = 0; i < buttons.length; i++) {
-            TextView button = buttons[i];
-            int[] colors = (int[]) button.getTag();
-            if (colors != null && colors.length >= 2) {
-                boolean on = this.order.equals(values[i]);
-                int i2 = (!on && dark) ? colors[0] : colors[1];
-                button.setTextColor(i2);
-                if (on) {
-                    button.setBackground(NativeTheme.rounded(colors[0], NativeTheme.dp(getContext(), 18.0f)));
-                } else {
-                    button.setBackground(null);
-                }
-            }
+    private int sortBlend(int from, int to, float t) {
+        Integer blended = (Integer) this.argbEvaluator.evaluate(Math.max(0f, Math.min(1f, t)), from, to);
+        return blended == null ? to : blended;
+    }
+
+    private void positionSortIndicator(boolean animate) {
+        if (this.sortTabsWrap == null || this.sortIndicator == null) return;
+        TextView selected = "click".equals(this.order) ? this.playSort : this.latestSort;
+        if (selected == null || selected.getWidth() <= 0) return;
+        FrameLayout.LayoutParams lp = this.sortIndicator.getLayoutParams() instanceof FrameLayout.LayoutParams
+            ? (FrameLayout.LayoutParams) this.sortIndicator.getLayoutParams()
+            : new FrameLayout.LayoutParams(selected.getWidth(), selected.getHeight(), Gravity.TOP | Gravity.START);
+        lp.width = selected.getWidth();
+        lp.height = selected.getHeight();
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = 0;
+        this.sortIndicator.setLayoutParams(lp);
+        float targetX = selected.getLeft();
+        this.sortIndicator.animate().cancel();
+        if (animate) {
+            this.sortIndicator.animate().translationX(targetX)
+                .setDuration(230L).setInterpolator(DrawerMotion.easeOut()).start();
+        } else {
+            this.sortIndicator.setTranslationX(targetX);
         }
     }
 
-    private void setOrder(String next) {
+    private void updateSortButtons() {
+        updateSortButtons(true);
+    }
+
+    private void updateSortButtons(boolean allowAnimate) {
+        if (this.latestSort == null || this.playSort == null) {
+            return;
+        }
+        int index = "click".equals(this.order) ? 1 : 0;
+        int latestTarget = index == 0 ? NativeTheme.tabSelected(getContext()) : NativeTheme.tabUnselected(getContext());
+        int playTarget = index == 1 ? NativeTheme.tabSelected(getContext()) : NativeTheme.tabUnselected(getContext());
+        this.latestSort.setTypeface(index == 0 ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+        this.playSort.setTypeface(index == 1 ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+        if (this.sortAnimator != null) {
+            this.sortAnimator.cancel();
+            this.sortAnimator = null;
+        }
+        boolean changed = this.shownSortIndex != -1 && this.shownSortIndex != index;
+        this.shownSortIndex = index;
+        if (!allowAnimate || !changed) {
+            this.latestSort.setTextColor(latestTarget);
+            this.playSort.setTextColor(playTarget);
+            if (this.sortTabsWrap != null && this.sortTabsWrap.getWidth() > 0) positionSortIndicator(false);
+            return;
+        }
+        final int latestFrom = this.latestSort.getCurrentTextColor();
+        final int playFrom = this.playSort.getCurrentTextColor();
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(220L);
+        animator.setInterpolator(DrawerMotion.easeOut());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                latestSort.setTextColor(sortBlend(latestFrom, latestTarget, t));
+                playSort.setTextColor(sortBlend(playFrom, playTarget, t));
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (sortAnimator == animation) sortAnimator = null;
+                if (cancelled) return;
+                latestSort.setTextColor(latestTarget);
+                playSort.setTextColor(playTarget);
+            }
+        });
+        this.sortAnimator = animator;
+        animator.start();
+        positionSortIndicator(true);
+    }
+
+    private void setOrder(final String next) {
         if (next.equals(this.order)) {
             return;
         }
+        final boolean forward = "click".equals(next);
         this.order = next;
         this.generation++;
+        final int expectedGeneration = this.generation;
         this.loading = false;
         this.page = 1;
-        this.adapter.setItems(new ArrayList());
-        this.list.scrollToPosition(0);
         this.status.setVisibility(8);
         updateSortButtons();
         performHapticFeedback(4);
-        load();
+        final float shift = NativeTheme.dp(getContext(), 14.0f) * (forward ? 1f : -1f);
+        this.list.animate().cancel();
+        this.list.animate().alpha(0f).translationX(-shift).setDuration(110L)
+            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+            .withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    if (expectedGeneration != generation) return;
+                    adapter.setItems(new ArrayList());
+                    list.scrollToPosition(0);
+                    list.setTranslationX(shift);
+                    load();
+                }
+            }).start();
     }
 
     private static int statusBar(Context context) {
@@ -499,6 +567,9 @@ final class VideoListView extends FrameLayout {
             if (this.adapter.getItemCount() == 0) {
                 this.status.setText(value != null ? value.optString("error", "加载失败") : "加载失败");
                 this.status.setVisibility(0);
+                this.list.animate().cancel();
+                this.list.setAlpha(1f);
+                this.list.setTranslationX(0f);
                 return;
             }
             return;
@@ -528,6 +599,11 @@ final class VideoListView extends FrameLayout {
             this.dynamicOffset = nextOffset;
         }
         this.status.setVisibility((rows.isEmpty() && this.adapter.getItemCount() == 0) ? 0 : 8);
+        this.list.animate().cancel();
+        if (this.list.getAlpha() < 0.999f || Math.abs(this.list.getTranslationX()) > 0.5f) {
+            this.list.animate().alpha(1f).translationX(0f).setDuration(210L)
+                .setInterpolator(DrawerMotion.easeOut()).start();
+        }
     }
 
     private void updateSpaceHeader(JSONObject value) {
@@ -684,6 +760,9 @@ final class VideoListView extends FrameLayout {
         this.generation++;
         this.loading = false;
         this.adapter.setItems(new ArrayList());
+        this.list.animate().cancel();
+        this.list.setAlpha(1f);
+        this.list.setTranslationX(0f);
         this.page = 1;
         this.dynamicOffset = "";
         this.dynamicDone = false;
@@ -691,6 +770,12 @@ final class VideoListView extends FrameLayout {
     }
 
     void destroy() {
+        if (this.sortAnimator != null) {
+            this.sortAnimator.cancel();
+            this.sortAnimator = null;
+        }
+        if (this.sortIndicator != null) this.sortIndicator.animate().cancel();
+        if (this.list != null) this.list.animate().cancel();
         this.pool.shutdownNow();
     }
 }

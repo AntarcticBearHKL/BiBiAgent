@@ -63,6 +63,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private View fourthView;
     private ModuleView moduleView;
     private MessagesView messagesView;
+    private VideoListView profileView;
+    private long profileMid = 0L;
     private PageTourView tutorialView;
     private HomeGuidePagerView homeGuide;
     private String pendingTourKey = "";
@@ -604,18 +606,17 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         updateTabBarStyle();
         refreshSystemEdgeGestures();
         this.tabBar.selectId(entryId, false);
-        this.root.bringChildToFront(this.tabBar);
         if (this.myView != null) {
             this.root.bringChildToFront(this.myView);
         }
-        if (this.moduleView != null || this.messagesView != null) {
+        if (this.moduleView != null || this.messagesView != null || this.profileView != null) {
             bringModuleOverlayToFront();
         }
         if (this.overlay != null) {
             this.root.bringChildToFront(this.overlay);
-            if (this.tabBar != null) {
-                this.root.bringChildToFront(this.tabBar);
-            }
+        }
+        if (this.tabBar != null) {
+            this.root.bringChildToFront(this.tabBar);
         }
         if (index == 0 && this.feed != null && this.overlay == null && this.myView == null && !hasModuleOverlay() && !this.playerOpening) {
             this.feed.onResumeFeed();
@@ -721,6 +722,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     /* JADX WARN: Can't fix incorrect switch cases order, some code will duplicate */
     /* JADX WARN: Code duplicated, block: B:32:0x0066  */
     public void selectEntry(String id) {
+        boolean keepOverlay = "messages".equals(id) && this.messagesView != null;
+        if (!keepOverlay) {
+            if (this.messagesView != null) closeMessagesView();
+            if (this.moduleView != null) closeModuleView();
+            if (this.profileView != null) closeProfileView();
+        }
         switch (id) {
             case "recommend":
                 showTab(0);
@@ -1077,6 +1084,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 restoringProfile = false;
             }
         }
+        if (this.profileView != null) restoringProfile = true;
         this.overlay = null;
         this.playerLandscapeSuppressed = false;
         this.playerOpening = false;
@@ -1121,7 +1129,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.toolbarHidden = this.feed.isToolbarHidden();
         }
         this.showPersistentDrawer();
-        if (!agentVisible && this.feed != null && this.currentView == this.feed && !restoringProfile) {
+        if (!agentVisible && this.feed != null && this.currentView == this.feed && !restoringProfile
+            && !hasModuleOverlay()) {
             this.feed.onResumeFeed();
         }
         refreshHomeStatusBar();
@@ -1190,11 +1199,30 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return (orientation >= 45 && orientation < 135) || (orientation >= 225 && orientation < 315);
     }
 
+    /** True while the fullscreen player is still the topmost layer (page overlays may sit below it). */
+    private boolean isOverlayAbovePageOverlays() {
+        if (this.overlay == null) {
+            return false;
+        }
+        if (this.root == null) {
+            return true;
+        }
+        int overlayIndex = this.root.indexOfChild(this.overlay);
+        if (this.messagesView != null && this.root.indexOfChild(this.messagesView) > overlayIndex) return false;
+        if (this.moduleView != null && this.root.indexOfChild(this.moduleView) > overlayIndex) return false;
+        if (this.profileView != null && this.root.indexOfChild(this.profileView) > overlayIndex) return false;
+        return true;
+    }
+
     private boolean isPlayerPageVisible() {
         if (this.overlay == null) {
             return false;
         }
-        if (this.messagesView != null || this.moduleView != null || this.myView != null) {
+        if (this.myView != null) {
+            return false;
+        }
+        if ((this.messagesView != null || this.moduleView != null || this.profileView != null)
+            && !isOverlayAbovePageOverlays()) {
             return false;
         }
         if (this.profileDialog != null && this.profileDialog.isShowing()) {
@@ -1395,47 +1423,43 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (mid <= 0) {
             return;
         }
-        if (this.sideLyingGesture == null || !this.sideLyingGesture.isSuppressingTap()) {
-            if (this.overlay != null) {
-                this.overlay.pauseForProfile();
-            } else if (this.feed != null && this.currentView == this.feed && !this.feed.isFeedPaused()) {
-                this.feed.onPauseFeed();
-                this.profilePausedFeed = true;
-            }
-            final VideoListView view = new VideoListView(this, this.extras, VideoListView.Mode.SPACE, mid, new VideoListView.OnOpen() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda20
-                @Override // com.bibiagent.app.VideoListView.OnOpen
-                public final void open(VideoItem videoItem, View view2) {
-                    this.f$0.lambda$openProfile$18(videoItem, view2);
-                }
-            }, new MainActivity$$ExternalSyntheticLambda21(this));
-            view.setOnMessage(new VideoListView.OnMessage() {
-                @Override // com.bibiagent.app.VideoListView.OnMessage
-                public void open(long mid2, String name, String face) {
-                    MainActivity.this.openProfileConversation(mid2, name, face);
-                }
-            });
-            FrameLayout holder = new FrameLayout(this);
-            holder.setBackgroundColor(NativeTheme.background(this));
-            holder.addView(view, new FrameLayout.LayoutParams(-1, -1));
-            final SideLyingDialog dialog = new SideLyingDialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
-            dialog.setContentView(holder);
-            this.profileDialog = dialog;
-            if (dialog.getWindow() != null) {
-                dialog.getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
-            }
-            dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda23
-                @Override // android.content.DialogInterface.OnDismissListener
-                public final void onDismiss(DialogInterface dialogInterface) {
-                    this.f$0.lambda$openProfile$19(view, dialog, dialogInterface);
-                }
-            });
-            endPlayerOrientationTracking();
-            setRequestedOrientation(1);
-            dialog.show();
-            refreshPageOrientation();
+        if (this.sideLyingGesture != null && this.sideLyingGesture.isSuppressingTap()) {
+            return;
         }
+        if (this.loginGateView != null) {
+            return;
+        }
+        if (this.profileView != null && this.profileMid == mid) {
+            this.showPersistentDrawer();
+            return;
+        }
+        if (this.overlay != null) {
+            this.overlay.pauseForProfile();
+        } else if (this.feed != null && this.currentView == this.feed && !this.feed.isFeedPaused()) {
+            this.feed.onPauseFeed();
+            this.profilePausedFeed = true;
+        }
+        removeOverlayForPageSwitch(true);
+        final VideoListView view = new VideoListView(this, this.extras, VideoListView.Mode.SPACE, mid, new VideoListView.OnOpen() {
+        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda20
+            @Override // com.bibiagent.app.VideoListView.OnOpen
+            public final void open(VideoItem videoItem, View view2) {
+                this.f$0.lambda$openProfile$18(videoItem, view2);
+            }
+        }, new MainActivity$$ExternalSyntheticLambda21(this));
+        view.setOnMessage(new VideoListView.OnMessage() {
+            @Override // com.bibiagent.app.VideoListView.OnMessage
+            public void open(long mid2, String name, String face) {
+                MainActivity.this.openProfileConversation(mid2, name, face);
+            }
+        });
+        this.profileView = view;
+        this.profileMid = mid;
+        addOverlayBelowDrawer(view);
+        animatePageIn(view);
+        refreshPageOrientation();
+        refreshSystemEdgeGestures();
+        refreshHomeStatusBar();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1443,23 +1467,37 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         openPlayer(videoItem, view2, null);
     }
 
-    public /* synthetic */ void lambda$openProfile$19(VideoListView view, SideLyingDialog dialog, DialogInterface d) {
-        if (view != null) {
-            view.destroy();
+    public void closeProfileView() {
+        if (this.profileView == null) {
+            return;
         }
-        if (this.profileDialog == dialog) {
-            this.profileDialog = null;
-        }
-        if (this.overlay != null) {
-            this.overlay.resumeAfterProfile();
-        } else if (this.profilePausedFeed) {
-            this.profilePausedFeed = false;
-            if (this.feed != null && this.currentView == this.feed && this.myView == null
-                && !hasModuleOverlay() && !this.searchVisible && !isAgentVisible()) {
-                this.feed.onResumeFeed();
+        final VideoListView view = this.profileView;
+        this.profileView = null;
+        this.profileMid = 0L;
+        animatePageOut(view, new Runnable() {
+            @Override
+            public void run() {
+                if (root != null) root.removeView(view);
+                try {
+                    view.destroy();
+                } catch (Throwable ignored) {
+                }
+                showPersistentDrawer();
+                refreshSystemEdgeGestures();
+                refreshHomeStatusBar();
+                refreshPageOrientation();
+                if (overlay != null) {
+                    profilePausedFeed = false;
+                    overlay.resumeAfterProfile();
+                } else if (profilePausedFeed) {
+                    profilePausedFeed = false;
+                    if (feed != null && currentView == feed && myView == null && !hasModuleOverlay()
+                        && !searchVisible && !isAgentVisible()) {
+                        feed.onResumeFeed();
+                    }
+                }
             }
-        }
-        refreshPageOrientation();
+        });
     }
 
     @Override // com.bibiagent.app.MyView.Host
@@ -1550,16 +1588,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             openMessagesView();
             return;
         }
-        if (this.messagesView != null) {
-            this.root.removeView(this.messagesView);
-            this.messagesView.destroy();
-            this.messagesView = null;
-        }
-        if (this.moduleView != null) {
-            this.root.removeView(this.moduleView);
-            this.moduleView.destroy();
-            this.moduleView = null;
-        }
+        removeOverlayForPageSwitch(true);
         ModuleView view = new ModuleView(this, this.api, this.extras, type, targetId, title, new ModuleView.Listener() {
         final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity.3
             @Override // com.bibiagent.app.ModuleView.Listener
@@ -1585,13 +1614,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
         });
         this.moduleView = view;
-        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        addOverlayBelowDrawer(view);
         refreshPageOrientation();
-        this.showPersistentDrawer();
-        view.setAlpha(0f);
-        view.setTranslationY(NativeTheme.dp(this, 12.0f));
-        view.animate().alpha(1f).translationY(0f).setDuration(240L)
-            .setInterpolator(DrawerMotion.easeOut()).start();
+        animatePageIn(view);
         refreshSystemEdgeGestures();
         if (this.feed != null) {
             this.feed.onPauseFeed();
@@ -1605,25 +1630,30 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.moduleView == null) {
             return;
         }
-        ModuleView view = this.moduleView;
+        final ModuleView view = this.moduleView;
         this.moduleView = null;
-        this.root.removeView(view);
-        view.destroy();
-        this.showPersistentDrawer();
-        refreshSystemEdgeGestures();
-        refreshHomeStatusBar();
-        refreshPageOrientation();
-        if (this.feed == null || this.currentView != this.feed) {
-            return;
-        }
-        this.feed.onResumeFeed();
+        animatePageOut(view, new Runnable() {
+            @Override
+            public void run() {
+                if (root != null) root.removeView(view);
+                try {
+                    view.destroy();
+                } catch (Throwable ignored) {
+                }
+                showPersistentDrawer();
+                refreshSystemEdgeGestures();
+                refreshHomeStatusBar();
+                refreshPageOrientation();
+                if (feed != null && currentView == feed && overlay == null && myView == null
+                    && !hasModuleOverlay() && !searchVisible && !isAgentVisible()) {
+                    feed.onResumeFeed();
+                }
+            }
+        });
     }
 
     private void openProfileConversation(long mid, String name, String face) {
         openMessagesView(mid, name, face);
-        if (this.profileDialog != null) {
-            this.profileDialog.dismiss();
-        }
         if (this.overlay != null) {
             this.overlay.pauseForProfile();
         }
@@ -1634,16 +1664,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void openMessagesView(long talkerId, String name, String face) {
-        if (this.messagesView != null) {
-            this.root.removeView(this.messagesView);
-            this.messagesView.destroy();
-            this.messagesView = null;
-        }
-        if (this.moduleView != null) {
-            this.root.removeView(this.moduleView);
-            this.moduleView.destroy();
-            this.moduleView = null;
-        }
+        removeOverlayForPageSwitch(true);
         MessagesView view = new MessagesView(this, this.extras, this.cookies, new MessagesView.Listener() {
             @Override // com.bibiagent.app.MessagesView.Listener
             public void onClose() {
@@ -1656,14 +1677,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
         });
         this.messagesView = view;
-        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
-        this.root.bringChildToFront(view);
+        addOverlayBelowDrawer(view);
         refreshPageOrientation();
-        this.showPersistentDrawer();
-        view.setAlpha(0f);
-        view.setTranslationY(NativeTheme.dp(this, 12.0f));
-        view.animate().alpha(1f).translationY(0f).setDuration(240L)
-            .setInterpolator(DrawerMotion.easeOut()).start();
+        animatePageIn(view);
         refreshSystemEdgeGestures();
         if (this.feed != null) {
             this.feed.onPauseFeed();
@@ -1678,31 +1694,117 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.messagesView == null) {
             return;
         }
-        MessagesView view = this.messagesView;
+        final MessagesView view = this.messagesView;
         this.messagesView = null;
-        this.root.removeView(view);
-        view.destroy();
-        this.showPersistentDrawer();
-        refreshSystemEdgeGestures();
-        refreshHomeStatusBar();
-        if (this.feed != null && this.currentView == this.feed) {
-            this.feed.onResumeFeed();
-        }
-        if (this.overlay != null) {
-            this.overlay.resumeAfterProfile();
-        }
-        refreshPageOrientation();
+        animatePageOut(view, new Runnable() {
+            @Override
+            public void run() {
+                if (root != null) root.removeView(view);
+                try {
+                    view.destroy();
+                } catch (Throwable ignored) {
+                }
+                showPersistentDrawer();
+                refreshSystemEdgeGestures();
+                refreshHomeStatusBar();
+                refreshPageOrientation();
+                if (overlay != null) {
+                    profilePausedFeed = false;
+                    overlay.resumeAfterProfile();
+                } else if (profilePausedFeed) {
+                    profilePausedFeed = false;
+                    if (feed != null && currentView == feed && myView == null && !hasModuleOverlay()
+                        && !searchVisible && !isAgentVisible()) {
+                        feed.onResumeFeed();
+                    }
+                } else if (feed != null && currentView == feed && overlay == null
+                    && myView == null && !hasModuleOverlay() && !searchVisible && !isAgentVisible()) {
+                    feed.onResumeFeed();
+                }
+            }
+        });
     }
 
     private boolean hasModuleOverlay() {
-        return this.moduleView != null || this.messagesView != null;
+        return this.moduleView != null || this.messagesView != null || this.profileView != null;
     }
 
     private void bringModuleOverlayToFront() {
-        View view = this.messagesView != null ? this.messagesView : this.moduleView;
-        if (view != null) {
+        View view = this.messagesView != null ? this.messagesView
+            : (this.moduleView != null ? this.moduleView : this.profileView);
+        if (view != null && this.root != null) {
             this.root.bringChildToFront(view);
+            if (this.tabBar != null) this.root.bringChildToFront(this.tabBar);
         }
+    }
+
+    /** Smooth shared enter/exit motion for full-page drawer-hosted surfaces. */
+    private void animatePageIn(View view) {
+        if (view == null) return;
+        view.animate().cancel();
+        view.setAlpha(0f);
+        view.setTranslationY(NativeTheme.dp(this, 16.0f));
+        view.animate().alpha(1f).translationY(0f).setDuration(260L)
+            .setInterpolator(DrawerMotion.easeOut()).start();
+    }
+
+    private void animatePageOut(View view, final Runnable endAction) {
+        if (view == null) {
+            if (endAction != null) endAction.run();
+            return;
+        }
+        view.animate().cancel();
+        view.animate().alpha(0f).translationY(NativeTheme.dp(this, 12.0f)).setDuration(170L)
+            .setInterpolator(DrawerMotion.easeOut())
+            .withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    if (endAction != null) endAction.run();
+                }
+            }).start();
+    }
+
+    /** Remove any standalone overlay page immediately (used when switching page kinds). */
+    private void removeOverlayForPageSwitch(boolean includeProfile) {
+        if (this.messagesView != null) {
+            MessagesView view = this.messagesView;
+            this.messagesView = null;
+            if (this.root != null) this.root.removeView(view);
+            try {
+                view.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (this.moduleView != null) {
+            ModuleView view = this.moduleView;
+            this.moduleView = null;
+            if (this.root != null) this.root.removeView(view);
+            try {
+                view.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (includeProfile && this.profileView != null) {
+            VideoListView view = this.profileView;
+            this.profileView = null;
+            this.profileMid = 0L;
+            if (this.root != null) this.root.removeView(view);
+            try {
+                view.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void addOverlayBelowDrawer(View view) {
+        if (this.root == null || view == null) return;
+        int tabIndex = this.tabBar == null ? -1 : this.root.indexOfChild(this.tabBar);
+        if (tabIndex >= 0) {
+            this.root.addView(view, tabIndex, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        }
+        this.showPersistentDrawer();
     }
 
     private void cycleFeedLayout(int direction) {
@@ -2120,7 +2222,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private void showSettings() {
         closeMyView();
         if (!"settings".equals(this.fourthId) || !(this.fourthView instanceof SettingsHomeView)) {
-            openHomeModule("settings", "设置", android.R.drawable.ic_menu_manage, new SettingsHomeView(this, this));
+            openHomeModule("settings", "设置", R.drawable.ic_nav_settings, new SettingsHomeView(this, this));
         } else {
             showTab(3);
         }
@@ -2253,6 +2355,17 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             } catch (Throwable ignored) {
             }
             this.messagesView = null;
+        }
+        if (this.profileView != null) {
+            if (this.root != null) {
+                this.root.removeView(this.profileView);
+            }
+            try {
+                this.profileView.destroy();
+            } catch (Throwable ignored) {
+            }
+            this.profileView = null;
+            this.profileMid = 0L;
         }
         if (this.dynamic != null) {
             try {
@@ -2471,6 +2584,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.messagesView.destroy();
             this.messagesView = null;
         }
+        if (this.profileView != null) {
+            this.profileView.destroy();
+            this.profileView = null;
+            this.profileMid = 0L;
+        }
         if (this.fourthView instanceof ModuleView) {
             ((ModuleView) this.fourthView).destroy();
         }
@@ -2490,7 +2608,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.currentView = null;
         this.fourthId = "settings";
         this.fourthTitle = "设置";
-        this.fourthIcon = android.R.drawable.ic_menu_manage;
+        this.fourthIcon = R.drawable.ic_nav_settings;
         if (this.root != null) {
             this.root.removeAllViews();
         }
@@ -2559,6 +2677,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.messagesView != null) {
             this.messagesView.reload();
+        }
+        if (this.profileView != null) {
+            this.profileView.reload();
         }
         if (this.myView != null) {
             this.myView.reload();
@@ -2867,6 +2988,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             closeMyView();
             return;
         }
+        if (this.overlay != null && isOverlayAbovePageOverlays()) {
+            this.overlay.handleSystemBack();
+            return;
+        }
         if (this.messagesView != null) {
             if (this.messagesView.handleBack()) {
                 return;
@@ -2876,6 +3001,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.moduleView != null) {
             closeModuleView();
+            return;
+        }
+        if (this.profileView != null) {
+            closeProfileView();
             return;
         }
         if (this.overlay != null) {
@@ -2932,6 +3061,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             closeMyView();
             return;
         }
+        if (this.overlay != null && isOverlayAbovePageOverlays()) {
+            this.overlay.handleSystemBack();
+            return;
+        }
         if (this.messagesView != null) {
             if (this.messagesView.handleBack()) {
                 return;
@@ -2941,6 +3074,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.moduleView != null) {
             closeModuleView();
+            return;
+        }
+        if (this.profileView != null) {
+            closeProfileView();
             return;
         }
         if (this.overlay != null) {
@@ -3037,6 +3174,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.messagesView != null) {
             this.messagesView.destroy();
             this.messagesView = null;
+        }
+        if (this.profileView != null) {
+            this.profileView.destroy();
+            this.profileView = null;
+            this.profileMid = 0L;
         }
         discardTutorial();
         if (this.overlay != null) {

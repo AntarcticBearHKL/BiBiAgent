@@ -1,5 +1,9 @@
 package com.bibiagent.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.drawable.GradientDrawable;
@@ -90,12 +94,16 @@ final class MessagesView extends FrameLayout {
     private final long accountMid;
 
     private final LinearLayout root;
+    private LinearLayout headerBar;
     private TextView dmTab;
     private TextView noticeTab;
+    private FrameLayout tabWrap;
+    private View tabIndicator;
+    private ValueAnimator tabAnimator;
+    private final ArgbEvaluator argbEvaluator = new ArgbEvaluator();
+    private int shownTab = -1;
     private final FrameLayout bodyHost;
-    private FrostedBackdropView topBlur;
-    private FrostedBackdropView dockBlur;
-    private LinearLayout dock;
+    private View dock;
 
     private final List<DmSession> sessions = new ArrayList<>();
     private final List<NoticeItem> notices = new ArrayList<>();
@@ -200,19 +208,22 @@ final class MessagesView extends FrameLayout {
         this.root.setBackgroundColor(NativeTheme.background(context));
         addView(this.root, new FrameLayout.LayoutParams(-1, -1));
 
+        this.headerBar = new LinearLayout(context);
+        this.headerBar.setOrientation(1);
+        this.headerBar.setBackgroundColor(NativeTheme.background(context));
+        this.headerBar.setPadding(NativeTheme.dp(context, 16.0f), statusBar() + NativeTheme.dp(context, 8.0f),
+            NativeTheme.dp(context, 16.0f), NativeTheme.dp(context, 6.0f));
+        TextView heading = new TextView(context);
+        heading.setText("消息");
+        heading.setTextColor(NativeTheme.foreground(context));
+        heading.setTextSize(2, 20.0f);
+        heading.setTypeface(NativeTheme.titleTypeface());
+        this.headerBar.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+        this.root.addView(this.headerBar, new LinearLayout.LayoutParams(-1, -2));
+
         this.bodyHost = new FrameLayout(context);
         this.bodyHost.setBackgroundColor(NativeTheme.background(context));
         this.root.addView(this.bodyHost, new LinearLayout.LayoutParams(-1, 0, 1.0f));
-
-        this.topBlur = new FrostedBackdropView(context);
-        this.topBlur.setClickable(false);
-        this.topBlur.setSource(this.bodyHost);
-        this.topBlur.setFadeBottom(true);
-        this.topBlur.setGpuBlurEnabled(false);
-        this.topBlur.setTint(NativeTheme.glassChromeColor(context));
-        FrameLayout.LayoutParams topBlurParams = new FrameLayout.LayoutParams(-1, statusBar() + NativeTheme.dp(context, 14.0f));
-        topBlurParams.gravity = 48;
-        addView(this.topBlur, topBlurParams);
 
         buildDock();
         updateTabs();
@@ -225,46 +236,22 @@ final class MessagesView extends FrameLayout {
         loadSessions(false);
     }
 
+    /** Drawer-style switcher at the top of the standalone Messages page. */
     private void buildDock() {
         Context c = this.context;
-        int[] soft = {-603691, -3151625};
-        int[] deep = {-4825736, -11829348};
-        this.dock = new LinearLayout(c);
-        this.dock.setOrientation(0);
-        this.dock.setGravity(17);
-        this.dock.setPadding(NativeTheme.dp(c, 5.0f), 0, NativeTheme.dp(c, 5.0f), 0);
-        GradientDrawable dockOutline = NativeTheme.rounded(0, NativeTheme.dp(c, 18.0f));
-        dockOutline.setStroke(Math.max(1, NativeTheme.dp(c, 0.5f)), NativeTheme.hairline(c));
-        this.dock.setBackground(dockOutline);
-        this.dock.setElevation(NativeTheme.dp(c, 12.0f));
-        this.dock.setClipToOutline(true);
-        this.dock.setClickable(true);
-
-        this.dockBlur = new FrostedBackdropView(c);
-        this.dockBlur.setClickable(false);
-        this.dockBlur.setFadeBottom(false);
-        this.dockBlur.setSolidColor(NativeTheme.solidGlassColor(c));
-        this.dockBlur.setFrameIntervalMs(30L);
-        this.dockBlur.setBlurRadiusDp(38.0f);
-        this.dockBlur.setTint(NativeTheme.glassChromeColor(c));
-        GradientDrawable blurOutline = NativeTheme.rounded(0, NativeTheme.dp(c, 18.0f));
-        blurOutline.setStroke(Math.max(1, NativeTheme.dp(c, 0.5f)), NativeTheme.hairline(c));
-        this.dockBlur.setBackground(blurOutline);
-        this.dockBlur.setClipToOutline(true);
-        this.dockBlur.setSource(this.bodyHost);
-
-        FrameLayout.LayoutParams blurParams = new FrameLayout.LayoutParams(NativeTheme.dp(c, 304.0f), NativeTheme.dp(c, 66.0f));
-        blurParams.gravity = 81;
-        blurParams.bottomMargin = NativeTheme.dp(c, 28.0f) + navBar();
-        addView(this.dockBlur, blurParams);
-
-        FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(NativeTheme.dp(c, 304.0f), NativeTheme.dp(c, 66.0f));
-        dockParams.gravity = 81;
-        dockParams.bottomMargin = NativeTheme.dp(c, 28.0f) + navBar();
-        addView(this.dock, dockParams);
-
-        this.dmTab = dockButton("私信", soft[0], deep[0]);
-        this.noticeTab = dockButton("通知", soft[1], deep[1]);
+        this.tabWrap = new FrameLayout(c);
+        this.tabIndicator = new View(c);
+        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(c), NativeTheme.dp(c, 18.0f));
+        indicatorBg.setStroke(Math.max(1, NativeTheme.dp(c, 0.7f)), NativeTheme.tabPillStroke(c));
+        this.tabIndicator.setBackground(indicatorBg);
+        this.tabWrap.addView(this.tabIndicator,
+            new FrameLayout.LayoutParams(0, NativeTheme.dp(c, 38.0f), Gravity.TOP | Gravity.START));
+        LinearLayout dockRow = new LinearLayout(c);
+        dockRow.setOrientation(0);
+        dockRow.setGravity(17);
+        dockRow.setBackground(null);
+        this.dmTab = dockButton("私信");
+        this.noticeTab = dockButton("通知");
         this.dmTab.setOnClickListener(new View.OnClickListener() {
             @Override // android.view.View.OnClickListener
             public void onClick(View view) {
@@ -279,35 +266,120 @@ final class MessagesView extends FrameLayout {
                 MessagesView.this.selectTab(TAB_NOTICE);
             }
         });
-        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 52.0f), 1.0f);
-        first.leftMargin = NativeTheme.dp(c, 5.0f);
-        first.rightMargin = NativeTheme.dp(c, 2.0f);
-        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 52.0f), 1.0f);
-        second.leftMargin = NativeTheme.dp(c, 2.0f);
-        second.rightMargin = NativeTheme.dp(c, 5.0f);
-        this.dock.addView(this.dmTab, first);
-        this.dock.addView(this.noticeTab, second);
+        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 38.0f), 1.0f);
+        first.leftMargin = NativeTheme.dp(c, 3.0f);
+        first.rightMargin = NativeTheme.dp(c, 3.0f);
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 38.0f), 1.0f);
+        second.leftMargin = NativeTheme.dp(c, 3.0f);
+        second.rightMargin = NativeTheme.dp(c, 3.0f);
+        dockRow.addView(this.dmTab, first);
+        dockRow.addView(this.noticeTab, second);
+        this.tabWrap.addView(dockRow, new FrameLayout.LayoutParams(-1, NativeTheme.dp(c, 38.0f)));
+        this.tabWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if ((right - left) != (oldRight - oldLeft)) positionTabIndicator(false);
+            }
+        });
+        LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(-1, -2);
+        wrapLp.topMargin = NativeTheme.dp(c, 10.0f);
+        this.headerBar.addView(this.tabWrap, wrapLp);
+        this.dock = this.tabWrap;
     }
 
-    private TextView dockButton(String label, int soft, int deep) {
+    private TextView dockButton(String label) {
         TextView button = new TextView(this.context);
         button.setText(label);
         button.setTextSize(2, 14.0f);
-        button.setTypeface(NativeTheme.boldTypeface());
+        button.setTypeface(NativeTheme.titleTypeface());
         button.setGravity(17);
         button.setClickable(true);
         button.setFocusable(true);
-        button.setTag(new int[]{soft, deep});
         return button;
     }
 
     private void updateDockVisibility() {
-        if (this.dock == null || this.dockBlur == null) {
+        if (this.headerBar == null) {
             return;
         }
         int visibility = this.thread == null && this.cookies.loggedIn() ? 0 : 8;
-        this.dock.setVisibility(visibility);
-        this.dockBlur.setVisibility(visibility);
+        this.headerBar.setVisibility(visibility);
+    }
+
+    private int blendColor(int from, int to, float t) {
+        Integer blended = (Integer) argbEvaluator.evaluate(Math.max(0f, Math.min(1f, t)), from, to);
+        return blended == null ? to : blended;
+    }
+
+    private void positionTabIndicator(boolean animate) {
+        if (this.tabWrap == null || this.tabIndicator == null) return;
+        TextView selected = this.tab == TAB_NOTICE ? this.noticeTab : this.dmTab;
+        if (selected == null || selected.getWidth() <= 0) return;
+        FrameLayout.LayoutParams lp = this.tabIndicator.getLayoutParams() instanceof FrameLayout.LayoutParams
+            ? (FrameLayout.LayoutParams) this.tabIndicator.getLayoutParams()
+            : new FrameLayout.LayoutParams(selected.getWidth(), selected.getHeight(), Gravity.TOP | Gravity.START);
+        lp.width = selected.getWidth();
+        lp.height = selected.getHeight();
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = 0;
+        this.tabIndicator.setLayoutParams(lp);
+        float targetX = selected.getLeft();
+        this.tabIndicator.animate().cancel();
+        if (animate) {
+            this.tabIndicator.animate().translationX(targetX)
+                .setDuration(230L).setInterpolator(DrawerMotion.easeOut()).start();
+        } else {
+            this.tabIndicator.setTranslationX(targetX);
+        }
+    }
+
+    private void styleDockTabs(boolean animate) {
+        if (this.dmTab == null || this.noticeTab == null) return;
+        int dmTarget = this.tab == TAB_DM ? NativeTheme.tabSelected(this.context) : NativeTheme.tabUnselected(this.context);
+        int noticeTarget = this.tab == TAB_NOTICE ? NativeTheme.tabSelected(this.context) : NativeTheme.tabUnselected(this.context);
+        this.dmTab.setTypeface(this.tab == TAB_DM ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+        this.noticeTab.setTypeface(this.tab == TAB_NOTICE ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+        if (this.tabAnimator != null) {
+            this.tabAnimator.cancel();
+            this.tabAnimator = null;
+        }
+        if (!animate) {
+            this.dmTab.setTextColor(dmTarget);
+            this.noticeTab.setTextColor(noticeTarget);
+            return;
+        }
+        final int dmFrom = this.dmTab.getCurrentTextColor();
+        final int noticeFrom = this.noticeTab.getCurrentTextColor();
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(220L);
+        animator.setInterpolator(DrawerMotion.easeOut());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                dmTab.setTextColor(blendColor(dmFrom, dmTarget, t));
+                noticeTab.setTextColor(blendColor(noticeFrom, noticeTarget, t));
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (tabAnimator == animation) tabAnimator = null;
+                if (cancelled) return;
+                dmTab.setTextColor(dmTarget);
+                noticeTab.setTextColor(noticeTarget);
+            }
+        });
+        this.tabAnimator = animator;
+        animator.start();
     }
 
     private void loadUnread() {
@@ -669,7 +741,7 @@ final class MessagesView extends FrameLayout {
         this.sessionScroll = scroll;
         LinearLayout stack = new LinearLayout(this.context);
         stack.setOrientation(1);
-        stack.setPadding(0, statusBar() + NativeTheme.dp(this.context, 20.0f), 0,
+        stack.setPadding(0, NativeTheme.dp(this.context, 8.0f), 0,
             NativeTheme.dp(this.context, 112.0f) + navBar());
         scroll.addView(stack, new FrameLayout.LayoutParams(-1, -2));
         this.bodyHost.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
@@ -814,6 +886,7 @@ final class MessagesView extends FrameLayout {
         final int token = ++this.threadRequest;
         buildChatUi();
         renderThread(true);
+        animateBodyIn(16f);
         this.pool.execute(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
@@ -1275,6 +1348,7 @@ final class MessagesView extends FrameLayout {
         updateDockVisibility();
         if (rerender) {
             renderSessionList();
+            animateBodyIn(-14f);
         }
     }
 
@@ -1288,7 +1362,7 @@ final class MessagesView extends FrameLayout {
         this.noticeScroll = scroll;
         LinearLayout stack = new LinearLayout(this.context);
         stack.setOrientation(1);
-        stack.setPadding(0, statusBar() + NativeTheme.dp(this.context, 20.0f), 0,
+        stack.setPadding(0, NativeTheme.dp(this.context, 8.0f), 0,
             NativeTheme.dp(this.context, 112.0f) + navBar());
         scroll.addView(stack, new FrameLayout.LayoutParams(-1, -2));
         this.bodyHost.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
@@ -1598,23 +1672,20 @@ final class MessagesView extends FrameLayout {
         if (this.dmTab == null || this.noticeTab == null) {
             return;
         }
-        this.dmTab.setText("私信" + countSuffix(dmUnread));
-        this.noticeTab.setText("通知" + countSuffix(noticeUnread));
-        styleDockButton(this.dmTab, this.tab == TAB_DM);
-        styleDockButton(this.noticeTab, this.tab == TAB_NOTICE);
-    }
-
-    private void styleDockButton(TextView button, boolean on) {
-        int[] colors = (int[]) button.getTag();
-        if (colors == null || colors.length < 2) {
+        String dmText = "私信" + countSuffix(dmUnread);
+        String noticeText = "通知" + countSuffix(noticeUnread);
+        if (!dmText.contentEquals(this.dmTab.getText())) this.dmTab.setText(dmText);
+        if (!noticeText.contentEquals(this.noticeTab.getText())) this.noticeTab.setText(noticeText);
+        if (this.shownTab == -1) {
+            this.shownTab = this.tab;
+            styleDockTabs(false);
+            if (this.tabWrap != null && this.tabWrap.getWidth() > 0) positionTabIndicator(false);
             return;
         }
-        boolean dark = NativeTheme.isDark(this.context);
-        button.setTextColor((!on && dark) ? colors[0] : colors[1]);
-        if (on) {
-            button.setBackground(NativeTheme.rounded(colors[0], NativeTheme.dp(this.context, 18.0f)));
-        } else {
-            button.setBackground(null);
+        if (this.shownTab != this.tab) {
+            this.shownTab = this.tab;
+            styleDockTabs(true);
+            positionTabIndicator(true);
         }
     }
 
@@ -1623,7 +1694,15 @@ final class MessagesView extends FrameLayout {
         return " " + (value > 99 ? "99+" : String.valueOf(value));
     }
 
-    private void selectTab(int next) {
+    private void animateBodyIn(float dpShift) {
+        this.bodyHost.animate().cancel();
+        this.bodyHost.setTranslationX(NativeTheme.dp(this.context, dpShift));
+        this.bodyHost.setAlpha(0f);
+        this.bodyHost.animate().alpha(1f).translationX(0f).setDuration(220L)
+            .setInterpolator(DrawerMotion.easeOut()).start();
+    }
+
+    private void selectTab(final int next) {
         if (next == this.tab) {
             refreshActive();
             return;
@@ -1631,19 +1710,34 @@ final class MessagesView extends FrameLayout {
         if (this.thread != null) {
             closeThread(false);
         }
+        final boolean forward = next > this.tab;
         this.tab = next;
         updateTabs();
-        if (next == TAB_DM) {
-            if (this.sessions.isEmpty()) {
-                loadSessions(false);
-            } else {
-                renderSessionList();
-            }
-        } else if (this.noticesLoaded) {
-            renderNotices();
-        } else {
-            loadNotices(true);
-        }
+        final int target = next;
+        final float shift = NativeTheme.dp(this.context, 14.0f) * (forward ? 1f : -1f);
+        this.bodyHost.animate().cancel();
+        this.bodyHost.animate().alpha(0f).translationX(-shift).setDuration(110L)
+            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+            .withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    if (destroyed || tab != target) return;
+                    bodyHost.setTranslationX(shift);
+                    if (target == TAB_DM) {
+                        if (sessions.isEmpty()) {
+                            loadSessions(false);
+                        } else {
+                            renderSessionList();
+                        }
+                    } else if (noticesLoaded) {
+                        renderNotices();
+                    } else {
+                        loadNotices(true);
+                    }
+                    bodyHost.animate().alpha(1f).translationX(0f).setDuration(200L)
+                        .setInterpolator(DrawerMotion.easeOut()).start();
+                }
+            }).start();
     }
 
     private void renderLogin() {
@@ -1977,6 +2071,10 @@ final class MessagesView extends FrameLayout {
         this.destroyed = true;
         stopLoading();
         stopPolling();
+        if (this.tabAnimator != null) {
+            this.tabAnimator.cancel();
+            this.tabAnimator = null;
+        }
         main.removeCallbacksAndMessages(null);
         this.pool.shutdownNow();
         this.noticePool.shutdownNow();

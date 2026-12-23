@@ -1,6 +1,7 @@
 package com.bibiagent.app;
 
 import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -323,14 +324,16 @@ final class ModuleView extends FrameLayout {
     }
 
     private void styleChip(TextView chip, boolean active) {
-        int i;
-        chip.setTextColor(active ? -1 : NativeTheme.secondary(this.context));
+        chip.setTextColor(active ? NativeTheme.tabSelected(this.context) : NativeTheme.tabUnselected(this.context));
+        chip.setTypeface(active ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
         if (active) {
-            i = -41867;
+            GradientDrawable bg = NativeTheme.rounded(NativeTheme.tabPill(this.context), NativeTheme.dp(this.context, 18.0f));
+            bg.setStroke(Math.max(1, NativeTheme.dp(this.context, 0.7f)),
+                NativeTheme.tabPillStroke(this.context));
+            chip.setBackground(bg);
         } else {
-            i = NativeTheme.isDark(this.context) ? 587202559 : 218103808;
+            chip.setBackground(null);
         }
-        chip.setBackground(NativeTheme.rounded(i, NativeTheme.dp(this.context, 18.0f)));
     }
 
     /* JADX INFO: Access modifiers changed from: private */

@@ -35,6 +35,8 @@ final class NativeTheme {
     static final int ORANGE = -24765;
     static final int PINK = -41846;
     static final int ROSE = -9762;
+    /** Bilibili pink used for every selected tab pill / label / icon. */
+    static final int TAB_PINK = -298343; // 0xFFFB7299
     private static Context appContext;
     private static Typeface roundBold;
     private static Typeface roundMedium;
@@ -132,11 +134,30 @@ final class NativeTheme {
     }
 
     static int tabActive(Context context) {
-        return isDark(context) ? -9387521 : -16756056;
+        return tabSelected(context);
     }
 
     static int tabInactive(Context context) {
-        return isDark(context) ? -2368549 : -12763843;
+        return tabUnselected(context);
+    }
+
+    /** Unified selected tab color: Bilibili pink on every tab strip in the app. */
+    static int tabSelected(Context context) {
+        return TAB_PINK;
+    }
+
+    /** Unified unselected tab color: the same gray as the home bottom toolbar. */
+    static int tabUnselected(Context context) {
+        return secondary(context);
+    }
+
+    /** Soft pink pill drawn behind the selected tab. */
+    static int tabPill(Context context) {
+        return isDark(context) ? 0x33FB7299 : 0xFFFFECF1;
+    }
+
+    static int tabPillStroke(Context context) {
+        return isDark(context) ? 0x66FB7299 : 0x40FB7299;
     }
 
     static int navSoft(Context context) {

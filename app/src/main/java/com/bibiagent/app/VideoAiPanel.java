@@ -248,8 +248,8 @@ final class VideoAiPanel extends LinearLayout {
         this.tabRowWrap = new FrameLayout(context);
         this.tabRowWrap.setPadding(dp(13), dp(2), dp(13), dp(8));
         this.tabIndicator = new View(context);
-        GradientDrawable indicatorBg = NativeTheme.rounded(accentSoft(), dp(15));
-        indicatorBg.setStroke(Math.max(1, dp(0.7f)), dark() ? 0x558AA7FF : 0x332F5BEA);
+        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), dp(15));
+        indicatorBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.tabPillStroke(context));
         this.tabIndicator.setBackground(indicatorBg);
         this.tabRowWrap.addView(this.tabIndicator,
             new FrameLayout.LayoutParams(0, dp(34), Gravity.TOP | Gravity.START));
@@ -539,8 +539,8 @@ final class VideoAiPanel extends LinearLayout {
         int[] target = new int[4];
         for (int i = 0; i < 4; i += 1) {
             TextView v = tabViews[i];
-            from[i] = v == null ? NativeTheme.secondary(context) : v.getCurrentTextColor();
-            target[i] = i == tab ? accent() : NativeTheme.secondary(context);
+            from[i] = v == null ? NativeTheme.tabUnselected(context) : v.getCurrentTextColor();
+            target[i] = i == tab ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context);
         }
         if (tabStyleAnimator != null) {
             tabStyleAnimator.cancel();

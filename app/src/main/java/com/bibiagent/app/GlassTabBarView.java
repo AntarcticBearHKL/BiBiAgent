@@ -63,8 +63,6 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     private final int[] icons = {R.drawable.ic_nav_home, R.drawable.ic_nav_dynamic, R.drawable.ic_nav_ai,
         R.drawable.ic_nav_favorite, R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history,
         R.drawable.ic_nav_search, R.drawable.ic_nav_messages, R.drawable.ic_nav_settings};
-    private final int[] soft = {-603691, -3281955, -2369548, -267834, -2234156, -2234156, -1645318, -863259, -4004122};
-    private final int[] deep = {-4825736, -11629714, -9476955, -6194126, -10649774, -10649774, -10593624, -6137216, -12219252};
     private final Slot[] slots = new Slot[4];
     private final ArgbEvaluator argb = new ArgbEvaluator();
 
@@ -182,12 +180,9 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             boolean on = id.equals(selectedId);
             boolean becameSelected = on && !s.selected;
             boolean selectionChanged = on != s.selected;
-            int softColor = soft[idx];
-            int deepColor = deep[idx];
-            int iconTarget = on ? (dark ? ((deepColor & 0x00FFFFFF) | 0xFF000000) : deepColor)
-                : NativeTheme.secondary(context);
+            int iconTarget = on ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context);
             int labelTarget = iconTarget;
-            int bgTarget = on ? softColor : 0;
+            int bgTarget = on ? NativeTheme.tabPill(context) : 0;
             s.selected = on;
             s.label.setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
             s.item.setSelected(on);
@@ -266,8 +261,6 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             final String id = compact[slotIndex];
             final int idx = Math.max(0, indexOf(id));
             boolean on = id.equals(selectedId);
-            int softColor = soft[idx];
-            int deepColor = deep[idx];
             final LinearLayout item = new LinearLayout(context);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
@@ -277,7 +270,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             item.setContentDescription(titles[idx]);
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(18));
-            bg.setColor(on ? softColor : 0);
+            bg.setColor(on ? NativeTheme.tabPill(context) : 0);
             item.setBackground(bg);
             LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(0, dp(62), 1f);
             itemLp.leftMargin = dp(3);
@@ -285,8 +278,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
 
             ImageView icon = new ImageView(context);
             icon.setImageResource(icons[idx]);
-            int iconColor = on ? (dark ? ((deepColor & 0x00FFFFFF) | 0xFF000000) : deepColor)
-                : NativeTheme.secondary(context);
+            int iconColor = on ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context);
             icon.setColorFilter(iconColor);
             icon.setScaleX(on ? 1.1f : 1f);
             icon.setScaleY(on ? 1.1f : 1f);
@@ -310,7 +302,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             state.idx = idx;
             state.selected = on;
             state.dark = dark;
-            state.bgColor = on ? softColor : 0;
+            state.bgColor = on ? NativeTheme.tabPill(context) : 0;
             state.iconColor = iconColor;
             state.labelColor = iconColor;
             slots[slotIndex] = state;

@@ -298,8 +298,6 @@ final class PlayerOverlay extends FrameLayout {
     private int warmTabsTries;
     private boolean wasPlayingBeforeScrub;
     private final ProgressWheelView wheel;
-    private static final int[] TAB_SOFT = {-603691, -3281955, -2369548, -267834};
-    private static final int[] TAB_DEEP = {-4825736, -11629714, -9476955, -6194126};
 
     static /* synthetic */ Thread lambda$new$0(Runnable r) {
         Thread thread = new Thread(r, "bibiagent-playback-open");
@@ -4388,10 +4386,8 @@ final class PlayerOverlay extends FrameLayout {
                 this.tabButtons[i].setVisibility(visible ? 0 : 8);
                 if (visible) {
                     boolean on = i == this.selectedTab;
-                    int soft = TAB_SOFT[i];
-                    int deep = TAB_DEEP[i];
-                    int base = dark ? soft : deep;
-                    int fg = on ? base : (base & ViewCompat.MEASURED_SIZE_MASK) | (-872415232);
+                    int fg = on ? NativeTheme.tabSelected(getContext()) : NativeTheme.tabUnselected(getContext());
+                    this.tabLabels[i].setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
                     if (this.tabTextColor[i] == 0) {
                         this.tabLabels[i].setTextColor(fg);
                     } else if (this.tabTextColor[i] != fg) {
@@ -4402,7 +4398,7 @@ final class PlayerOverlay extends FrameLayout {
                         }
                         final TextView label = this.tabLabels[i];
                         ValueAnimator animator = ValueAnimator.ofObject(new ArgbEvaluator(), this.tabTextColor[i], fg);
-                        animator.setDuration(180L);
+                        animator.setDuration(220L);
                         animator.setInterpolator(DrawerMotion.easeOut());
                         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                             @Override
@@ -4420,8 +4416,12 @@ final class PlayerOverlay extends FrameLayout {
                         animator.start();
                     }
                     this.tabTextColor[i] = fg;
-                    int activeBackground = dark ? (16777215 & deep) | 1459617792 : soft;
+                    int activeBackground = NativeTheme.tabPill(getContext());
                     GradientDrawable targetBg = NativeTheme.rounded(on ? activeBackground : 0, NativeTheme.dp(getContext(), 18.0f));
+                    if (on) {
+                        targetBg.setStroke(Math.max(1, NativeTheme.dp(getContext(), 0.7f)),
+                            NativeTheme.tabPillStroke(getContext()));
+                    }
                     if (this.tabPillBg[i] == null) {
                         this.tabButtons[i].setBackground(targetBg);
                         this.tabPillOn[i] = on;
@@ -4430,7 +4430,7 @@ final class PlayerOverlay extends FrameLayout {
                         TransitionDrawable transition = new TransitionDrawable(new Drawable[]{from, targetBg});
                         transition.setCrossFadeEnabled(true);
                         this.tabButtons[i].setBackground(transition);
-                        transition.startTransition(170);
+                        transition.startTransition(220);
                         this.tabPillOn[i] = on;
                     } else {
                         this.tabButtons[i].setBackground(targetBg);

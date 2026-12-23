@@ -861,8 +861,8 @@ class ChatDrawerOverlay extends FrameLayout {
         this.historyTabWrap = new FrameLayout(context);
         this.historyTabWrap.setPadding(dp(13), dp(4), dp(13), dp(8));
         this.historyTabIndicator = new View(context);
-        GradientDrawable indicatorBg = NativeTheme.rounded(isDark() ? SOFT_DARK : SOFT_LIGHT, dp(16));
-        indicatorBg.setStroke(Math.max(1, dp(0.7f)), isDark() ? 0x558AA7FF : 0x332F5BEA);
+        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), dp(16));
+        indicatorBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.tabPillStroke(context));
         this.historyTabIndicator.setBackground(indicatorBg);
         this.historyTabWrap.addView(this.historyTabIndicator,
             new FrameLayout.LayoutParams(0, dp(34), Gravity.TOP | Gravity.START));
@@ -931,10 +931,10 @@ class ChatDrawerOverlay extends FrameLayout {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(10), dp(10), dp(10), dp(6));
-        String[] ids = {"watch_later", "history", "search", "messages", "settings"};
-        String[] labels = {"稍后再看", "播放历史", "搜索", "消息", "设置"};
+        String[] ids = {"watch_later", "history", "search", "messages"};
+        String[] labels = {"稍后再看", "播放历史", "搜索", "消息"};
         int[] icons = {R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history,
-            R.drawable.ic_nav_search, R.drawable.ic_nav_messages, R.drawable.ic_nav_settings};
+            R.drawable.ic_nav_search, R.drawable.ic_nav_messages};
         for (int i = 0; i < ids.length; i += 1) {
             final String id = ids[i];
             LinearLayout item = new LinearLayout(context);
@@ -1128,7 +1128,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private void styleHistoryCategoryTab(TextView tab, boolean selected) {
         if (tab == null) return;
         tab.setBackground(null);
-        tab.setTextColor(selected ? accent() : NativeTheme.secondary(context));
+        tab.setTextColor(selected ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context));
         tab.setTypeface(selected ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
     }
 
@@ -1160,11 +1160,11 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private void animateHistoryCategoryTabs(int nextCategory, String hintText) {
-        final int videoFrom = historyTabVideo == null ? NativeTheme.secondary(context) : historyTabVideo.getCurrentTextColor();
-        final int chatFrom = historyTabChat == null ? NativeTheme.secondary(context) : historyTabChat.getCurrentTextColor();
+        final int videoFrom = historyTabVideo == null ? NativeTheme.tabUnselected(context) : historyTabVideo.getCurrentTextColor();
+        final int chatFrom = historyTabChat == null ? NativeTheme.tabUnselected(context) : historyTabChat.getCurrentTextColor();
         final boolean videoOn = nextCategory == HISTORY_CATEGORY_VIDEO;
-        final int videoTo = videoOn ? accent() : NativeTheme.secondary(context);
-        final int chatTo = videoOn ? NativeTheme.secondary(context) : accent();
+        final int videoTo = videoOn ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context);
+        final int chatTo = videoOn ? NativeTheme.tabUnselected(context) : NativeTheme.tabSelected(context);
         if (historyTabAnimator != null) {
             historyTabAnimator.cancel();
             historyTabAnimator = null;
