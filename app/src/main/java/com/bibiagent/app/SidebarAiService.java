@@ -228,6 +228,30 @@ final class SidebarAiService {
         }
     });
 
+    /**
+     * Dedicated low-priority, bounded pool for automatic background video
+     * analyses so they yield CPU to UI/rendering and interactive questions.
+     */
+    private final ExecutorService analysisWorkers = new java.util.concurrent.ThreadPoolExecutor(
+        4, 4, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+        new java.util.concurrent.LinkedBlockingQueue<Runnable>(),
+        new ThreadFactory() {
+            private final AtomicInteger seq = new AtomicInteger(1);
+
+            @Override
+            public Thread newThread(final Runnable task) {
+                Thread t = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                        task.run();
+                    }
+                }, "bibiagent-sidebar-bg-" + seq.getAndIncrement());
+                t.setDaemon(true);
+                return t;
+            }
+        });
+
     SidebarAiService(AgentEngine engine, Context context, AgentStore store, AgentToolkit toolkit) {
         this.engine = engine;
         this.context = context.getApplicationContext();
@@ -4552,7 +4576,7 @@ final class SidebarAiService {
 
     private void startEnrichTask(final String bvid, final long generation, final ProviderStore.Config config) {
         try {
-            workers.execute(new Runnable() {
+            analysisWorkers.execute(new Runnable() {
                 @Override
                 public void run() {
                     TaskCtx ctx = new TaskCtx(bvid, chatIdFor(bvid), bvid, false);
@@ -5091,7 +5115,7 @@ final class SidebarAiService {
 
     private void startGenerationTask(final String bvid, final long generation, final ProviderStore.Config config) {
         try {
-            workers.execute(new Runnable() {
+            analysisWorkers.execute(new Runnable() {
                 @Override
                 public void run() {
                     try {
@@ -5208,7 +5232,7 @@ final class SidebarAiService {
                                               final long initialGeneration, final ProviderStore.Config config) {
         final String key = bvid == null ? "" : bvid.trim();
         try {
-            workers.execute(new Runnable() {
+            analysisWorkers.execute(new Runnable() {
                 @Override
                 public void run() {
                     TaskCtx ctx = new TaskCtx(key, chatIdFor(key), key, false);
@@ -5237,7 +5261,7 @@ final class SidebarAiService {
             releaseEnrichment(key, mainGeneration);
         }
         try {
-            workers.execute(new Runnable() {
+            analysisWorkers.execute(new Runnable() {
                 @Override
                 public void run() {
                     TaskCtx ctx = new TaskCtx(key, initialChatIdFor(key), initialKey(key), true);

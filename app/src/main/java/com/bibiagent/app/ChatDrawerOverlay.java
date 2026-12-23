@@ -6,6 +6,7 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -39,6 +40,10 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -174,6 +179,8 @@ class ChatDrawerOverlay extends FrameLayout {
     private static final int HISTORY_CATEGORY_VIDEO = 1;
     private static final int HISTORY_CATEGORY_NEW = 2;
     private RecyclerView historyList;
+    private boolean historyScrolling;
+    private boolean historyCoverDeferred;
     private HistoryAdapter historyAdapter;
     private final List<AgentModels.Chat> historyChats = new ArrayList<>();
     private int historyCategory = HISTORY_CATEGORY_NEW;
@@ -1103,6 +1110,15 @@ class ChatDrawerOverlay extends FrameLayout {
                 if (lm == null) return;
                 int last = lm.findLastVisibleItemPosition();
                 if (last >= historyChats.size() - 4) scheduleHistoryPage();
+            }
+
+            @Override
+            public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
+                historyScrolling = newState != RecyclerView.SCROLL_STATE_IDLE;
+                if (!historyScrolling && historyCoverDeferred) {
+                    historyCoverDeferred = false;
+                    if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+                }
             }
         });
         panel.addView(this.historyList, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -3609,7 +3625,16 @@ class ChatDrawerOverlay extends FrameLayout {
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
             subLp.topMargin = dp(4);
             row.addView(subtitle, subLp);
-            return new HistoryHolder(row, title, badge, subtitle);
+            final HistoryHolder holder = new HistoryHolder(row, title, badge, subtitle);
+            row.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (holder.clickChatId.isEmpty()) return;
+                    Haptics.tap(v);
+                    selectedConversation(holder.clickChatId);
+                }
+            });
+            return holder;
         }
 
         @Override
@@ -3632,11 +3657,21 @@ class ChatDrawerOverlay extends FrameLayout {
             boolean isCurrentVideo = isSidebarChat(chat.id) && !currentVideo.isEmpty()
                 && (currentVideo.equals(chat.openedBvid) || SidebarAiService.chatIdFor(currentVideo).equals(chat.id));
             boolean active = isCurrentVideo || chat.id.equals(dbChatId == null ? "" : dbChatId);
-            GradientDrawable bg = NativeTheme.rounded(active
-                ? (isDark() ? 0x33FB7299 : 0xFFFFECF1)
-                : 0, dp(15));
-            if (active && !isDark()) bg.setStroke(Math.max(1, dp(0.7f)), 0x29FB7299);
-            h.row.setBackground(bg);
+            boolean darkNow = isDark();
+            if (!h.darkInit || h.cachedDark != darkNow) {
+                h.darkInit = true;
+                h.cachedDark = darkNow;
+                h.bgInit = false;
+            }
+            if (!h.bgInit || h.bgActive != active) {
+                GradientDrawable bg = NativeTheme.rounded(active
+                    ? (darkNow ? 0x33FB7299 : 0xFFFFECF1)
+                    : 0, dp(15));
+                if (active && !darkNow) bg.setStroke(Math.max(1, dp(0.7f)), 0x29FB7299);
+                h.row.setBackground(bg);
+                h.bgInit = true;
+                h.bgActive = active;
+            }
             h.title.setText(conversationTitle(chat));
             h.badge.setVisibility(isCurrentVideo ? VISIBLE : GONE);
             String preview = chatPreview(chat);
@@ -3644,13 +3679,7 @@ class ChatDrawerOverlay extends FrameLayout {
             String subtitle = preview;
             if (!time.isEmpty()) subtitle = preview.isEmpty() ? time : preview + " · " + time;
             h.subtitle.setText(subtitle);
-            h.row.setOnClickListener(new OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    Haptics.tap(v);
-                    selectedConversation(chat.id);
-                }
-            });
+            h.clickChatId = chat.id == null ? "" : chat.id;
         }
     }
 
@@ -3659,6 +3688,11 @@ class ChatDrawerOverlay extends FrameLayout {
         final TextView title;
         final TextView badge;
         final TextView subtitle;
+        boolean bgInit;
+        boolean bgActive;
+        boolean darkInit;
+        boolean cachedDark;
+        String clickChatId = "";
 
         HistoryHolder(LinearLayout row, TextView title, TextView badge, TextView subtitle) {
             super(row);
@@ -3687,6 +3721,7 @@ class ChatDrawerOverlay extends FrameLayout {
         boolean darkInit;
         boolean cachedDark;
         boolean coverInit;
+        boolean coverDeferred;
         String boundCoverUrl = "";
         boolean overviewInit;
         boolean overviewOn;
@@ -3851,6 +3886,44 @@ class ChatDrawerOverlay extends FrameLayout {
         }
     }
 
+    private void applyVideoRowCover(HistoryVideoHolder h, String coverUrl) {
+        if (historyScrolling && coverUrl != null && !coverUrl.isEmpty()) {
+            h.coverDeferred = true;
+            historyCoverDeferred = true;
+            h.cover.setVisibility(GONE);
+            h.fallback.setVisibility(VISIBLE);
+            return;
+        }
+        h.coverDeferred = false;
+        if (coverUrl == null || coverUrl.isEmpty()) {
+            Glide.with(context).clear(h.cover);
+            h.cover.setVisibility(GONE);
+            h.fallback.setVisibility(VISIBLE);
+        } else {
+            final String requestedUrl = coverUrl;
+            h.cover.setVisibility(VISIBLE);
+            h.fallback.setVisibility(VISIBLE);
+            Glide.with(context).load(requestedUrl).centerCrop()
+                .listener(new RequestListener<Drawable>() {
+                    @Override
+                    public boolean onLoadFailed(GlideException e, Object model, Target<Drawable> target,
+                                                boolean isFirstResource) {
+                        return false;
+                    }
+
+                    @Override
+                    public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target,
+                                                   DataSource dataSource, boolean isFirstResource) {
+                        if (requestedUrl.equals(h.boundCoverUrl) && !h.coverDeferred) {
+                            h.fallback.setVisibility(GONE);
+                        }
+                        return false;
+                    }
+                })
+                .into(h.cover);
+        }
+    }
+
     private void bindVideoRow(HistoryVideoHolder h, AgentModels.Chat chat) {
         if (h == null || chat == null) return;
         boolean darkNow = isDark();
@@ -3883,18 +3956,11 @@ class ChatDrawerOverlay extends FrameLayout {
 
         String coverUrl = bundle == null ? "" : bundle.optString("cover", "");
         coverUrl = coverUrl == null ? "" : coverUrl.trim();
-        if (!h.coverInit || !h.boundCoverUrl.equals(coverUrl)) {
+        if (!h.coverInit || !h.boundCoverUrl.equals(coverUrl)
+            || (h.coverDeferred && !historyScrolling)) {
             h.coverInit = true;
             h.boundCoverUrl = coverUrl;
-            if (coverUrl.isEmpty()) {
-                Glide.with(context).clear(h.cover);
-                h.cover.setVisibility(GONE);
-                h.fallback.setVisibility(VISIBLE);
-            } else {
-                h.cover.setVisibility(VISIBLE);
-                h.fallback.setVisibility(GONE);
-                Glide.with(context).load(coverUrl).centerCrop().into(h.cover);
-            }
+            applyVideoRowCover(h, coverUrl);
         }
         double dur = bundle == null ? 0.0 : bundle.optDouble("duration_s", 0.0);
         if (dur > 0.5) {
