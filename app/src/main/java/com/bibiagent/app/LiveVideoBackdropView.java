@@ -38,6 +38,8 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
     private Runnable onFrameReady;
     private boolean frameReadyNotified;
     private final Paint paint;
+    private final Rect drawSrcRect = new Rect();
+    private final Rect drawDstRect = new Rect();
     private View sourceView;
     private SurfaceView surfaceView;
     private TextureView textureView;
@@ -312,7 +314,8 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
             return;
         }
 
-        Rect src = new Rect(0, 0, bitmap.getWidth(), bitmap.getHeight());
+        Rect src = this.drawSrcRect;
+        src.set(0, 0, bitmap.getWidth(), bitmap.getHeight());
         if (!this.frameReadyNotified && this.frameFresh && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
             int alpha = bitmap.getPixel(bitmap.getWidth() / 2, bitmap.getHeight() / 2) >>> 24;
             if (alpha > 0) {
@@ -322,7 +325,8 @@ final class LiveVideoBackdropView extends View implements FrostedGlyphView.Frame
                 }
             }
         }
-        canvas.drawBitmap(bitmap, src, new Rect(0, 0, width, height), this.paint);
+        this.drawDstRect.set(0, 0, width, height);
+        canvas.drawBitmap(bitmap, src, this.drawDstRect, this.paint);
         canvas.drawRect(0.0f, 0.0f, width, height, this.dimPaint);
     }
 }

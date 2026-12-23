@@ -171,7 +171,7 @@ final class SearchView extends FrameLayout {
         headerBlurParams.gravity = 48;
         addView(this.headerBlur, headerBlurParams);
         this.headerBlur.setSource(this.contentHost);
-        this.headerBlur.setFrameIntervalMs(30L);
+        this.headerBlur.setFrameIntervalMs(45L);
         this.headerBlur.setBlurRadiusDp(44.0f);
         this.headerBlur.setGpuBlurEnabled(false);
         this.headerBlur.setFadeBottom(false);

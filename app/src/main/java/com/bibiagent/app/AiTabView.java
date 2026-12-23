@@ -297,7 +297,7 @@ final class AiTabView extends FrameLayout {
         FrostedBackdropView headerBlur = new FrostedBackdropView(context);
         headerBlur.setSource(contentHost);
         headerBlur.setSolidColor(NativeTheme.solidGlassColor(context));
-        headerBlur.setFrameIntervalMs(30L);
+        headerBlur.setFrameIntervalMs(45L);
         headerBlur.setBlurRadiusDp(44.0f);
         headerBlur.setGpuBlurEnabled(false);
         FrameLayout.LayoutParams headerBlurParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 56.0f));

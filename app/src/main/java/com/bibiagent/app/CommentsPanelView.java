@@ -333,7 +333,7 @@ final class CommentsPanelView extends FrameLayout {
         addView(contentHost, new FrameLayout.LayoutParams(-1, -1));
         this.headerBlur = new FrostedBackdropView(context);
         this.headerBlur.setSource(contentHost);
-        this.headerBlur.setFrameIntervalMs(30L);
+        this.headerBlur.setFrameIntervalMs(45L);
         this.headerBlur.setBlurRadiusDp(NativeTheme.MAX_GLASS_BLUR_DP);
         this.headerBlur.setGpuBlurEnabled(false);
         this.headerBlur.setTint(NativeTheme.videoGlassTint(context, NativeTheme.isDark(context)));

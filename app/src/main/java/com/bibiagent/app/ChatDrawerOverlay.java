@@ -3682,6 +3682,24 @@ class ChatDrawerOverlay extends FrameLayout {
         final TextView advancedChip;
         final TextView timelineChip;
         final TextView askChip;
+        boolean rowBgInit;
+        boolean rowActive;
+        boolean darkInit;
+        boolean cachedDark;
+        boolean coverInit;
+        String boundCoverUrl = "";
+        boolean overviewInit;
+        boolean overviewOn;
+        boolean advancedInit;
+        boolean advancedOn;
+        boolean timelineInit;
+        boolean timelineOn;
+        boolean askInit;
+        boolean askOn;
+        String askLabel = "";
+        String clickBvid = "";
+        String clickTitle = "";
+        String clickCover = "";
 
         HistoryVideoHolder(LinearLayout row, FrameLayout coverWrap, ImageView cover, TextView fallback,
                            TextView duration, TextView title, TextView badge, TextView subtitle,
@@ -3791,8 +3809,17 @@ class ChatDrawerOverlay extends FrameLayout {
         chips.addView(advancedChip, chipLp());
         chips.addView(timelineChip, chipLp());
         chips.addView(askChip, chipLp());
-        return new HistoryVideoHolder(row, coverWrap, cover, fallback, duration, title, badge, subtitle,
+        final HistoryVideoHolder holder = new HistoryVideoHolder(row, coverWrap, cover, fallback, duration, title, badge, subtitle,
             overviewChip, advancedChip, timelineChip, askChip);
+        row.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (holder.clickBvid.isEmpty()) return;
+                Haptics.tap(v);
+                openVideo(holder.clickBvid, holder.clickTitle, holder.clickCover, -1);
+            }
+        });
+        return holder;
     }
 
     private TextView videoChip(String label) {
@@ -3826,6 +3853,16 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void bindVideoRow(HistoryVideoHolder h, AgentModels.Chat chat) {
         if (h == null || chat == null) return;
+        boolean darkNow = isDark();
+        if (!h.darkInit || h.cachedDark != darkNow) {
+            h.darkInit = true;
+            h.cachedDark = darkNow;
+            h.rowBgInit = false;
+            h.overviewInit = false;
+            h.advancedInit = false;
+            h.timelineInit = false;
+            h.askInit = false;
+        }
         JSONObject bundle = chat.sidebarBundle;
         String currentVideo = host == null ? "" : host.currentVideoBvid();
         String bvid = chat.openedBvid != null && !chat.openedBvid.trim().isEmpty()
@@ -3833,23 +3870,31 @@ class ChatDrawerOverlay extends FrameLayout {
         boolean isCurrentVideo = !currentVideo.isEmpty()
             && (currentVideo.equals(bvid) || SidebarAiService.chatIdFor(currentVideo).equals(chat.id));
         boolean active = isCurrentVideo || chat.id.equals(dbChatId == null ? "" : dbChatId);
-        GradientDrawable bg = NativeTheme.rounded(active ? (isDark() ? 0x33FB7299 : 0xFFFFECF1) : 0, dp(15));
-        if (active && !isDark()) bg.setStroke(Math.max(1, dp(0.7f)), 0x29FB7299);
-        h.row.setBackground(bg);
+        if (!h.rowBgInit || h.rowActive != active) {
+            GradientDrawable bg = NativeTheme.rounded(active ? (isDark() ? 0x33FB7299 : 0xFFFFECF1) : 0, dp(15));
+            if (active && !isDark()) bg.setStroke(Math.max(1, dp(0.7f)), 0x29FB7299);
+            h.row.setBackground(bg);
+            h.rowBgInit = true;
+            h.rowActive = active;
+        }
         String title = conversationTitle(chat);
         h.title.setText(title);
         h.badge.setVisibility(isCurrentVideo ? VISIBLE : GONE);
 
         String coverUrl = bundle == null ? "" : bundle.optString("cover", "");
         coverUrl = coverUrl == null ? "" : coverUrl.trim();
-        if (coverUrl.isEmpty()) {
-            Glide.with(context).clear(h.cover);
-            h.cover.setVisibility(GONE);
-            h.fallback.setVisibility(VISIBLE);
-        } else {
-            h.cover.setVisibility(VISIBLE);
-            h.fallback.setVisibility(GONE);
-            Glide.with(context).load(coverUrl).centerCrop().into(h.cover);
+        if (!h.coverInit || !h.boundCoverUrl.equals(coverUrl)) {
+            h.coverInit = true;
+            h.boundCoverUrl = coverUrl;
+            if (coverUrl.isEmpty()) {
+                Glide.with(context).clear(h.cover);
+                h.cover.setVisibility(GONE);
+                h.fallback.setVisibility(VISIBLE);
+            } else {
+                h.cover.setVisibility(VISIBLE);
+                h.fallback.setVisibility(GONE);
+                Glide.with(context).load(coverUrl).centerCrop().into(h.cover);
+            }
         }
         double dur = bundle == null ? 0.0 : bundle.optDouble("duration_s", 0.0);
         if (dur > 0.5) {
@@ -3885,21 +3930,33 @@ class ChatDrawerOverlay extends FrameLayout {
         h.subtitle.setText(sub.toString());
         h.subtitle.setTextColor(analyzing ? accent() : drawerMuted());
 
-        styleVideoChip(h.overviewChip, hasOverview, "速览");
-        styleVideoChip(h.advancedChip, hasAdvanced || analyzing, "进阶");
-        styleVideoChip(h.timelineChip, hasClips, "时间轴");
-        styleVideoChip(h.askChip, asks > 0, asks > 0 ? "问话 " + asks : "问话");
-
-        final String finalBvid = bvid;
-        final String finalTitle = title;
-        final String finalCover = coverUrl;
-        h.row.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Haptics.tap(v);
-                openVideo(finalBvid, finalTitle, finalCover, -1);
-            }
-        });
+        boolean advancedOn = hasAdvanced || analyzing;
+        if (!h.overviewInit || h.overviewOn != hasOverview) {
+            styleVideoChip(h.overviewChip, hasOverview, "速览");
+            h.overviewInit = true;
+            h.overviewOn = hasOverview;
+        }
+        if (!h.advancedInit || h.advancedOn != advancedOn) {
+            styleVideoChip(h.advancedChip, advancedOn, "进阶");
+            h.advancedInit = true;
+            h.advancedOn = advancedOn;
+        }
+        if (!h.timelineInit || h.timelineOn != hasClips) {
+            styleVideoChip(h.timelineChip, hasClips, "时间轴");
+            h.timelineInit = true;
+            h.timelineOn = hasClips;
+        }
+        String askLabel = asks > 0 ? "问话 " + asks : "问话";
+        boolean askOn = asks > 0;
+        if (!h.askInit || h.askOn != askOn || !h.askLabel.equals(askLabel)) {
+            styleVideoChip(h.askChip, askOn, askLabel);
+            h.askInit = true;
+            h.askOn = askOn;
+            h.askLabel = askLabel;
+        }
+        h.clickBvid = bvid == null ? "" : bvid;
+        h.clickTitle = title == null ? "" : title;
+        h.clickCover = coverUrl == null ? "" : coverUrl;
     }
 
     private static boolean hasStepText(AgentModels.Chat chat, String id) {

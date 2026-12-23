@@ -8,6 +8,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Shader;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
@@ -23,6 +24,7 @@ final class TimelinePreviewView extends View {
     private boolean loading = true;
     private boolean failed;
     private float phase;
+    private long lastInvalidateAt;
     private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shimmerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -110,7 +112,11 @@ final class TimelinePreviewView extends View {
                     @Override
                     public void onAnimationUpdate(ValueAnimator animation) {
                         phase = ((Float) animation.getAnimatedValue()).floatValue();
-                        invalidate();
+                        long now = SystemClock.uptimeMillis();
+                        if (now - lastInvalidateAt >= 32L) {
+                            lastInvalidateAt = now;
+                            invalidate();
+                        }
                     }
                 });
             }

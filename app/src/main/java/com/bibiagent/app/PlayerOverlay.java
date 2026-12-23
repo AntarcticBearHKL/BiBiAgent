@@ -180,6 +180,7 @@ final class PlayerOverlay extends FrameLayout {
     private long lastHistoryReportAt;
     private boolean lastPlaybackPlaying;
     private long lastRenderedProgress;
+    private long lastProgressRenderAtMs;
     private long lastSaveAt;
     private long lastScrubSeekAt;
     private long lastTapAt;
@@ -337,7 +338,11 @@ final class PlayerOverlay extends FrameLayout {
                 if (!PlayerOverlay.this.progressTicking) {
                     return;
                 }
-                PlayerOverlay.this.renderPlaybackProgress();
+                long nowMs = frameTimeNanos / 1000000L;
+                if (nowMs - PlayerOverlay.this.lastProgressRenderAtMs >= 33L) {
+                    PlayerOverlay.this.lastProgressRenderAtMs = nowMs;
+                    PlayerOverlay.this.renderPlaybackProgress();
+                }
                 Choreographer.getInstance().postFrameCallback(this);
             }
         };
@@ -1814,7 +1819,7 @@ final class PlayerOverlay extends FrameLayout {
         } else {
             this.videoBackdrop.setScaleY(1.0f);
         }
-        this.videoBackdrop.setFrameIntervalMs(landscape ? 33L : (halfScreen ? 100L : 66L));
+        this.videoBackdrop.setFrameIntervalMs(landscape ? 120L : (halfScreen ? 160L : 120L));
     }
 
     private int[] videoSizeForStage(int stageWidth, int stageHeight) {
@@ -2545,6 +2550,9 @@ final class PlayerOverlay extends FrameLayout {
         if (this.destroyed || this.closing || this.engine == null || this.scrubbing) {
             return;
         }
+        if (!this.controlsVisible) {
+            return;
+        }
         long duration = this.durationMs;
         if (duration <= 0) {
             duration = this.engine.player().getDuration();
@@ -3045,7 +3053,7 @@ final class PlayerOverlay extends FrameLayout {
         this.panelBlur.setVisibility(8);
         this.bottomPanel.setAlpha(this.controlsVisible ? 1.0f : 0.0f);
         if (this.videoBackdrop != null) {
-            this.videoBackdrop.setFrameIntervalMs(full ? 66L : 100L);
+            this.videoBackdrop.setFrameIntervalMs(full ? 120L : 160L);
         }
         scheduleBackdropCaptureResume(120L);
         updateSideLyingToggle();
@@ -3769,6 +3777,8 @@ final class PlayerOverlay extends FrameLayout {
             hideQuickBar();
         }
         this.controlsVisible = true;
+        this.lastRenderedProgress = -1L;
+        this.lastProgressRenderAtMs = 0L;
         updateFullscreenButton();
         this.bottomPanel.animate().cancel();
         this.bottomPanel.setVisibility(0);

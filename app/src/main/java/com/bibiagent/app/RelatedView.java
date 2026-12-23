@@ -71,7 +71,7 @@ final class RelatedView extends FrameLayout {
         addView(contentHost, new FrameLayout.LayoutParams(-1, -1));
         FrostedBackdropView headerBlur = new FrostedBackdropView(context);
         headerBlur.setSource(contentHost);
-        headerBlur.setFrameIntervalMs(30L);
+        headerBlur.setFrameIntervalMs(45L);
         headerBlur.setBlurRadiusDp(NativeTheme.MAX_GLASS_BLUR_DP);
         headerBlur.setGpuBlurEnabled(false);
         headerBlur.setTint(NativeTheme.videoGlassTint(context, NativeTheme.isDark(context)));

@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Choreographer;
 import android.view.PixelCopy;
+import android.view.ViewTreeObserver;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,7 +24,9 @@ import androidx.core.view.ViewCompat;
 
 /* JADX INFO: loaded from: classes3.dex */
 final class FrostedBackdropView extends View {
-    private static final long FRAME_INTERVAL_MS = 30;
+    private static final long FRAME_INTERVAL_MS = 45;
+    private static final long SCROLL_INTERVAL_MS = 65;
+    private static final long IDLE_REFRESH_MS = 1500L;
     private static final int SAMPLE_DIV = 9;
     private static final long SURFACE_SEARCH_MS = 220;
     private static int globalPauseCount = 0;
@@ -87,6 +90,40 @@ final class FrostedBackdropView extends View {
     private final Rect videoRect;
     private int viewLeft;
     private int viewTop;
+    private final int[] selfLoc = new int[2];
+    private final int[] sourceLoc = new int[2];
+    private final int[] surfaceLoc = new int[2];
+    private final Rect drawSrcRect = new Rect();
+    private final Rect drawDstRect = new Rect();
+    private final Rect tmpSurfaceRect = new Rect();
+    private final Rect tmpBlurRect = new Rect();
+    private final Rect tmpIntersection = new Rect();
+    private final Rect tmpPixelSrc = new Rect();
+    private final Rect tmpPixelBounds = new Rect();
+    private final RectF tmpDestF = new RectF();
+    private Canvas captureCanvas;
+    private ViewTreeObserver sourceObserver;
+    private boolean sourceDirty = true;
+    private long lastIdleCaptureAt;
+    private long lastScrollSignature;
+    private boolean scrollCheckPending;
+    private boolean scrollablesDirty = true;
+    private final java.util.ArrayList<View> scrollables = new java.util.ArrayList<>();
+    private final ViewTreeObserver.OnScrollChangedListener sourceScrollListener =
+        new ViewTreeObserver.OnScrollChangedListener() {
+            @Override
+            public void onScrollChanged() {
+                scrollCheckPending = true;
+            }
+        };
+    private final ViewTreeObserver.OnGlobalLayoutListener sourceLayoutListener =
+        new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override
+            public void onGlobalLayout() {
+                sourceDirty = true;
+                scrollablesDirty = true;
+            }
+        };
 
     FrostedBackdropView(Context context) {
         super(context);
@@ -129,10 +166,7 @@ final class FrostedBackdropView extends View {
                     return;
                 }
                 long now = frameTimeNanos / 1000000;
-                if (now - FrostedBackdropView.this.lastCaptureAt >= FrostedBackdropView.this.frameIntervalMs) {
-                    FrostedBackdropView.this.lastCaptureAt = now;
-                    FrostedBackdropView.this.capture();
-                }
+                FrostedBackdropView.this.tick(now);
                 Choreographer.getInstance().postFrameCallback(this);
             }
         };
@@ -144,11 +178,129 @@ final class FrostedBackdropView extends View {
         if (this.sourceView == view) {
             return;
         }
+        detachSourceListeners();
         this.sourceView = view;
         this.surfaceView = null;
         this.videoFrameReady = false;
         this.lastSurfaceSearch = 0L;
+        this.lastCaptureAt = 0L;
+        this.lastIdleCaptureAt = 0L;
+        this.sourceDirty = true;
+        this.scrollCheckPending = false;
+        this.scrollablesDirty = true;
+        this.lastScrollSignature = 0L;
+        this.scrollables.clear();
+        if (isAttachedToWindow()) attachSourceListeners();
         invalidate();
+    }
+
+    private void attachSourceListeners() {
+        detachSourceListeners();
+        View source = this.sourceView;
+        if (source == null) return;
+        ViewTreeObserver observer = source.getViewTreeObserver();
+        if (observer == null || !observer.isAlive()) return;
+        observer.addOnScrollChangedListener(this.sourceScrollListener);
+        observer.addOnGlobalLayoutListener(this.sourceLayoutListener);
+        this.sourceObserver = observer;
+    }
+
+    private void detachSourceListeners() {
+        ViewTreeObserver observer = this.sourceObserver;
+        this.sourceObserver = null;
+        if (observer == null) return;
+        try {
+            if (observer.isAlive()) {
+                observer.removeOnScrollChangedListener(this.sourceScrollListener);
+                observer.removeOnGlobalLayoutListener(this.sourceLayoutListener);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void tick(long now) {
+        View source = this.sourceView;
+        if (source == null || !source.isAttachedToWindow()) return;
+        if (!isShown() || getWindowVisibility() != 0) return;
+        boolean moved = false;
+        getLocationInWindow(this.selfLoc);
+        source.getLocationInWindow(this.sourceLoc);
+        int relLeft = this.selfLoc[0] - this.sourceLoc[0];
+        int relTop = this.selfLoc[1] - this.sourceLoc[1];
+        if (relLeft != this.viewLeft || relTop != this.viewTop) moved = true;
+        boolean surfaceActive = false;
+        SurfaceView surface = this.surfaceView;
+        if (surface != null) {
+            surfaceActive = surface.isShown() && surface.getHolder() != null
+                && surface.getHolder().getSurface() != null
+                && surface.getHolder().getSurface().isValid();
+        }
+        long effectiveInterval = (moved || surfaceActive)
+            ? this.frameIntervalMs : Math.max(this.frameIntervalMs, SCROLL_INTERVAL_MS);
+        boolean intervalReady = this.lastCaptureAt == 0L
+            || now - this.lastCaptureAt >= effectiveInterval;
+        if (this.scrollCheckPending && intervalReady) {
+            this.scrollCheckPending = false;
+            long sig = sourceScrollSignature(source);
+            if (sig != this.lastScrollSignature) {
+                this.lastScrollSignature = sig;
+                this.sourceDirty = true;
+            }
+        }
+        boolean heartbeatDue = now - this.lastIdleCaptureAt >= IDLE_REFRESH_MS;
+        boolean due = moved || this.sourceDirty || heartbeatDue || surfaceActive;
+        if (due && intervalReady) {
+            this.lastCaptureAt = now;
+            capture();
+        }
+    }
+
+    private void refreshScrollables() {
+        this.scrollables.clear();
+        collectScrollables(this.sourceView);
+        this.scrollablesDirty = false;
+    }
+
+    private void collectScrollables(View view) {
+        if (view == null || view.getVisibility() != VISIBLE) return;
+        if (view instanceof androidx.recyclerview.widget.RecyclerView
+            || view instanceof android.widget.ScrollView
+            || view instanceof android.widget.HorizontalScrollView
+            || view instanceof android.widget.ListView) {
+            this.scrollables.add(view);
+            return;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            int count = group.getChildCount();
+            for (int i = 0; i < count; i += 1) {
+                collectScrollables(group.getChildAt(i));
+            }
+        }
+    }
+
+    private long sourceScrollSignature(View source) {
+        if (this.scrollablesDirty || this.scrollables.isEmpty()) refreshScrollables();
+        long sig = 0L;
+        int count = this.scrollables.size();
+        for (int i = 0; i < count; i += 1) {
+            View view = this.scrollables.get(i);
+            if (view == null || !view.isShown()) continue;
+            int v;
+            int h;
+            if (view instanceof androidx.recyclerview.widget.RecyclerView) {
+                androidx.recyclerview.widget.RecyclerView rv = (androidx.recyclerview.widget.RecyclerView) view;
+                v = rv.computeVerticalScrollOffset();
+                h = rv.computeHorizontalScrollOffset();
+            } else {
+                v = view.getScrollY();
+                h = view.getScrollX();
+            }
+            if (v != 0 || h != 0) {
+                sig = sig * 31L + (v * 73856093L) + (h * 19349663L);
+            }
+        }
+        return sig;
     }
 
     void setTint(int color) {
@@ -184,6 +336,8 @@ final class FrostedBackdropView extends View {
         Choreographer.getInstance().removeFrameCallback(this.frameCallback);
         if (!paused && isAttachedToWindow() && this.solidColor == 0) {
             this.lastCaptureAt = 0L;
+            this.lastIdleCaptureAt = 0L;
+            this.sourceDirty = true;
             Choreographer.getInstance().postFrameCallback(this.frameCallback);
             invalidate();
         }
@@ -253,6 +407,9 @@ final class FrostedBackdropView extends View {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         this.lastCaptureAt = 0L;
+        this.lastIdleCaptureAt = 0L;
+        this.sourceDirty = true;
+        attachSourceListeners();
         updateRenderEffect();
         if (this.solidColor == 0 && !this.capturePaused) {
             Choreographer.getInstance().postFrameCallback(this.frameCallback);
@@ -263,6 +420,7 @@ final class FrostedBackdropView extends View {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         Choreographer.getInstance().removeFrameCallback(this.frameCallback);
+        detachSourceListeners();
         this.pixelCopyPending = false;
         this.surfaceView = null;
         releaseBitmaps();
@@ -278,6 +436,8 @@ final class FrostedBackdropView extends View {
         this.edgeWidth = -1;
         this.edgeHeight = -1;
         this.lastCaptureAt = 0L;
+        this.lastIdleCaptureAt = 0L;
+        this.sourceDirty = true;
     }
 
     private void releaseBitmaps() {
@@ -290,6 +450,7 @@ final class FrostedBackdropView extends View {
         if (this.videoBitmap != null) {
             this.videoBitmap = null;
         }
+        this.captureCanvas = null;
         this.videoFrameReady = false;
     }
 
@@ -310,8 +471,8 @@ final class FrostedBackdropView extends View {
         int sourceWidth = source.getWidth();
         int sourceHeight = source.getHeight();
         if (sourceWidth > 1 && sourceHeight > 1) {
-            int[] self = new int[2];
-            int[] origin = new int[2];
+            int[] self = this.selfLoc;
+            int[] origin = this.sourceLoc;
             getLocationInWindow(self);
             source.getLocationInWindow(origin);
             this.viewLeft = self[0] - origin[0];
@@ -332,16 +493,13 @@ final class FrostedBackdropView extends View {
                     i = 8;
                 }
                 if (this.captureBitmap == null || this.captureBitmap.getWidth() != sampleWidth || this.captureBitmap.getHeight() != sampleHeight) {
-                    if (this.captureBitmap != null) {
-                    }
                     this.captureBitmap = Bitmap.createBitmap(sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888);
-                    if (this.blurred != null) {
-                    }
                     this.blurred = Bitmap.createBitmap(sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888);
                     this.capturePixels = new int[sampleWidth * sampleHeight];
                     this.blurTemp = new int[sampleWidth * sampleHeight];
+                    this.captureCanvas = new Canvas(this.captureBitmap);
                 }
-                Canvas canvas = new Canvas(this.captureBitmap);
+                Canvas canvas = this.captureCanvas;
                 canvas.drawColor(0, PorterDuff.Mode.CLEAR);
                 float scaleX = (float) sampleWidth / (float) (this.capRight - this.capLeft);
                 float scaleY = (float) sampleHeight / (float) (this.capBottom - this.capTop);
@@ -364,6 +522,10 @@ final class FrostedBackdropView extends View {
                     boxBlur(this.capturePixels, this.blurTemp, sampleWidth, sampleHeight, Math.max(1, radius2 / 2));
                 }
                 this.blurred.setPixels(this.capturePixels, 0, sampleWidth, 0, 0, sampleWidth, sampleHeight);
+                this.lastIdleCaptureAt = System.currentTimeMillis();
+                this.sourceDirty = false;
+                this.scrollCheckPending = false;
+                this.lastScrollSignature = sourceScrollSignature(source);
                 invalidate();
             }
         }
@@ -374,10 +536,9 @@ final class FrostedBackdropView extends View {
         boolean usable = (this.surfaceView == null || !this.surfaceView.isShown() || this.surfaceView.getHolder().getSurface() == null || !this.surfaceView.getHolder().getSurface().isValid() || this.surfaceView.getWindowToken() == null) ? false : true;
         if (!usable && now - this.lastSurfaceSearch >= SURFACE_SEARCH_MS) {
             this.lastSurfaceSearch = now;
-            int[] self = new int[2];
-            getLocationInWindow(self);
-            Rect blurWindow = new Rect(self[0], self[1], self[0] + getWidth(), self[1] + getHeight());
-            SurfaceView found = findSurface(source, blurWindow);
+            getLocationInWindow(this.selfLoc);
+            this.tmpBlurRect.set(this.selfLoc[0], this.selfLoc[1], this.selfLoc[0] + getWidth(), this.selfLoc[1] + getHeight());
+            SurfaceView found = findSurface(source, this.tmpBlurRect);
             if (found != this.surfaceView) {
                 this.surfaceView = found;
                 this.videoFrameReady = false;
@@ -386,27 +547,26 @@ final class FrostedBackdropView extends View {
         if (this.surfaceView == null) {
             return;
         }
-        int[] surfaceOrigin = new int[2];
+        int[] surfaceOrigin = this.surfaceLoc;
         this.surfaceView.getLocationInWindow(surfaceOrigin);
-        int[] self2 = new int[2];
-        getLocationInWindow(self2);
-        Rect surfaceRect = new Rect(surfaceOrigin[0], surfaceOrigin[1], surfaceOrigin[0] + this.surfaceView.getWidth(), surfaceOrigin[1] + this.surfaceView.getHeight());
-        Rect blurRect = new Rect(self2[0], self2[1], self2[0] + getWidth(), self2[1] + getHeight());
-        if (!Rect.intersects(surfaceRect, blurRect)) {
+        getLocationInWindow(this.selfLoc);
+        this.tmpSurfaceRect.set(surfaceOrigin[0], surfaceOrigin[1], surfaceOrigin[0] + this.surfaceView.getWidth(), surfaceOrigin[1] + this.surfaceView.getHeight());
+        this.tmpBlurRect.set(this.selfLoc[0], this.selfLoc[1], this.selfLoc[0] + getWidth(), this.selfLoc[1] + getHeight());
+        if (!Rect.intersects(this.tmpSurfaceRect, this.tmpBlurRect)) {
             this.videoFrameReady = false;
             return;
         }
-        Rect intersection = new Rect(surfaceRect);
-        intersection.intersect(blurRect);
-        if (intersection.isEmpty()) {
+        this.tmpIntersection.set(this.tmpSurfaceRect);
+        this.tmpIntersection.intersect(this.tmpBlurRect);
+        if (this.tmpIntersection.isEmpty()) {
             return;
         }
         if (!this.pixelCopyPending) {
-            requestVideoFrame(intersection, surfaceOrigin);
+            requestVideoFrame(this.tmpIntersection, surfaceOrigin);
         }
         if (this.videoFrameReady && this.videoBitmap != null) {
-            RectF destination = new RectF(this.videoRect.left - sourceOrigin[0], this.videoRect.top - sourceOrigin[1], this.videoRect.right - sourceOrigin[0], this.videoRect.bottom - sourceOrigin[1]);
-            canvas.drawBitmap(this.videoBitmap, (Rect) null, destination, this.videoPaint);
+            this.tmpDestF.set(this.videoRect.left - sourceOrigin[0], this.videoRect.top - sourceOrigin[1], this.videoRect.right - sourceOrigin[0], this.videoRect.bottom - sourceOrigin[1]);
+            canvas.drawBitmap(this.videoBitmap, (Rect) null, this.tmpDestF, this.videoPaint);
         }
     }
 
@@ -522,14 +682,19 @@ final class FrostedBackdropView extends View {
             }
             float scaleX = (float) this.blurred.getWidth() / (float) capWidth;
             float scaleY = (float) this.blurred.getHeight() / (float) capHeight;
-            Rect src = new Rect(Math.round((this.viewLeft - this.capLeft) * scaleX), Math.round((this.viewTop - this.capTop) * scaleY), Math.round(((this.viewLeft - this.capLeft) + getWidth()) * scaleX), Math.round(((this.viewTop - this.capTop) + getHeight()) * scaleY));
+            Rect src = this.drawSrcRect;
+            Rect dst = this.drawDstRect;
+            src.set(Math.round((this.viewLeft - this.capLeft) * scaleX), Math.round((this.viewTop - this.capTop) * scaleY), Math.round(((this.viewLeft - this.capLeft) + getWidth()) * scaleX), Math.round(((this.viewTop - this.capTop) + getHeight()) * scaleY));
             src.left = Math.max(0, Math.min(this.blurred.getWidth() - 1, src.left));
             src.top = Math.max(0, Math.min(this.blurred.getHeight() - 1, src.top));
             src.right = Math.max(src.left + 1, Math.min(this.blurred.getWidth(), src.right));
             src.bottom = Math.max(src.top + 1, Math.min(this.blurred.getHeight(), src.bottom));
-            Rect dst = new Rect(0, 0, getWidth(), getHeight());
-            if (!this.fadeBottom && !this.fadeEdges && this.tint == 0) {
+            dst.set(0, 0, getWidth(), getHeight());
+            if (!this.fadeBottom && !this.fadeEdges) {
                 canvas.drawBitmap(this.blurred, src, dst, this.paint);
+                if (this.tint != 0) {
+                    canvas.drawColor(this.tint);
+                }
                 return;
             }
             int save = canvas.saveLayer(0.0f, 0.0f, getWidth(), getHeight(), null);

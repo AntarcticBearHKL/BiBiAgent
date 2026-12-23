@@ -183,7 +183,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         addView(contentHost, new FrameLayout.LayoutParams(-1, -1));
         FrostedBackdropView headerBlur2 = new FrostedBackdropView(context);
         headerBlur2.setSource(contentHost);
-        headerBlur2.setFrameIntervalMs(30L);
+        headerBlur2.setFrameIntervalMs(45L);
         headerBlur2.setBlurRadiusDp(NativeTheme.MAX_GLASS_BLUR_DP);
         headerBlur2.setGpuBlurEnabled(false);
         headerBlur2.setTint(NativeTheme.videoGlassTint(context, NativeTheme.isDark(context)));

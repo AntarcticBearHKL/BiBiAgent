@@ -7,6 +7,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 
@@ -30,6 +31,7 @@ final class VideoAiSkeletonView extends View {
     private final ValueAnimator animator;
     private int mode = MODE_OVERVIEW;
     private float phase;
+    private long lastInvalidateAt;
 
     VideoAiSkeletonView(Context context) {
         super(context);
@@ -45,7 +47,11 @@ final class VideoAiSkeletonView extends View {
             @Override
             public void onAnimationUpdate(ValueAnimator animation) {
                 phase = ((Float) animation.getAnimatedValue()).floatValue();
-                invalidate();
+                long now = SystemClock.uptimeMillis();
+                if (now - lastInvalidateAt >= 32L) {
+                    lastInvalidateAt = now;
+                    invalidate();
+                }
             }
         });
     }
