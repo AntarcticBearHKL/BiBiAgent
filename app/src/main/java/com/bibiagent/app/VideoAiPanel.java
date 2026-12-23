@@ -80,6 +80,8 @@ final class VideoAiPanel extends LinearLayout {
         void onCloseRequested();
         void onSeekRequested(String bvid, double seconds);
         boolean canSeek(String bvid);
+        /** Current playback position in seconds, or a negative value when unavailable. */
+        double currentPlaybackSeconds();
     }
 
     private static final class Snapshot {
@@ -408,6 +410,16 @@ final class VideoAiPanel extends LinearLayout {
     private final int[] scrollY = {0, 0, 0, 0};
     private final int[] convScrollY = {0, 0, 0};
     private int convTab = 0;
+    private static final long TIMELINE_HIGHLIGHT_MS = 200L;
+    private final Runnable timelineHighlightRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!bound || killed) return;
+            if (tab == TAB_TIMELINE && !showConversation) updateTimelineHighlight();
+            main.removeCallbacks(this);
+            main.postDelayed(this, TIMELINE_HIGHLIGHT_MS);
+        }
+    };
     private final Set<String> convExpandedKeys = new HashSet<>();
 
     private final Runnable pollRunnable = new Runnable() {
@@ -881,6 +893,7 @@ final class VideoAiPanel extends LinearLayout {
             renderAllTabs(false);
             postRestoreScroll();
             schedulePoll(0);
+            scheduleTimelineHighlight();
             return;
         }
         this.fallbackTitle = nextTitle;
@@ -920,6 +933,7 @@ final class VideoAiPanel extends LinearLayout {
         renderAllTabs(false);
         postRestoreScroll();
         schedulePoll(0);
+        scheduleTimelineHighlight();
     }
 
     void unbind() {
@@ -927,10 +941,47 @@ final class VideoAiPanel extends LinearLayout {
         bound = false;
         generation += 1;
         main.removeCallbacks(pollRunnable);
+        main.removeCallbacks(timelineHighlightRunnable);
+    }
+
+    private void scheduleTimelineHighlight() {
+        main.removeCallbacks(timelineHighlightRunnable);
+        if (!bound || killed) return;
+        main.post(timelineHighlightRunnable);
+    }
+
+    private void updateTimelineHighlight() {
+        if (timelineItems == null) return;
+        double pos = callbacks == null ? -1.0 : callbacks.currentPlaybackSeconds();
+        TimelineRowView active = null;
+        TimelineRowView lastRow = null;
+        int count = timelineItems.getChildCount();
+        for (int i = 0; i < count; i += 1) {
+            View child = timelineItems.getChildAt(i);
+            if (!(child instanceof TimelineRowView)) continue;
+            TimelineRowView row = (TimelineRowView) child;
+            lastRow = row;
+            if (row.currentEnd <= row.currentStart) continue;
+            if (pos >= 0.0 && pos >= row.currentStart - 0.02 && pos < row.currentEnd - 0.001) {
+                active = row;
+                break;
+            }
+        }
+        if (active == null && lastRow != null && pos >= 0.0
+            && pos >= lastRow.currentStart - 0.02 && pos <= lastRow.currentEnd + 0.5) {
+            active = lastRow;
+        }
+        for (int i = 0; i < count; i += 1) {
+            View child = timelineItems.getChildAt(i);
+            if (child instanceof TimelineRowView) {
+                ((TimelineRowView) child).setHighlighted(child == active);
+            }
+        }
     }
 
     void destroy() {
         killed = true;
+        main.removeCallbacks(timelineHighlightRunnable);
         unbind();
         if (tabStyleAnimator != null) {
             tabStyleAnimator.cancel();
@@ -1008,6 +1059,7 @@ final class VideoAiPanel extends LinearLayout {
                 }
             });
         } else {
+            if (tab == TAB_TIMELINE) updateTimelineHighlight();
             postRestoreScroll();
         }
     }
@@ -1189,6 +1241,7 @@ final class VideoAiPanel extends LinearLayout {
         styleTabs(true);
         applyTabVisibility();
         renderAllTabs(false);
+        if (tab == TAB_TIMELINE) updateTimelineHighlight();
         postRestoreScroll();
         animateTabContent(oldTab, tab, index > oldTab);
     }
@@ -1779,6 +1832,7 @@ final class VideoAiPanel extends LinearLayout {
         boolean busy = busyNow();
         setVisible(timelineSkeleton, empty && busy);
         setVisible(timelineEmpty.root, empty && !busy);
+        updateTimelineHighlight();
     }
 
     private final RowBinder<TimelineRowData> timelineBinder = new RowBinder<TimelineRowData>() {
@@ -1885,6 +1939,8 @@ final class VideoAiPanel extends LinearLayout {
         final TextView range;
         final TextView body;
         double currentStart;
+        double currentEnd;
+        boolean highlighted;
         String boundFrameKey = "";
 
         TimelineRowView() {
@@ -1937,8 +1993,21 @@ final class VideoAiPanel extends LinearLayout {
             });
         }
 
+        void setHighlighted(boolean on) {
+            if (this.highlighted == on && (on || getForeground() == null)) return;
+            this.highlighted = on;
+            if (!on) {
+                setForeground(null);
+                return;
+            }
+            GradientDrawable border = NativeTheme.rounded(0, dp(14));
+            border.setStroke(Math.max(2, dp(1.6f)), accent());
+            setForeground(border);
+        }
+
         void bind(TimelineRowData item) {
             currentStart = item.start;
+            currentEnd = item.end;
             titleView.setText(item.title);
             range.setText(fmt(item.start) + " – " + fmt(item.end));
             boolean hasReason = item.reason != null && !item.reason.isEmpty();
@@ -1947,6 +2016,7 @@ final class VideoAiPanel extends LinearLayout {
             setClickable(true);
             setFocusable(true);
             setContentDescription(fmt(item.start) + " " + item.title);
+            setHighlighted(false);
             requestTimelinePreview(this, item);
         }
     }

@@ -1356,6 +1356,17 @@ final class PlayerOverlay extends FrameLayout {
         }
     }
 
+    /** Live playback position in seconds, or negative when unavailable. */
+    double currentPlaybackSeconds() {
+        if (this.destroyed) return -1.0;
+        try {
+            long ms = this.engine.player().getCurrentPosition();
+            return ms < 0L ? -1.0 : ms / 1000.0;
+        } catch (Throwable ignored) {
+            return -1.0;
+        }
+    }
+
     /** Jump to a timeline chapter start and make sure playback is running. */
     void seekFromTimeline(String bvid, double seconds) {
         if (this.item == null || this.item.bvid == null || bvid == null

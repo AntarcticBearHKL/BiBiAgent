@@ -1031,6 +1031,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return true;
     }
 
+    /** Current player position used to highlight the active timeline chapter. */
+    double currentPlaybackSeconds() {
+        PlayerOverlay ov = this.overlay;
+        return ov == null ? -1.0 : ov.currentPlaybackSeconds();
+    }
+
     private void restoreDrawerAfterPlayer(final boolean allowHandback) {
         if (this.tabBar == null) return;
         if (allowHandback) this.tabBar.setHost(this.homeDrawerHost);

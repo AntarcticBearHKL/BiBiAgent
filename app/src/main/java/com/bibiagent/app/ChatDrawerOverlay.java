@@ -697,6 +697,14 @@ class ChatDrawerOverlay extends FrameLayout {
             public boolean canSeek(String bvid) {
                 return host != null && bvid != null && !bvid.isEmpty() && bvid.equals(host.currentVideoBvid());
             }
+
+            @Override
+            public double currentPlaybackSeconds() {
+                if (context instanceof MainActivity) {
+                    return ((MainActivity) context).currentPlaybackSeconds();
+                }
+                return -1.0;
+            }
         });
         this.videoPanel.setVisibility(GONE);
         this.panelHost.addView(this.videoPanel, new FrameLayout.LayoutParams(-1, -1));
