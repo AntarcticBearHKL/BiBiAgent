@@ -593,7 +593,7 @@ final class VideoAiPanel extends LinearLayout {
         });
         this.timelineContent = new LinearLayout(context);
         this.timelineContent.setOrientation(VERTICAL);
-        this.timelineContent.setPadding(dp(16), dp(10), dp(16), dp(20));
+        this.timelineContent.setPadding(dp(8), dp(10), dp(8), dp(20));
         this.timelineItems = new LinearLayout(context);
         this.timelineItems.setOrientation(VERTICAL);
         this.timelineContent.addView(this.timelineItems, new LinearLayout.LayoutParams(-1, -2));
@@ -1881,7 +1881,7 @@ final class VideoAiPanel extends LinearLayout {
             super(context);
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
-            setPadding(0, dp(7), dp(11), dp(7));
+            setPadding(0, dp(7), dp(8), dp(7));
             setBackground(NativeTheme.rounded(card2(), dp(14)));
             setClipToOutline(true);
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
@@ -1894,20 +1894,20 @@ final class VideoAiPanel extends LinearLayout {
             LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, -2, 1f);
             colLp.leftMargin = dp(4);
             addView(textCol, colLp);
+            range = new TextView(context);
+            range.setTextColor(accent());
+            range.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+            range.setTypeface(NativeTheme.numberTypeface());
+            textCol.addView(range, new LinearLayout.LayoutParams(-1, -2));
             titleView = new TextView(context);
             titleView.setTextColor(NativeTheme.foreground(context));
             titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
             titleView.setTypeface(NativeTheme.titleTypeface());
             titleView.setMaxLines(2);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
-            textCol.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
-            range = new TextView(context);
-            range.setTextColor(faint());
-            range.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
-            range.setTypeface(NativeTheme.numberTypeface());
-            LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(-1, -2);
-            rangeLp.topMargin = dp(2);
-            textCol.addView(range, rangeLp);
+            LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
+            titleLp.topMargin = dp(2);
+            textCol.addView(titleView, titleLp);
             body = new TextView(context);
             body.setTextColor(dim());
             body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
@@ -1921,9 +1921,8 @@ final class VideoAiPanel extends LinearLayout {
             setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (callbacks == null || !callbacks.canSeek(bvid)) return;
                     Haptics.tap(v);
-                    callbacks.onSeekRequested(bvid, currentStart);
+                    if (callbacks != null) callbacks.onSeekRequested(bvid, currentStart);
                 }
             });
         }
@@ -1935,8 +1934,8 @@ final class VideoAiPanel extends LinearLayout {
             boolean hasReason = item.reason != null && !item.reason.isEmpty();
             body.setText(hasReason ? item.reason : "");
             setVisible(body, hasReason);
-            boolean canSeek = callbacks != null && callbacks.canSeek(bvid);
-            setClickable(canSeek);
+            setClickable(true);
+            setFocusable(true);
             setContentDescription(fmt(item.start) + " " + item.title);
             requestTimelinePreview(this, item);
         }
