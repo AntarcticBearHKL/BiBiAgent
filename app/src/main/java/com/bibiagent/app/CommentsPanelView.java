@@ -2208,11 +2208,13 @@ final class CommentsPanelView extends FrameLayout {
         private int tileHeight;
         private final List<ImageView> tiles;
         private final List<String> urls;
+        private final List<String> originals;
 
         ImageStrip(Context context) {
             super(context);
             this.tiles = new ArrayList();
             this.urls = new ArrayList();
+            this.originals = new ArrayList();
             this.ratios = new ArrayList();
             this.childX = new int[0];
             this.childY = new int[0];
@@ -2224,6 +2226,7 @@ final class CommentsPanelView extends FrameLayout {
 
         void setImages(List<String> values, List<Float> sourceRatios, boolean compact, ImageAction imageAction) {
             List<String> nextUrls = new ArrayList<>();
+            List<String> nextOriginals = new ArrayList<>();
             List<Float> nextRatios = new ArrayList<>();
             if (values != null) {
                 int i = 0;
@@ -2236,6 +2239,7 @@ final class CommentsPanelView extends FrameLayout {
                         }
                         float ratio2 = Math.max(0.2f, Math.min(5.0f, ratio));
                         nextUrls.add(ImageGlideModule.commentImageUrl(url, 540));
+                        nextOriginals.add(url);
                         nextRatios.add(Float.valueOf(ratio2));
                     }
                     i++;
@@ -2246,8 +2250,10 @@ final class CommentsPanelView extends FrameLayout {
                 return;
             }
             this.urls.clear();
+            this.originals.clear();
             this.ratios.clear();
             this.urls.addAll(nextUrls);
+            this.originals.addAll(nextOriginals);
             this.ratios.addAll(nextRatios);
             if (this.urls.isEmpty()) {
                 for (int i2 = 0; i2 < this.tiles.size(); i2++) {
@@ -2308,7 +2314,7 @@ final class CommentsPanelView extends FrameLayout {
         public /* synthetic */ void lambda$setImages$0(int index, View v) {
             Haptics.tap(v);
             if (this.action != null) {
-                this.action.open(this.urls, index);
+                this.action.open(this.originals.isEmpty() ? this.urls : this.originals, index);
             }
         }
 

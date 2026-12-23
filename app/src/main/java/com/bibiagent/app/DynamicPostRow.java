@@ -1,23 +1,16 @@
 package com.bibiagent.app;
 
 import android.content.Context;
-import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.core.view.ViewCompat;
 import com.bumptech.glide.Glide;
-import com.bumptech.glide.load.DataSource;
-import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
-import com.bumptech.glide.request.RequestListener;
-import com.bumptech.glide.request.target.Target;
 import java.util.List;
 
 /* JADX INFO: loaded from: classes3.dex */
@@ -35,8 +28,8 @@ final class DynamicPostRow extends FrameLayout {
     private final TextView likeCount;
     private String linkTitleText;
     private String linkURL;
-    private final HorizontalScrollView media;
-    private final LinearLayout mediaRow;
+    private final CommentsPanelView.ImageStrip media;
+    private final CommentsPanelView.ImageAction mediaAction;
     private final OnArticle onArticle;
     private final OnLink onLink;
     private final OnOpen onOpen;
@@ -144,19 +137,18 @@ final class DynamicPostRow extends FrameLayout {
         textParams.leftMargin = dp(10.0f);
         textParams.rightMargin = dp(10.0f);
         linearLayout.addView(this.text, textParams);
-        this.media = new HorizontalScrollView(context);
-        this.media.setHorizontalScrollBarEnabled(false);
-        this.media.setOverScrollMode(2);
-        this.media.setClipToPadding(false);
-        this.media.setPadding(dp(10.0f), 0, dp(10.0f), 0);
-        this.media.setVisibility(8);
+        this.media = new CommentsPanelView.ImageStrip(context);
         LinearLayout.LayoutParams mediaParams = new LinearLayout.LayoutParams(-1, -2);
         mediaParams.topMargin = dp(12.0f);
+        mediaParams.leftMargin = dp(10.0f);
+        mediaParams.rightMargin = dp(10.0f);
         linearLayout.addView(this.media, mediaParams);
-        this.mediaRow = new LinearLayout(context);
-        this.mediaRow.setOrientation(0);
-        this.mediaRow.setBaselineAligned(false);
-        this.media.addView(this.mediaRow, new FrameLayout.LayoutParams(-2, -2));
+        this.mediaAction = new CommentsPanelView.ImageAction() {
+            @Override // com.bibiagent.app.CommentsPanelView.ImageAction
+            public void open(List list, int index) {
+                CommentsPanelView.CommentImageViewer.show(DynamicPostRow.this.getContext(), list, index);
+            }
+        };
         this.videoCard = new LinearLayout(context);
         this.videoCard.setOrientation(1);
         this.videoCard.setBackground(null);
@@ -447,59 +439,7 @@ final class DynamicPostRow extends FrameLayout {
     }
 
     private void buildMedia(List<String> images) {
-        this.mediaRow.removeAllViews();
-        if (images == null || images.isEmpty()) {
-            this.media.setVisibility(8);
-            return;
-        }
-        this.media.setVisibility(0);
-        this.media.scrollTo(0, 0);
-        int count = Math.min(9, images.size());
-        int screen = getResources().getDisplayMetrics().widthPixels;
-        int singleWidth = screen - dp(20.0f);
-        int cardWidth = Math.max(dp(220.0f), Math.min(dp(380.0f), screen - dp(40.0f)));
-        int cardHeight = dp(380.0f);
-        for (int i = 0; i < count; i++) {
-            FrameLayout thumb = new FrameLayout(getContext());
-            thumb.setBackground(NativeTheme.rounded(NativeTheme.surface(getContext()), dp(12.0f)));
-            thumb.setClipToOutline(true);
-            ImageView image = new ImageView(getContext());
-            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumb.addView(image, new FrameLayout.LayoutParams(-1, -1));
-            ProgressBar spinner = new ProgressBar(getContext(), null, android.R.attr.progressBarStyleSmall);
-            spinner.setIndeterminate(true);
-            spinner.setClickable(false);
-            spinner.getIndeterminateDrawable().setColorFilter(NativeTheme.ACCENT, android.graphics.PorterDuff.Mode.SRC_IN);
-            FrameLayout.LayoutParams spinnerParams = new FrameLayout.LayoutParams(dp(28.0f), dp(28.0f));
-            spinnerParams.gravity = Gravity.CENTER;
-            thumb.addView(spinner, spinnerParams);
-            final int index = i;
-            thumb.setOnClickListener(new View.OnClickListener() {
-                @Override // android.view.View.OnClickListener
-                public void onClick(View view) {
-                    Haptics.tap(view);
-                    CommentsPanelView.CommentImageViewer.show(getContext(), images, index);
-                }
-            });
-            Glide.with(this).load(images.get(i)).centerCrop().listener(new RequestListener<Drawable>() {
-                @Override // com.bumptech.glide.request.RequestListener
-                public boolean onLoadFailed(GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
-                    spinner.setVisibility(8);
-                    return false;
-                }
-
-                @Override // com.bumptech.glide.request.RequestListener
-                public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
-                    spinner.setVisibility(8);
-                    return false;
-                }
-            }).into(image);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(count == 1 ? singleWidth : cardWidth, cardHeight);
-            if (i > 0) {
-                params.leftMargin = dp(10.0f);
-            }
-            this.mediaRow.addView(thumb, params);
-        }
+        this.media.setImages(images, null, false, this.mediaAction);
     }
 
     private int dp(float value) {

@@ -1,23 +1,16 @@
 package com.bibiagent.app;
 
 import android.content.Context;
-import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.core.view.ViewCompat;
 import com.bumptech.glide.Glide;
-import com.bumptech.glide.load.DataSource;
-import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
-import com.bumptech.glide.request.RequestListener;
-import com.bumptech.glide.request.target.Target;
 import java.util.List;
 
 /* JADX INFO: loaded from: classes3.dex */
@@ -34,8 +27,8 @@ final class DynamicSharedCard extends LinearLayout {
     private final LinearLayout header;
     private String linkTitleText;
     private String linkURL;
-    private final HorizontalScrollView media;
-    private final LinearLayout mediaRow;
+    private final CommentsPanelView.ImageStrip media;
+    private final CommentsPanelView.ImageAction mediaAction;
     private final OnArticle onArticle;
     private final OnLink onLink;
     private final OnVideo onVideo;
@@ -104,17 +97,16 @@ final class DynamicSharedCard extends LinearLayout {
         LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(-1, -2);
         textParams.topMargin = dp(8.0f);
         addView(this.text, textParams);
-        this.media = new HorizontalScrollView(context);
-        this.media.setHorizontalScrollBarEnabled(false);
-        this.media.setOverScrollMode(2);
-        this.media.setClipToPadding(false);
-        this.media.setVisibility(8);
-        LinearLayout.LayoutParams mediaParams = new LinearLayout.LayoutParams(-1, dp(140.0f));
+        this.media = new CommentsPanelView.ImageStrip(context);
+        LinearLayout.LayoutParams mediaParams = new LinearLayout.LayoutParams(-1, -2);
         mediaParams.topMargin = dp(8.0f);
         addView(this.media, mediaParams);
-        this.mediaRow = new LinearLayout(context);
-        this.mediaRow.setOrientation(0);
-        this.media.addView(this.mediaRow, new FrameLayout.LayoutParams(-2, -1));
+        this.mediaAction = new CommentsPanelView.ImageAction() {
+            @Override // com.bibiagent.app.CommentsPanelView.ImageAction
+            public void open(List list, int index) {
+                CommentsPanelView.CommentImageViewer.show(DynamicSharedCard.this.getContext(), list, index);
+            }
+        };
         this.videoBox = new LinearLayout(context);
         this.videoBox.setOrientation(1);
         this.videoBox.setVisibility(8);
@@ -243,7 +235,6 @@ final class DynamicSharedCard extends LinearLayout {
         this.articleTitleText = "";
         this.linkURL = "";
         this.linkTitleText = "";
-        this.mediaRow.removeAllViews();
         Glide.with(this).clear(this.videoCover);
         this.videoCover.setImageDrawable(null);
         Glide.with(this).clear(this.articleCover);
@@ -251,7 +242,7 @@ final class DynamicSharedCard extends LinearLayout {
         if (shared == null) {
             this.header.setVisibility(8);
             this.text.setVisibility(8);
-            this.media.setVisibility(8);
+            buildMedia(null);
             this.videoBox.setVisibility(8);
             this.articleBox.setVisibility(8);
             this.emptyLabel.setVisibility(0);
@@ -318,54 +309,7 @@ final class DynamicSharedCard extends LinearLayout {
     }
 
     private void buildMedia(List<String> images) {
-        this.mediaRow.removeAllViews();
-        if (images == null || images.isEmpty()) {
-            this.media.setVisibility(8);
-            return;
-        }
-        this.media.setVisibility(0);
-        int count = Math.min(9, images.size());
-        for (int i = 0; i < count; i++) {
-            FrameLayout thumb = new FrameLayout(getContext());
-            thumb.setClipToOutline(true);
-            thumb.setBackground(NativeTheme.rounded(NativeTheme.tertiary(getContext()), dp(8.0f)));
-            ImageView image = new ImageView(getContext());
-            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumb.addView(image, new FrameLayout.LayoutParams(-1, -1));
-            ProgressBar spinner = new ProgressBar(getContext(), null, android.R.attr.progressBarStyleSmall);
-            spinner.setIndeterminate(true);
-            spinner.setClickable(false);
-            spinner.getIndeterminateDrawable().setColorFilter(NativeTheme.ACCENT, android.graphics.PorterDuff.Mode.SRC_IN);
-            FrameLayout.LayoutParams spinnerParams = new FrameLayout.LayoutParams(dp(24.0f), dp(24.0f));
-            spinnerParams.gravity = Gravity.CENTER;
-            thumb.addView(spinner, spinnerParams);
-            final int index = i;
-            thumb.setOnClickListener(new View.OnClickListener() {
-                @Override // android.view.View.OnClickListener
-                public void onClick(View view) {
-                    Haptics.tap(view);
-                    CommentsPanelView.CommentImageViewer.show(getContext(), images, index);
-                }
-            });
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(140.0f), dp(140.0f));
-            if (i < count - 1) {
-                params.rightMargin = dp(8.0f);
-            }
-            this.mediaRow.addView(thumb, params);
-            Glide.with(this).load(images.get(i)).centerCrop().listener(new RequestListener<Drawable>() {
-                @Override // com.bumptech.glide.request.RequestListener
-                public boolean onLoadFailed(GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
-                    spinner.setVisibility(8);
-                    return false;
-                }
-
-                @Override // com.bumptech.glide.request.RequestListener
-                public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
-                    spinner.setVisibility(8);
-                    return false;
-                }
-            }).into(image);
-        }
+        this.media.setImages(images, null, false, this.mediaAction);
     }
 
     private int dp(float value) {
