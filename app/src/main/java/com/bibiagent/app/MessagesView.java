@@ -591,7 +591,7 @@ final class MessagesView extends FrameLayout {
         LinearLayout stack = new LinearLayout(this.context);
         stack.setOrientation(1);
         stack.setPadding(0, TopBlur.insetTop(this) + NativeTheme.dp(this.context, 10.0f), 0,
-            NativeTheme.dp(this.context, 24.0f) + navBar());
+            NativeTheme.dp(this.context, 112.0f) + navBar());
         scroll.addView(stack, new FrameLayout.LayoutParams(-1, -2));
         this.bodyHost.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         scroll.post(new Runnable() {
@@ -799,7 +799,7 @@ final class MessagesView extends FrameLayout {
         composerRow.setOrientation(0);
         composerRow.setGravity(16);
         int side = NativeTheme.dp(this.context, 12.0f);
-        composerRow.setPadding(side, NativeTheme.dp(this.context, 8.0f), side, NativeTheme.dp(this.context, 10.0f) + navBar());
+        composerRow.setPadding(side, NativeTheme.dp(this.context, 8.0f), side, NativeTheme.dp(this.context, 110.0f) + navBar());
         chat.addView(composerRow, new LinearLayout.LayoutParams(-1, -2));
 
         this.composer = new EditText(this.context);
@@ -1212,7 +1212,7 @@ final class MessagesView extends FrameLayout {
         LinearLayout stack = new LinearLayout(this.context);
         stack.setOrientation(1);
         stack.setPadding(0, TopBlur.insetTop(this) + NativeTheme.dp(this.context, 10.0f), 0,
-            NativeTheme.dp(this.context, 24.0f) + navBar());
+            NativeTheme.dp(this.context, 112.0f) + navBar());
         scroll.addView(stack, new FrameLayout.LayoutParams(-1, -2));
         this.bodyHost.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         scroll.post(new Runnable() {
@@ -1868,6 +1868,11 @@ final class MessagesView extends FrameLayout {
 
     int currentTab() {
         return this.tab;
+    }
+
+    void showTab(int next) {
+        int target = next == TAB_NOTICE ? TAB_NOTICE : TAB_DM;
+        selectTab(target);
     }
 
     void reload() {

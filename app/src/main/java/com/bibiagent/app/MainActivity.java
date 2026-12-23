@@ -523,7 +523,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private boolean hasFullscreenPage() {
         return this.settingsView != null
-            || this.messagesView != null
             || (this.moduleView != null && this.moduleView.isFullscreenPage());
     }
 
@@ -531,7 +530,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return this.overlay == null && hasFullscreenPage();
     }
 
-    /** The bottom drawer stays resident except on fullscreen pages (history, watch later, messages, settings). */
+    /** The bottom drawer stays resident except on fullscreen pages (history, watch later, settings). */
     private void showPersistentDrawer() {
         if (this.tabBar == null || this.root == null) {
             return;
@@ -542,8 +541,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         updateTabBarStyle();
         this.tabBar.setHidden(false, false);
-        if (this.overlay == null && this.currentEntryId != null) {
-            this.tabBar.selectId(this.currentEntryId, false);
+        if (this.messagesView != null) {
+            this.tabBar.setMessagesPage(this.messagesView.currentTab() == MessagesView.TAB_NOTICE);
+        } else {
+            this.tabBar.leaveMessagesPage(this.overlay == null ? this.currentEntryId : null);
         }
         if (this.tabBar.getParent() == this.root) {
             this.root.bringChildToFront(this.tabBar);
@@ -784,8 +785,21 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             openAgentView();
             return;
         }
+        if (("messages_dm".equals(id) || "messages_notice".equals(id)) && this.messagesView != null) {
+            showMessagesTab("messages_notice".equals(id) ? MessagesView.TAB_NOTICE : MessagesView.TAB_DM);
+            return;
+        }
         if ("settings".equals(id) && (this.fourthView instanceof SettingsHomeView)) {
             ((SettingsHomeView) this.fourthView).handleBack();
+        }
+    }
+
+    private void showMessagesTab(int tab) {
+        if (this.messagesView == null) return;
+        int target = tab == MessagesView.TAB_NOTICE ? MessagesView.TAB_NOTICE : MessagesView.TAB_DM;
+        this.messagesView.showTab(target);
+        if (this.tabBar != null) {
+            this.tabBar.setMessagesPage(target == MessagesView.TAB_NOTICE);
         }
     }
 
@@ -817,14 +831,24 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 openHomeModuleView(ModuleView.Type.FAVORITES, "收藏夹", R.drawable.ic_nav_favorite);
                 break;
             case "messages":
-            case "messages_dm":
-                if (!(keepOverlay && this.messagesView.currentTab() == MessagesView.TAB_DM)) {
+                if (this.messagesView == null) {
                     openMessagesView(MessagesView.TAB_DM);
+                } else {
+                    showMessagesTab(this.messagesView.currentTab());
+                }
+                break;
+            case "messages_dm":
+                if (this.messagesView == null) {
+                    openMessagesView(MessagesView.TAB_DM);
+                } else {
+                    showMessagesTab(MessagesView.TAB_DM);
                 }
                 break;
             case "messages_notice":
-                if (!(keepOverlay && this.messagesView.currentTab() == MessagesView.TAB_NOTICE)) {
+                if (this.messagesView == null) {
                     openMessagesView(MessagesView.TAB_NOTICE);
+                } else {
+                    showMessagesTab(MessagesView.TAB_NOTICE);
                 }
                 break;
             case "history":
@@ -1768,7 +1792,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
         }, initialTab);
         this.messagesView = view;
-        addFullscreenPage(view);
+        addOverlayBelowDrawer(view);
         refreshPageOrientation();
         animatePageIn(view);
         refreshSystemEdgeGestures();

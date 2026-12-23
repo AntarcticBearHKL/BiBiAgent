@@ -56,11 +56,12 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     }
 
     private final Context context;
-    private final String[] titles = {"视频流", "动态", "AI", "收藏夹", "稍后再看", "播放历史", "搜索", "私信", "通知", "设置"};
-    private final String[] ids = {"recommend", "dynamic", "fish", "favorites", "watch_later", "history", "search", "messages_dm", "messages_notice", "settings"};
+    private final String[] titles = {"视频流", "动态", "AI", "收藏夹", "稍后再看", "播放历史", "搜索", "消息", "私信", "通知", "设置"};
+    private final String[] ids = {"recommend", "dynamic", "fish", "favorites", "watch_later", "history", "search", "messages", "messages_dm", "messages_notice", "settings"};
     private final int[] icons = {R.drawable.ic_nav_home, R.drawable.ic_nav_dynamic, R.drawable.ic_nav_ai,
         R.drawable.ic_nav_favorite, R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history,
-        R.drawable.ic_nav_search, R.drawable.ic_nav_messages, R.drawable.ic_nav_notice, R.drawable.ic_nav_settings};
+        R.drawable.ic_nav_search, R.drawable.ic_nav_messages, R.drawable.ic_nav_messages,
+        R.drawable.ic_nav_notice, R.drawable.ic_nav_settings};
     private final Slot[] slots = new Slot[5];
     private final ArgbEvaluator argb = new ArgbEvaluator();
 
@@ -69,6 +70,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     private OnCycle onCycle;
     private Runnable onExpand;
     private String selectedId = "recommend";
+    private boolean messagesMode = false;
     private boolean hidden;
     private boolean playerPeekActive;
     private FrameLayout row;
@@ -101,7 +103,10 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     }
 
     private String[] compactIds() {
-        return new String[]{"recommend", "dynamic", "favorites", "messages_dm", "messages_notice"};
+        if (this.messagesMode) {
+            return new String[]{"messages_dm", "messages_notice"};
+        }
+        return new String[]{"recommend", "dynamic", "favorites", "messages"};
     }
 
     private void rebuild() {
@@ -313,6 +318,9 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         this.pillSelectedIndex = -1;
         String[] compact = compactIds();
         boolean dark = isDark();
+        for (int i = compact.length; i < slots.length; i += 1) {
+            slots[i] = null;
+        }
         for (int slotIndex = 0; slotIndex < compact.length; slotIndex += 1) {
             final String id = compact[slotIndex];
             final int idx = Math.max(0, indexOf(id));
@@ -460,6 +468,26 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         selectedId = id;
         if (changed) rebuild();
         if (notify && onSelect != null) onSelect.select(id);
+    }
+
+    /** While the Messages page is open the drawer offers only 私信 / 通知. */
+    void setMessagesPage(boolean noticeTab) {
+        String id = noticeTab ? "messages_notice" : "messages_dm";
+        boolean changed = !this.messagesMode || !id.equals(this.selectedId);
+        this.messagesMode = true;
+        this.selectedId = id;
+        if (changed) rebuild();
+    }
+
+    /** Restore the regular home drawer tabs after leaving the Messages page. */
+    void leaveMessagesPage(String homeSelectedId) {
+        boolean changed = this.messagesMode;
+        this.messagesMode = false;
+        if (homeSelectedId != null && indexOf(homeSelectedId) >= 0 && !homeSelectedId.equals(this.selectedId)) {
+            this.selectedId = homeSelectedId;
+            changed = true;
+        }
+        if (changed) rebuild();
     }
 
     @Override
