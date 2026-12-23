@@ -105,16 +105,32 @@ final class NativeTheme {
         return ViewCompat.MEASURED_STATE_MASK;
     }
 
+    static int foreground(Context context, boolean dark) {
+        return dark ? -1 : ViewCompat.MEASURED_STATE_MASK;
+    }
+
     static int secondary(Context context) {
         return isDark(context) ? -5855573 : -9539981;
+    }
+
+    static int secondary(Context context, boolean dark) {
+        return dark ? -5855573 : -9539981;
     }
 
     static int tertiary(Context context) {
         return isDark(context) ? -9671566 : -6184538;
     }
 
+    static int tertiary(Context context, boolean dark) {
+        return dark ? -9671566 : -6184538;
+    }
+
     static int hairline(Context context) {
         return isDark(context) ? 536870911 : 335544320;
+    }
+
+    static int hairline(Context context, boolean dark) {
+        return dark ? 536870911 : 335544320;
     }
 
     static int commentSeparator(Context context) {
@@ -154,6 +170,14 @@ final class NativeTheme {
     /** Soft pink pill drawn behind the selected tab. */
     static int tabPill(Context context) {
         return isDark(context) ? 0x33FB7299 : 0xFFFFECF1;
+    }
+
+    static int tabPill(Context context, boolean dark) {
+        return dark ? 0x33FB7299 : 0xFFFFECF1;
+    }
+
+    static int tabUnselected(Context context, boolean dark) {
+        return secondary(context, dark);
     }
 
     static int tabPillStroke(Context context) {
@@ -264,6 +288,10 @@ final class NativeTheme {
         return isDark(context) ? -14935010 : -1;
     }
 
+    static int card(Context context, boolean dark) {
+        return dark ? -14935010 : -1;
+    }
+
     static int feedBackground(Context context) {
         if (isDark(context)) {
             return ViewCompat.MEASURED_STATE_MASK;
@@ -316,6 +344,10 @@ final class NativeTheme {
 
     static int glassBarColor(Context context) {
         return isDark(context) ? -536870912 : -1191182337;
+    }
+
+    static int glassBarColor(Context context, boolean dark) {
+        return dark ? -536870912 : -1191182337;
     }
 
     static int solidGlassColor(Context context) {

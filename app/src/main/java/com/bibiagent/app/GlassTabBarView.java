@@ -73,7 +73,6 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     private String selectedId = "recommend";
     private String activeExtraId = "settings";
     private boolean hidden;
-    private boolean forcedDark;
     private boolean playerPeekActive;
     private LinearLayout row;
 
@@ -112,7 +111,6 @@ final class GlassTabBarView extends ChatDrawerOverlay {
 
     private void rebuild(boolean animate) {
         String[] compact = compactIds();
-        boolean dark = NativeTheme.isDark(context);
         boolean same = row != null;
         for (int i = 0; i < compact.length && same; i += 1) {
             Slot s = slots[i];
@@ -122,7 +120,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             }
             int idx = Math.max(0, indexOf(compact[i]));
             if (!s.id.equals(compact[i]) || s.iconRes != icons[idx]
-                || !s.title.equals(titles[idx]) || s.dark != dark) {
+                || !s.title.equals(titles[idx])) {
                 same = false;
             }
         }
@@ -171,7 +169,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
 
     private void updateSlotStates(boolean animate) {
         String[] compact = compactIds();
-        boolean dark = NativeTheme.isDark(context);
+        boolean dark = isDark();
         for (int i = 0; i < compact.length; i += 1) {
             Slot s = slots[i];
             if (s == null) continue;
@@ -180,13 +178,15 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             boolean on = id.equals(selectedId);
             boolean becameSelected = on && !s.selected;
             boolean selectionChanged = on != s.selected;
-            int iconTarget = on ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context);
+            boolean themeChanged = s.dark != dark;
+            int iconTarget = on ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context, dark);
             int labelTarget = iconTarget;
-            int bgTarget = on ? NativeTheme.tabPill(context) : 0;
+            int bgTarget = on ? NativeTheme.tabPill(context, dark) : 0;
             s.selected = on;
+            s.dark = dark;
             s.label.setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
             s.item.setSelected(on);
-            if (!selectionChanged) continue;
+            if (!selectionChanged && !themeChanged) continue;
 
             if (s.colorAnimator != null) {
                 s.colorAnimator.cancel();
@@ -256,7 +256,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         nextRow.setPadding(dp(6), dp(4), dp(6), dp(10));
         nextRow.setMinimumHeight(dp(76));
         String[] compact = compactIds();
-        boolean dark = NativeTheme.isDark(context);
+        boolean dark = isDark();
         for (int slotIndex = 0; slotIndex < compact.length; slotIndex += 1) {
             final String id = compact[slotIndex];
             final int idx = Math.max(0, indexOf(id));
@@ -270,7 +270,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             item.setContentDescription(titles[idx]);
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(10));
-            bg.setColor(on ? NativeTheme.tabPill(context) : 0);
+            bg.setColor(on ? NativeTheme.tabPill(context, isDark()) : 0);
             item.setBackground(bg);
             LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(0, dp(62), 1f);
             itemLp.leftMargin = dp(3);
@@ -278,7 +278,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
 
             ImageView icon = new ImageView(context);
             icon.setImageResource(icons[idx]);
-            int iconColor = on ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context);
+            int iconColor = on ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context, isDark());
             icon.setColorFilter(iconColor);
             icon.setScaleX(on ? 1.1f : 1f);
             icon.setScaleY(on ? 1.1f : 1f);
@@ -302,7 +302,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             state.idx = idx;
             state.selected = on;
             state.dark = dark;
-            state.bgColor = on ? NativeTheme.tabPill(context) : 0;
+            state.bgColor = on ? NativeTheme.tabPill(context, isDark()) : 0;
             state.iconColor = iconColor;
             state.labelColor = iconColor;
             slots[slotIndex] = state;
@@ -356,9 +356,9 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     }
 
     void setForcedDark(boolean value) {
-        if (this.forcedDark == value) return;
-        this.forcedDark = value;
-        rebuild();
+        if (isForcedDark() == value) return;
+        setDrawerForcedDark(value);
+        rebuild(false);
     }
 
     void setFourth(String title, int iconRes, String id) {

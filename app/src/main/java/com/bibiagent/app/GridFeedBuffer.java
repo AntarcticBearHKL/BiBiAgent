@@ -47,6 +47,21 @@ final class GridFeedBuffer {
         }
     }
 
+    /**
+     * Reset the Bilibili grid queue to the supplied list so switching back from
+     * the immersive feed can reuse already-loaded videos instead of refetching.
+     */
+    void seed(List<VideoItem> items) {
+        this.active.clear();
+        this.pending.clear();
+        if (items == null || items.isEmpty()) return;
+        int count = items.size() - (items.size() & 1);
+        for (int i = 0; i < count; i += 1) {
+            VideoItem item = items.get(i);
+            if (item != null) this.active.add(item);
+        }
+    }
+
     List<VideoItem> snapshot() {
         return new ArrayList<>(this.active);
     }

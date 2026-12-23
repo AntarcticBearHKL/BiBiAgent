@@ -2364,26 +2364,32 @@ final class FeedView extends FrameLayout {
         if (this.immersiveMode == nextImmersive) {
             return;
         }
+        boolean reuse = !this.items.isEmpty();
         this.gridQueueToken++;
         this.gridFetchingPage = false;
         this.gridPendingReplace = false;
         this.gridBuffer.clear();
         this.gridQueueCheckPosted = false;
-        showFeedSkeleton(nextImmersive ? HomeFeedLayout.IMMERSIVE : HomeFeedLayout.GRID);
-        this.initialReadyReported = false;
-        this.items.clear();
-        this.adapter.setItems(new ArrayList());
-        if (this.immersive != null) {
-            this.immersive.setItems(new ArrayList());
+        if (!reuse) {
+            showFeedSkeleton(nextImmersive ? HomeFeedLayout.IMMERSIVE : HomeFeedLayout.GRID);
+            this.initialReadyReported = false;
+            this.items.clear();
+            this.adapter.setItems(new ArrayList());
+            if (this.immersive != null) {
+                this.immersive.setItems(new ArrayList());
+            }
+            this.resetRetries = 0;
+            this.nextPage = 1;
+            this.hasMore = true;
+        } else {
+            hideFeedSkeleton();
         }
-        this.resetRetries = 0;
-        this.nextPage = 1;
-        this.hasMore = true;
         this.storyFallbackActive = false;
         this.storyPending = 0;
         this.storySeenBvids.clear();
         this.storyCursor = 1;
         this.loadVersion++;
+        this.loading = false;
         this.immersiveMode = nextImmersive;
         if (nextImmersive) {
             this.prefetcher.pause();
@@ -2411,6 +2417,12 @@ final class FeedView extends FrameLayout {
             }
             this.list.setVisibility(8);
             this.topBlur.setVisibility(8);
+            if (reuse && this.gridQuery != null) {
+                this.loadQuery = this.gridQuery.copy();
+                this.loadQuery.page = Math.max(1, this.gridNextPage);
+                this.nextPage = Math.max(1, this.gridNextPage);
+                this.hasMore = this.gridHasMore;
+            }
             if (this.immersive != null) {
                 this.immersive.setVisibility(0);
                 this.immersive.setItems(new ArrayList(this.items));
@@ -2434,11 +2446,29 @@ final class FeedView extends FrameLayout {
             this.layoutManager = new GridLayoutManager(this.context, 2);
             this.list.setLayoutManager(this.layoutManager);
             this.list.setPadding(NativeTheme.dp(this.context, 2.0f), statusBar(), NativeTheme.dp(this.context, 2.0f), NativeTheme.dp(this.context, 104.0f) + bottomInset());
+            if (reuse) {
+                this.gridBuffer.seed(this.items);
+                this.items.clear();
+                this.items.addAll(this.gridBuffer.snapshot());
+                this.adapter.setItems(new ArrayList(this.items));
+                if (this.loadQuery != null) {
+                    this.gridQuery = this.loadQuery.copy();
+                }
+                this.gridNextPage = Math.max(1, this.nextPage);
+                this.gridHasMore = this.hasMore;
+                this.gridConsecutiveFetches = 0;
+                this.gridResetRetries = 0;
+                this.gridLastFocusRow = 0;
+                scheduleGridQueueCheck();
+            }
             this.list.scrollToPosition(0);
         }
-        this.loading = false;
-        this.resetRetries = 0;
-        load(true);
+        if (!reuse) {
+            this.resetRetries = 0;
+            load(true);
+        } else {
+            saveFeedState();
+        }
     }
 
     void applyStoryMode() {

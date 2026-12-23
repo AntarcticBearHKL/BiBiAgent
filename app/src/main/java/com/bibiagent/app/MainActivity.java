@@ -470,11 +470,24 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return 0;
     }
 
+    private boolean shouldForceDarkDrawer() {
+        return this.overlay == null
+            && this.searchVisible == false
+            && this.myView == null
+            && !hasModuleOverlay()
+            && this.loginGateView == null
+            && !this.playerOpening
+            && "recommend".equals(this.currentEntryId)
+            && this.currentView == this.feed
+            && this.feed != null
+            && this.feed.isImmersiveMode();
+    }
+
     private void updateTabBarStyle() {
         if (this.tabBar == null) {
             return;
         }
-        this.tabBar.setForcedDark("recommend".equals(this.currentEntryId) && this.feed != null && this.feed.isImmersiveMode());
+        this.tabBar.setForcedDark(shouldForceDarkDrawer());
     }
 
     private boolean isAgentVisible() {
@@ -490,6 +503,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.tabBar == null || this.root == null) {
             return;
         }
+        updateTabBarStyle();
         this.tabBar.setHidden(false, false);
         if (this.tabBar.getParent() == this.root) {
             this.root.bringChildToFront(this.tabBar);
@@ -1044,6 +1058,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             });
             this.overlay = view;
             this.playerOpening = false;
+            updateTabBarStyle();
             refreshSystemEdgeGestures();
             int tabIndex = this.root.indexOfChild(this.tabBar);
             if (tabIndex >= 0) {
