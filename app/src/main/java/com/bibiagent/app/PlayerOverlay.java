@@ -1147,6 +1147,9 @@ final class PlayerOverlay extends FrameLayout {
         arHintParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         arHintParams.topMargin = this.statusInset + NativeTheme.dp(context, 16.0f);
         addView(this.arHint, arHintParams);
+        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            this.landscapeStage = true;
+        }
         ensureChatDrawer();
     }
 
@@ -1345,7 +1348,13 @@ final class PlayerOverlay extends FrameLayout {
     private void updateDrawerStage() {
         if (this.chatDrawer == null) return;
         boolean full = isFullscreenArStage();
-        this.chatDrawer.setPeekAllowed(!full);
+        if (full) {
+            // Landscape/fullscreen video must show only the video: drop the shared
+            // drawer peek synchronously instead of sliding it away over the picture.
+            this.chatDrawer.setPeekAllowed(false, false);
+        } else {
+            this.chatDrawer.setPeekAllowed(true);
+        }
         this.chatDrawer.refreshVideoDrawerHeight();
         if (full) {
             if (!this.arHintShown && !this.arGestureActive && !this.chatDrawer.isExpanded()) {

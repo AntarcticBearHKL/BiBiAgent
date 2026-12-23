@@ -908,8 +908,17 @@ class ChatDrawerOverlay extends FrameLayout {
         if (mode != MODE_COLLAPSED && mode != MODE_HIDDEN) return;
         // A close animation owns sheet height/translation until it settles on the
         // peek; resizing or sliding the sheet here would cancel that end action and
-        // leave the expanded panel stuck at peek height.
-        if (mode == MODE_COLLAPSED && sheetAnimator != null) return;
+        // leave the expanded panel stuck at peek height. When the host suppresses
+        // the peek (fullscreen/landscape video), cancel that animation so the peek
+        // can never stay stuck over the video.
+        if (mode == MODE_COLLAPSED && sheetAnimator != null) {
+            if (visible) return;
+            ValueAnimator animator = sheetAnimator;
+            sheetAnimator = null;
+            animator.cancel();
+            sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+            setBlurPausedForDrawer(false);
+        }
         if (visible) {
             if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
             if (mode == MODE_HIDDEN) {

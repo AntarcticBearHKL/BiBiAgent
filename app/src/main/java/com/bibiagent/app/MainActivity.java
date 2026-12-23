@@ -12,6 +12,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -30,6 +31,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.OrientationEventListener;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -89,6 +92,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private Dialog pageDialog;
     private BroadcastReceiver screenReceiver;
     private FrameLayout root;
+    private View portraitCover;
+    private Runnable pendingPortraitAction;
     private boolean searchVisible;
     private final Handler clipboardHandler = new Handler(Looper.getMainLooper());
     private View clipboardShareOverlay;
@@ -594,6 +599,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         updateDrawerBackdropSource();
         if (shouldKeepDrawerHidden()) {
             this.tabBar.setHidden(true, false);
+            bringPortraitCoverToFrontIfNeeded();
             return;
         }
         updateTabBarStyle();
@@ -606,6 +612,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.tabBar.getParent() == this.root) {
             this.root.bringChildToFront(this.tabBar);
         }
+        bringPortraitCoverToFrontIfNeeded();
     }
 
     private void openAgentView() {
@@ -862,6 +869,19 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     /* JADX WARN: Can't fix incorrect switch cases order, some code will duplicate */
     /* JADX WARN: Code duplicated, block: B:32:0x0066  */
     public void selectEntry(String id) {
+        if ("recommend".equals(id)) {
+            if (this.pendingPortraitAction != null) {
+                this.pendingPortraitAction = null;
+                refreshPageOrientation();
+            }
+        } else if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.selectEntry(id);
+            }
+        })) {
+            return;
+        }
         boolean messageEntry = "messages".equals(id) || "messages_dm".equals(id) || "messages_notice".equals(id);
         boolean keepOverlay = messageEntry && this.messagesView != null;
         if (!keepOverlay) {
@@ -923,6 +943,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private void openHomeSearchFromToolbar() {
         if (isFinishing() || isDestroyed() || this.loginGateView != null) {
+            return;
+        }
+        if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.openHomeSearchFromToolbar();
+            }
+        })) {
             return;
         }
         if (this.currentView != this.feed) {
@@ -1164,6 +1192,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         this.showPersistentDrawer();
         refreshSystemEdgeGestures();
+        refreshPageOrientation();
     }
 
     @Override // com.bibiagent.app.FeedView.Host
@@ -1205,6 +1234,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             performLogout();
             return;
         }
+        this.pendingPortraitAction = null;
+        hidePortraitCover();
         if (this.sideLyingGesture == null || !this.sideLyingGesture.isSuppressingTap()) {
             this.playerOpening = true;
             this.root.performHapticFeedback(1);
@@ -1341,18 +1372,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         boolean fast = view.isFastClose();
         refreshSystemEdgeGestures();
         endPlayerOrientationTracking();
-        if (fast) {
-            if (getResources().getConfiguration().orientation != 1) {
-                this.root.postDelayed(new Runnable() {
+        refreshPageOrientation();
+        if (fast && isLandscapeConfiguration()) {
+            this.root.postDelayed(new Runnable() {
         final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda5
-                    @Override // java.lang.Runnable
-                    public final void run() {
-                        this.f$0.lambda$closeOverlay$15();
-                    }
-                }, 120L);
-            }
-        } else {
-            setRequestedOrientation(1);
+                @Override // java.lang.Runnable
+                public final void run() {
+                    this.f$0.lambda$closeOverlay$15();
+                }
+            }, 120L);
         }
         Log.i("BiBiAgentBack", "closeOverlay portrait");
         if (Build.VERSION.SDK_INT >= 30 && (controller = getWindow().getInsetsController()) != null) {
@@ -1399,7 +1427,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambda$closeOverlay$15() {
-        setRequestedOrientation(1);
+        if (isFinishing() || isDestroyed() || this.root == null) return;
+        refreshPageOrientation();
     }
 
     @Override // com.bibiagent.app.SideLyingMode.Listener
@@ -1474,14 +1503,79 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     /** Douyin full-screen feed supports both portrait and landscape rotation. */
     private boolean isDouyinFeedRotatable() {
+        if (this.pendingPortraitAction != null) return false;
         if (this.overlay != null || this.feed == null || this.currentView != this.feed) return false;
         if (!this.feed.isImmersiveMode() || this.feed.isSearchOpen()) return false;
         if (this.myView != null || this.settingsView != null || this.messagesView != null
             || this.moduleView != null || this.profileView != null
-            || this.tutorialView != null || this.homeGuide != null) {
+            || this.tutorialView != null || this.homeGuide != null
+            || this.clipboardShareOverlay != null) {
             return false;
         }
         return this.tabBar == null || !this.tabBar.isExpanded();
+    }
+
+    /** True while the activity window itself is laid out landscape. */
+    private boolean isLandscapeConfiguration() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    /**
+     * Rotate to portrait before opening a non-video page from a landscape surface
+     * (Douyin feed or the fullscreen player), so the page never renders in landscape.
+     */
+    private boolean deferPortraitNavigation(final Runnable action) {
+        if (action == null || this.root == null || isFinishing() || isDestroyed()) return false;
+        if (!isLandscapeConfiguration()) return false;
+        if (this.pendingPortraitAction == null && !isDouyinFeedRotatable()
+            && !isPlayerPageVisible()) {
+            return false;
+        }
+        this.pendingPortraitAction = action;
+        if (getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        }
+        return true;
+    }
+
+    /** Opaque portrait-only cover hiding page content while a landscape window rotates back. */
+    private void showPortraitCover() {
+        if (this.root == null) return;
+        if (this.portraitCover == null) {
+            FrameLayout cover = new FrameLayout(this);
+            cover.setClickable(true);
+            cover.setFocusable(false);
+            cover.setContentDescription("portrait");
+            this.portraitCover = cover;
+        }
+        this.portraitCover.setBackgroundColor(NativeTheme.background(this));
+        if (this.portraitCover.getParent() == null) {
+            this.root.addView(this.portraitCover, new FrameLayout.LayoutParams(-1, -1));
+        }
+        this.portraitCover.setVisibility(View.VISIBLE);
+        this.root.bringChildToFront(this.portraitCover);
+    }
+
+    private void hidePortraitCover() {
+        View cover = this.portraitCover;
+        if (cover == null) return;
+        ViewParent parent = cover.getParent();
+        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(cover);
+    }
+
+    private void bringPortraitCoverToFrontIfNeeded() {
+        if (this.root == null || this.portraitCover == null) return;
+        if (this.portraitCover.getParent() == this.root && this.overlay == null
+            && !isPlayerPageVisible()) {
+            this.root.bringChildToFront(this.portraitCover);
+        }
+    }
+
+    private void runPendingPortraitActionIfReady() {
+        Runnable pending = this.pendingPortraitAction;
+        if (pending == null || isLandscapeConfiguration()) return;
+        this.pendingPortraitAction = null;
+        pending.run();
     }
 
     private void refreshPageOrientation() {
@@ -1493,13 +1587,21 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 endPlayerOrientationTracking();
             }
             int target = isDouyinFeedRotatable()
-                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+                ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            if (target == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                // Never leave a non-video page visible in landscape while the window rotates.
+                if (isLandscapeConfiguration()) showPortraitCover();
+                else hidePortraitCover();
+            } else {
+                hidePortraitCover();
+            }
             if (getRequestedOrientation() != target) {
                 setRequestedOrientation(target);
             }
             return;
         }
+        hidePortraitCover();
         beginPlayerOrientationTracking();
         if (this.playerLandscapeSuppressed) {
             cancelScheduledPlayerOrientation();
@@ -1682,6 +1784,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.loginGateView != null) {
             return;
         }
+        if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.openProfile(mid);
+            }
+        })) {
+            return;
+        }
         if (this.profileView != null && this.profileMid == mid) {
             this.showPersistentDrawer();
             return;
@@ -1792,6 +1902,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.myView != null) {
             return;
         }
+        if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.openMyView();
+            }
+        })) {
+            return;
+        }
         MyView view = new MyView(this, this.api, this.extras, this.cookies, this);
         this.myView = view;
         view.setTranslationX(-getResources().getDisplayMetrics().widthPixels);
@@ -1836,9 +1954,17 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public void openModuleView(ModuleView.Type type, long targetId, String title) {
+    public void openModuleView(final ModuleView.Type type, final long targetId, final String title) {
         if (type == ModuleView.Type.MESSAGES) {
             openMessagesView();
+            return;
+        }
+        if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.openModuleView(type, targetId, title);
+            }
+        })) {
             return;
         }
         removeOverlayForPageSwitch(true);
@@ -1905,7 +2031,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         openMessagesView(MessagesView.TAB_DM, talkerId, name, face);
     }
 
-    private void openMessagesView(int initialTab, long talkerId, String name, String face) {
+    private void openMessagesView(final int initialTab, final long talkerId, final String name, final String face) {
+        if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.openMessagesView(initialTab, talkerId, name, face);
+            }
+        })) {
+            return;
+        }
         removeOverlayForPageSwitch(true);
         MessagesView view = new MessagesView(this, this.extras, this.cookies, new MessagesView.Listener() {
             @Override // com.bibiagent.app.MessagesView.Listener
@@ -1979,6 +2113,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (view != null && this.root != null) {
             this.root.bringChildToFront(view);
             if (this.tabBar != null && !shouldKeepDrawerHidden()) this.root.bringChildToFront(this.tabBar);
+            bringPortraitCoverToFrontIfNeeded();
         }
     }
 
@@ -2151,7 +2286,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
     }
 
-    private void maybeShowHomeGuide(int startPage) {
+    private void maybeShowHomeGuide(final int startPage) {
         if (this.homeGuide != null || this.root == null || this.feed == null) {
             return;
         }
@@ -2161,6 +2296,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.currentView != this.feed || this.overlay != null || this.myView != null
             || hasModuleOverlay() || isAgentVisible() || this.playerOpening
             || this.tutorialView != null || this.searchVisible) {
+            return;
+        }
+        if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.maybeShowHomeGuide(startPage);
+            }
+        })) {
             return;
         }
         if (startPage == 0) {
@@ -2192,6 +2335,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         view.setElevation(NativeTheme.dp(this, 60.0f));
         this.root.bringChildToFront(view);
+        refreshPageOrientation();
         if (this.feed != null && this.currentView == this.feed && this.overlay == null) {
             this.feed.onPauseFeed();
         }
@@ -2262,9 +2406,17 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         showPageTourNow(key, title, true);
     }
 
-    private void showPageTourNow(final String key, String title, final boolean markSeen) {
+    private void showPageTourNow(final String key, final String title, final boolean markSeen) {
         if (key == null || key.isEmpty() || this.root == null || this.loginGateView != null
             || isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.showPageTourNow(key, title, markSeen);
+            }
+        })) {
             return;
         }
         if (this.tutorialView != null) discardTutorial();
@@ -2308,6 +2460,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         view.setElevation(NativeTheme.dp(this, 40.0f));
         this.root.bringChildToFront(view);
+        refreshPageOrientation();
         if (this.overlay != null) {
             this.overlay.pauseForProfile();
         } else if (this.feed != null && this.currentView == this.feed && !isAgentVisible()) {
@@ -2481,6 +2634,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void showSettings() {
+        if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.showSettings();
+            }
+        })) {
+            return;
+        }
         closeMyView();
         if (this.settingsView != null) {
             if (this.root != null) {
@@ -2595,6 +2756,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private void teardownAuthenticatedUi() {
         dismissClipboardSharePrompt();
+        this.pendingPortraitAction = null;
+        hidePortraitCover();
         releaseBackgroundPrepared();
         cancelScheduledPlayerOrientation();
         endPlayerOrientationTracking();
@@ -3152,8 +3315,20 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         boolean douyinRotatable = isDouyinFeedRotatable();
         if (!isPlayerPageVisible() && newConfig.orientation != Configuration.ORIENTATION_PORTRAIT
             && !douyinRotatable) {
-            setRequestedOrientation(1);
+            showPortraitCover();
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             return;
+        }
+        if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            hidePortraitCover();
+            Runnable pending = this.pendingPortraitAction;
+            if (pending != null) {
+                this.pendingPortraitAction = null;
+                pending.run();
+                douyinRotatable = isDouyinFeedRotatable();
+            }
+        } else {
+            hidePortraitCover();
         }
         if (douyinRotatable && this.feed != null) {
             this.feed.onOrientationChanged();
@@ -3244,6 +3419,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         refreshHomeStatusBar();
         if (!isInPictureInPictureMode()) {
             refreshPageOrientation();
+            runPendingPortraitActionIfReady();
         }
         this.clipboardCheckPending = true;
         scheduleClipboardShareCheck(320L);
@@ -3335,6 +3511,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private void showClipboardShareDialog(final VideoItem video) {
         if (isFinishing() || isDestroyed() || this.root == null) return;
         if (this.clipboardShareOverlay != null) return;
+        if (deferPortraitNavigation(new Runnable() {
+            @Override // java.lang.Runnable
+            public final void run() {
+                MainActivity.this.showClipboardShareDialog(video);
+            }
+        })) {
+            return;
+        }
         final boolean dark = NativeTheme.isDark(this);
         FrameLayout overlay = new FrameLayout(this);
         overlay.setClickable(true);
@@ -3342,6 +3526,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             @Override
             public void onClick(View v) {
                 dismissClipboardSharePrompt();
+                refreshPageOrientation();
             }
         });
         FrostedBackdropView blur = new FrostedBackdropView(this);
@@ -3394,6 +3579,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             @Override
             public void onClick(View v) {
                 dismissClipboardSharePrompt();
+                refreshPageOrientation();
             }
         });
         actions.addView(ignore, new LinearLayout.LayoutParams(-2, NativeTheme.dp(this, 40f)));
@@ -3427,6 +3613,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.clipboardShareOverlay = overlay;
         this.root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
         this.root.bringChildToFront(overlay);
+        refreshPageOrientation();
         overlay.setAlpha(0f);
         overlay.animate().alpha(1f).setDuration(150L).start();
         card.setScaleX(0.96f);
@@ -3596,6 +3783,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.clipboardShareOverlay != null) {
             dismissClipboardSharePrompt();
+            refreshPageOrientation();
             return;
         }
         if (this.profileDialog != null && this.profileDialog.isShowing()) {
@@ -3680,6 +3868,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.clipboardShareOverlay != null) {
             dismissClipboardSharePrompt();
+            refreshPageOrientation();
             return;
         }
         if (this.profileDialog != null && this.profileDialog.isShowing()) {
