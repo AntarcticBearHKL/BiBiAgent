@@ -2606,7 +2606,17 @@ class ChatDrawerOverlay extends FrameLayout {
         return sheet.getVisibility() == VISIBLE ? sheet.getHeight() : 0;
     }
 
+    /** Video AI panel runs edge-to-edge; its own scrolling content keeps the nav-bar clearance. */
+    private void applySheetBottomInset(int value) {
+        if (sheetContent == null) return;
+        int bottom = value == MODE_VIDEO ? 0 : navInset;
+        if (sheetContent.getPaddingBottom() != bottom) {
+            sheetContent.setPadding(0, 0, 0, bottom);
+        }
+    }
+
     private void applyModePanels(int value) {
+        applySheetBottomInset(value);
         applyBackdropStyle();
         cancelPanelAnimator();
         peekSlot.animate().cancel();
@@ -2687,6 +2697,7 @@ class ChatDrawerOverlay extends FrameLayout {
      * in instead of popping away on the first frame.
      */
     private void showPanelCrossfade(int previous, int nextMode) {
+        applySheetBottomInset(nextMode);
         cancelPanelAnimator();
         final boolean fromPeek = previous == MODE_COLLAPSED;
         final View next = panelFor(nextMode);

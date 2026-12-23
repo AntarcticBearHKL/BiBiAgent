@@ -537,7 +537,7 @@ final class VideoAiPanel extends LinearLayout {
         });
         this.overviewContent = new LinearLayout(context);
         this.overviewContent.setOrientation(VERTICAL);
-        this.overviewContent.setPadding(dp(16), dp(12), dp(16), dp(20));
+        this.overviewContent.setPadding(dp(16), dp(12), dp(16), dp(28) + navBarInset());
         this.overviewItems = new LinearLayout(context);
         this.overviewItems.setOrientation(VERTICAL);
         this.overviewContent.addView(this.overviewItems, new LinearLayout.LayoutParams(-1, -2));
@@ -565,7 +565,7 @@ final class VideoAiPanel extends LinearLayout {
         });
         this.advancedContent = new LinearLayout(context);
         this.advancedContent.setOrientation(VERTICAL);
-        this.advancedContent.setPadding(dp(16), dp(12), dp(16), dp(20));
+        this.advancedContent.setPadding(dp(16), dp(12), dp(16), dp(28) + navBarInset());
         this.advancedItems = new LinearLayout(context);
         this.advancedItems.setOrientation(VERTICAL);
         this.advancedContent.addView(this.advancedItems, new LinearLayout.LayoutParams(-1, -2));
@@ -593,7 +593,7 @@ final class VideoAiPanel extends LinearLayout {
         });
         this.timelineContent = new LinearLayout(context);
         this.timelineContent.setOrientation(VERTICAL);
-        this.timelineContent.setPadding(dp(8), dp(10), dp(8), dp(20));
+        this.timelineContent.setPadding(dp(8), dp(10), dp(8), dp(28) + navBarInset());
         this.timelineItems = new LinearLayout(context);
         this.timelineItems.setOrientation(VERTICAL);
         this.timelineContent.addView(this.timelineItems, new LinearLayout.LayoutParams(-1, -2));
@@ -648,7 +648,7 @@ final class VideoAiPanel extends LinearLayout {
         LinearLayout composer = new LinearLayout(context);
         composer.setOrientation(HORIZONTAL);
         composer.setGravity(Gravity.CENTER_VERTICAL);
-        composer.setPadding(dp(14), dp(6), dp(14), dp(10));
+        composer.setPadding(dp(14), dp(6), dp(14), dp(10) + navBarInset());
         FrostedInputBox inputBox = new FrostedInputBox(context, backdropSource, dark());
         this.askInputBox = inputBox;
         LinearLayout inputWrap = inputBox.row;
@@ -703,7 +703,7 @@ final class VideoAiPanel extends LinearLayout {
         });
         this.conversationContent = new LinearLayout(context);
         this.conversationContent.setOrientation(VERTICAL);
-        this.conversationContent.setPadding(dp(16), dp(12), dp(16), dp(20));
+        this.conversationContent.setPadding(dp(16), dp(12), dp(16), dp(28) + navBarInset());
         this.conversationItems = new LinearLayout(context);
         this.conversationItems.setOrientation(VERTICAL);
         this.conversationContent.addView(this.conversationItems, new LinearLayout.LayoutParams(-1, -2));
@@ -732,6 +732,15 @@ final class VideoAiPanel extends LinearLayout {
         styleConversationToggle();
         applyTabVisibility();
         applyBodyVisibility();
+    }
+
+    private int navBarInset() {
+        try {
+            int id = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+            return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     private ScrollView makeScroll() {
