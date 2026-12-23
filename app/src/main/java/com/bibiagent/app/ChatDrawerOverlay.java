@@ -318,7 +318,8 @@ class ChatDrawerOverlay extends FrameLayout {
         setBackgroundColor(0);
 
         this.scrim = new View(context);
-        this.scrim.setBackgroundColor(0x520C121C);
+        // No dim/background around the drawer; only an invisible tap-outside catcher.
+        this.scrim.setBackgroundColor(0);
         this.scrim.setClickable(true);
         this.scrim.setOnClickListener(new OnClickListener() {
             @Override

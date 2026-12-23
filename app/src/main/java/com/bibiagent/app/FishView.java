@@ -468,9 +468,9 @@ final class FishView extends FrameLayout {
         sendParams.leftMargin = dp(7);
         composerPanel.addView(sendButton, sendParams);
 
-        // ---- drawer scrim + sheet ----
+        // ---- drawer sheet (no surrounding scrim/background) ----
         this.drawerScrim = new View(context);
-        drawerScrim.setBackgroundColor(NativeTheme.isDark(context) ? 0x66000000 : 0x3D0C121C);
+        drawerScrim.setBackgroundColor(0);
         drawerScrim.setClickable(true);
         drawerScrim.setOnClickListener(new OnClickListener() {
             @Override

@@ -13,12 +13,11 @@ import android.widget.ScrollView;
 
 /**
  * Shared draggable bottom-sheet root used by settings pickers and the favorite
- * folder picker. The sheet slides with translationY, the scrim fades with it,
- * and releasing a downward drag settles or dismisses with the same motion curve
- * as the global chat drawer.
+ * folder picker. The sheet slides with translationY and settles or dismisses
+ * with the same motion curve as the global chat drawer, with no scrim or
+ * background dimming around the sheet.
  */
 final class DrawerDragRoot extends FrameLayout {
-    private static final int SCRIM_ALPHA = 0x6B;
 
     private final View sheet;
     private final ScrollView scroll;
@@ -64,16 +63,6 @@ final class DrawerDragRoot extends FrameLayout {
         setBackgroundColor(0);
     }
 
-    private void applyScrim(float visibleFraction) {
-        float clamped = Math.max(0f, Math.min(1f, visibleFraction));
-        setBackgroundColor(Math.round(SCRIM_ALPHA * clamped) << 24);
-    }
-
-    private float currentScrimFraction() {
-        int h = Math.max(1, sheet.getHeight());
-        return Math.max(0f, Math.min(1f, 1f - Math.max(0f, sheet.getTranslationY()) / h));
-    }
-
     private void cancelAnimator() {
         if (animator != null) {
             ValueAnimator current = animator;
@@ -98,7 +87,6 @@ final class DrawerDragRoot extends FrameLayout {
         recycleTracker();
         final float fromY = sheet.getHeight() > 0 ? sheet.getHeight() : getResources().getDisplayMetrics().heightPixels;
         sheet.setTranslationY(fromY);
-        applyScrim(0f);
         animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(DrawerMotion.OPEN_MS);
         animator.setInterpolator(DrawerMotion.easeOut());
@@ -107,7 +95,6 @@ final class DrawerDragRoot extends FrameLayout {
             public void onAnimationUpdate(ValueAnimator animation) {
                 float t = (Float) animation.getAnimatedValue();
                 sheet.setTranslationY(fromY * (1f - t));
-                applyScrim(t);
             }
         });
         animator.addListener(new AnimatorListenerAdapter() {
@@ -123,7 +110,6 @@ final class DrawerDragRoot extends FrameLayout {
                 if (animator == animation) animator = null;
                 if (cancelled) return;
                 sheet.setTranslationY(0f);
-                applyScrim(1f);
             }
         });
         animator.start();
@@ -138,7 +124,6 @@ final class DrawerDragRoot extends FrameLayout {
         recycleTracker();
         final float fromY = Math.max(0f, sheet.getTranslationY());
         final float target = Math.max(1f, Math.max(sheet.getHeight(), getHeight()));
-        final float fromScrim = currentScrimFraction();
         float remaining = Math.max(0.05f, (target - fromY) / target);
         animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(DrawerMotion.durationFor(false, remaining));
@@ -148,7 +133,6 @@ final class DrawerDragRoot extends FrameLayout {
             public void onAnimationUpdate(ValueAnimator animation) {
                 float t = (Float) animation.getAnimatedValue();
                 sheet.setTranslationY(fromY + (target - fromY) * t);
-                applyScrim(fromScrim * (1f - t));
             }
         });
         animator.addListener(new AnimatorListenerAdapter() {
@@ -172,7 +156,6 @@ final class DrawerDragRoot extends FrameLayout {
     private void springBack() {
         cancelAnimator();
         final float fromY = Math.max(0f, sheet.getTranslationY());
-        final float fromScrim = currentScrimFraction();
         float height = Math.max(1f, sheet.getHeight());
         animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(DrawerMotion.settleDuration(fromY / height));
@@ -182,7 +165,6 @@ final class DrawerDragRoot extends FrameLayout {
             public void onAnimationUpdate(ValueAnimator animation) {
                 float t = (Float) animation.getAnimatedValue();
                 sheet.setTranslationY(fromY * (1f - t));
-                applyScrim(fromScrim + (1f - fromScrim) * t);
             }
         });
         animator.addListener(new AnimatorListenerAdapter() {
@@ -198,7 +180,6 @@ final class DrawerDragRoot extends FrameLayout {
                 if (animator == animation) animator = null;
                 if (cancelled) return;
                 sheet.setTranslationY(0f);
-                applyScrim(1f);
             }
         });
         animator.start();
@@ -240,7 +221,6 @@ final class DrawerDragRoot extends FrameLayout {
             float height = Math.max(1f, sheet.getHeight());
             float translation = Math.max(0f, Math.min(height, dragStartTranslation + dy));
             sheet.setTranslationY(translation);
-            applyScrim(1f - translation / height);
             return true;
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
