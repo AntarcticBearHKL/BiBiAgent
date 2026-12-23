@@ -1329,7 +1329,7 @@ final class AgentEngine {
                         }
                         toolMessages.put(new JSONObject().put("role", "tool")
                             .put("tool_call_id", prep.call.id)
-                            .put("content", AgentModels.clip(result.outcome.content, 20000)));
+                            .put("content", AgentModels.clip(result.outcome.content, 30000)));
                         if (result.outcome.images != null && !result.outcome.images.isEmpty()) {
                             JSONArray parts = new JSONArray();
                             parts.put(new JSONObject().put("type", "text").put("text",

@@ -4681,7 +4681,7 @@ final class SidebarAiService {
                     stepList.add(callStep);
                     stepList.add(resultStep);
                     upsertProcessSteps(bvid, stepList, null, beforeOverview);
-                    String toolContent = clip(outcome.content == null ? "" : outcome.content, 20000);
+                    String toolContent = clip(outcome.content == null ? "" : outcome.content, 30000);
                     try {
                         messages.put(new JSONObject().put("role", "tool").put("tool_call_id", call.id).put("content", toolContent));
                     } catch (Throwable ignored) {

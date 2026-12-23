@@ -941,6 +941,10 @@ final class AgentToolkit {
         long windowS = clamp(args.optInt("window_s", 120), 10, 600);
         long endS = Math.min(durationS, startS + windowS);
         JSONArray items = new JSONArray();
+        int budget = 12000;
+        int used = 0;
+        boolean truncated = false;
+        long nextStart = endS;
         if (cues != null) {
             for (AgentModels.VideoCue cue : cues) {
                 if (cue.endS > startS && cue.startS < endS) {
@@ -949,11 +953,20 @@ final class AgentToolkit {
                     row.put("start_s", Math.round(cue.startS * 10.0) / 10.0);
                     row.put("end_s", Math.round(cue.endS * 10.0) / 10.0);
                     row.put("text", AgentModels.clip(cue.text, 300));
+                    int size = row.toString().length() + 1;
+                    if (items.length() > 0 && used + size > budget) {
+                        truncated = true;
+                        long boundary = (long) Math.ceil(cue.startS);
+                        nextStart = Math.max(startS + 1, Math.min(endS, boundary));
+                        break;
+                    }
                     items.put(row);
+                    used += size;
                 }
             }
         }
-        boolean hasMore = endS < durationS;
+        boolean hasMore = truncated || endS < durationS;
+        long next = truncated ? nextStart : (endS < durationS ? endS : durationS);
         JSONObject out = new JSONObject();
         out.put("bvid", bvid);
         out.put("subtitle_source", cues == null || cues.isEmpty() ? "none" : "official");
@@ -961,11 +974,13 @@ final class AgentToolkit {
         out.put("end_s", endS);
         out.put("window_s", windowS);
         out.put("count", items.length());
+        out.put("truncated", truncated);
         out.put("has_more", hasMore);
-        out.put("next_start_s", hasMore ? endS : durationS);
+        out.put("next_start_s", next);
         out.put("cues", items);
         String summary = "字幕 " + AgentModels.mmss(startS) + "–" + AgentModels.mmss(endS)
-            + " · " + items.length() + " 句" + (hasMore ? " · 还有下一段" : "");
+            + " · " + items.length() + " 句" + (hasMore ? " · 还有下一段" : "")
+            + (truncated ? " · 输出较长已截断，从 next_start_s 继续" : "");
         return outcome(out, summary);
     }
 
@@ -1018,13 +1033,34 @@ final class AgentToolkit {
         JSONArray items = new JSONArray();
         double step = total > limit ? total / (double) limit : 1.0;
         int added = 0;
+        int budget = 12000;
+        int used = 0;
+        boolean truncated = false;
+        long nextStart = endS;
         for (int i = 0; added < limit && (total <= limit ? i < total : i < limit); i += 1) {
             int index = total <= limit ? i : (int) Math.floor(i * step);
             if (index >= total) break;
-            addDanmakuItem(items, rows.get(index));
+            JSONObject row = rows.get(index);
+            String text = AgentModels.clip(s(row, "text", "").trim(), 160);
+            if (text.isEmpty()) continue;
+            double t = row.optDouble("t", 0);
+            JSONObject item = new JSONObject();
+            item.put("at_s", Math.round(t * 10.0) / 10.0);
+            item.put("at", AgentModels.mmss((long) t));
+            item.put("text", text);
+            int size = item.toString().length() + 1;
+            if (items.length() > 0 && used + size > budget) {
+                truncated = true;
+                long boundary = (long) Math.ceil(t);
+                nextStart = Math.max(startS + 1, Math.min(endS, boundary));
+                break;
+            }
+            items.put(item);
+            used += size;
             added += 1;
         }
-        boolean hasMore = endS < durationS;
+        boolean hasMore = truncated || endS < durationS;
+        long next = truncated ? nextStart : (endS < durationS ? endS : durationS);
         JSONObject out = new JSONObject();
         out.put("bvid", bvid);
         out.put("start_s", startS);
@@ -1032,23 +1068,14 @@ final class AgentToolkit {
         out.put("window_s", windowS);
         out.put("total", total);
         out.put("count", items.length());
+        out.put("truncated", truncated);
         out.put("has_more", hasMore);
-        out.put("next_start_s", hasMore ? endS : durationS);
+        out.put("next_start_s", next);
         out.put("danmaku", items);
         String summary = "弹幕 " + AgentModels.mmss(startS) + "–" + AgentModels.mmss(endS)
-            + " · " + total + " 条" + (hasMore ? " · 还有下一段" : "");
+            + " · " + total + " 条" + (hasMore ? " · 还有下一段" : "")
+            + (truncated ? " · 输出较长已截断，从 next_start_s 继续" : "");
         return outcome(out, summary);
-    }
-
-    private static void addDanmakuItem(JSONArray items, JSONObject row) throws Exception {
-        String text = AgentModels.clip(s(row, "text", "").trim(), 160);
-        if (text.isEmpty()) return;
-        double t = row.optDouble("t", 0);
-        JSONObject item = new JSONObject();
-        item.put("at_s", Math.round(t * 10.0) / 10.0);
-        item.put("at", AgentModels.mmss((long) t));
-        item.put("text", text);
-        items.put(item);
     }
 
     // --------------------------------------------------------------- comments
