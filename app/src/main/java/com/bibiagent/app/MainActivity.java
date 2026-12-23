@@ -2539,6 +2539,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return null;
     }
 
+    void onFavoriteStateChanged(long aid, long folderId, boolean faved) {
+        if (this.fourthView instanceof ModuleView && ((ModuleView) this.fourthView).isFavorites()) {
+            ((ModuleView) this.fourthView).syncFavoriteChanged(aid, folderId, faved);
+        }
+        if (this.moduleView != null && this.moduleView.isFavorites()) {
+            this.moduleView.syncFavoriteChanged(aid, folderId, faved);
+        }
+    }
+
     private void openFavoriteFolder(long folderId, String title) {
         ModuleView favorites = favoritesModule();
         if (favorites != null) {

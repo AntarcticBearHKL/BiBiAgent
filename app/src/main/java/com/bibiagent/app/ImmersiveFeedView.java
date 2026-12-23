@@ -2759,6 +2759,9 @@ final class ImmersiveFeedView extends FrameLayout {
                     int i2 = this.faved ? 1 : -1;
                     this.favoriteCount = Math.max(0L, j + ((long) i2));
                 }
+                if (getContext() instanceof MainActivity) {
+                    ((MainActivity) getContext()).onFavoriteStateChanged(this.actionAid, folder.id, on);
+                }
                 this.actionRevision++;
                 updateActionUI();
                 animateFavorite();

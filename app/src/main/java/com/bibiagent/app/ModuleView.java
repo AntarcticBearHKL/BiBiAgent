@@ -786,6 +786,18 @@ final class ModuleView extends FrameLayout {
         return this.type == Type.FAVORITES;
     }
 
+    void syncFavoriteChanged(long aid, long folderId, boolean faved) {
+        if (this.type != Type.FAVORITES || aid <= 0 || faved) return;
+        if (folderId > 0 && this.favoritesFolderId > 0 && folderId != this.favoritesFolderId) {
+            return;
+        }
+        int removed = this.adapter == null ? 0 : this.adapter.removeByAid(aid);
+        if (removed > 0 && this.adapter.itemCount() == 0 && !this.loading && this.status != null) {
+            this.status.setText("还没有收藏的视频");
+            this.status.setVisibility(0);
+        }
+    }
+
     long currentFavoriteFolderId() {
         return this.favoritesFolderId;
     }

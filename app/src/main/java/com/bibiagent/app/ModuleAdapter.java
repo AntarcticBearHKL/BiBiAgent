@@ -55,6 +55,26 @@ final class ModuleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
         notifyItemRangeInserted(start, values.size());
     }
 
+    int removeByAid(long aid) {
+        if (aid <= 0) return 0;
+        int removed = 0;
+        for (int i = this.items.size() - 1; i >= 0; i -= 1) {
+            ModuleItem item = this.items.get(i);
+            if (item == null) continue;
+            long itemAid = item.aid;
+            if (itemAid <= 0) {
+                VideoItem video = item.toVideo();
+                itemAid = video == null ? 0L : video.aid;
+            }
+            if (itemAid == aid) {
+                this.items.remove(i);
+                notifyItemRemoved(i);
+                removed += 1;
+            }
+        }
+        return removed;
+    }
+
     int itemCount() {
         return this.items.size();
     }

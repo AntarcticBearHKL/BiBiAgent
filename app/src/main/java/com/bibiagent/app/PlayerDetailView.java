@@ -1658,6 +1658,10 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         }
         folder.faved = on;
         ensureFolder(folder);
+        long changedAid = this.detailAid > 0 ? this.detailAid : (this.item == null ? 0L : this.item.aid);
+        if (this.context instanceof MainActivity) {
+            ((MainActivity) this.context).onFavoriteStateChanged(changedAid, folder.id, on);
+        }
         boolean wasFaved = this.favOn;
         this.favOn = anyFaved();
         if (this.favOn != wasFaved) {
