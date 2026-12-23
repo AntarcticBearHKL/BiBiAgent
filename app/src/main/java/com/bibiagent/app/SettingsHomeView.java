@@ -73,7 +73,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     private final String[] themeLabels;
     private TextView themeValue;
     private final String[] themeValues;
-    private TextView providerValue;
     private TextView sourceValue;
 
     interface Host {
@@ -488,14 +487,13 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addCategory("存储", 3);
         addCategory("播放列表", 4);
         addCategory("弹幕", 5);
-        LinearLayout providerRow = addRootNavigation("模型接入", ProviderStore.summary(this.context), new Runnable() {
+        addRootNavigation("模型接入", null, new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
                 ProviderSettingsActivity.open(SettingsHomeView.this.context);
             }
         });
-        this.providerValue = (TextView) providerRow.getChildAt(1);
-        addRootNavigation("重置教程", "重新开启", new Runnable() {
+        addRootNavigation("重置教程", null, new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
                 SettingsHomeView.this.host.settingsResetTutorials();
@@ -506,9 +504,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     }
 
     void refreshProviderSummary() {
-        if (this.providerValue != null) {
-            this.providerValue.setText(ProviderStore.summary(this.context));
-        }
+        // Model access no longer shows a trailing provider/model summary in settings.
     }
 
     private LinearLayout addRootNavigation(String title, String value, final Runnable action) {
@@ -520,10 +516,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         titleView.setTextColor(NativeTheme.foreground(this.context));
         titleView.setMaxLines(1);
         row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        TextView valueView = valueView(value);
-        LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(-2, -2);
-        valueParams.rightMargin = dp(4.0f);
-        row.addView(valueView, valueParams);
+        if (value != null && !value.isEmpty()) {
+            TextView valueView = valueView(value);
+            LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(-2, -2);
+            valueParams.rightMargin = dp(4.0f);
+            row.addView(valueView, valueParams);
+        }
         TextView chevron = new TextView(this.context);
         chevron.setText("›");
         chevron.setTextSize(2, 15.0f);

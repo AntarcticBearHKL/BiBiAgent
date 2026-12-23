@@ -13,6 +13,13 @@ import org.json.JSONObject;
 final class ProviderStore {
     private static final String PREFS = "bibiagent_provider_v1";
     private static final String KEY_STATE = "state_json";
+    // Trial HKL provider bound to the published app. Used whenever no usable
+    // provider has been saved yet so model access works out of the box.
+    private static final String TRIAL_PROVIDER_ID = "hkl";
+    private static final String TRIAL_PROVIDER_NAME = "HKL";
+    private static final String TRIAL_MODEL_ID = "DefaultModel";
+    private static final String TRIAL_BASE_URL = "http://47.84.187.29:9473/v1";
+    private static final String TRIAL_API_KEY = "dstran-d3e7343084c5e4779d1af6d7043f9b6d";
     static volatile Context appContext;
 
     static final class Config {
@@ -131,9 +138,121 @@ final class ProviderStore {
         if (state != null) {
             Config config = fromState(state);
             if (config != null) return config;
+        }
+        return trialConfig();
+    }
+
+    static Config trialConfig() {
+        Config config = new Config();
+        config.providerId = TRIAL_PROVIDER_ID;
+        config.providerName = TRIAL_PROVIDER_NAME;
+        config.modelId = TRIAL_MODEL_ID;
+        config.modelName = TRIAL_MODEL_ID;
+        config.protocol = "openai-chat";
+        config.baseURL = TRIAL_BASE_URL;
+        config.apiKey = TRIAL_API_KEY;
+        config.keyOptional = false;
+        config.authNone = false;
+        config.local = false;
+        config.timeoutSec = 300;
+        config.retries = 3;
+        config.env = new JSONObject();
+        config.extraHeaders = new JSONObject();
+        config.caps = new JSONArray().put("tools");
+        config.priceIn = 0d;
+        config.priceOut = 0d;
+        config.priceUnknown = true;
+        config.priceLocal = false;
+        config.maxOutputTokens = 384000L;
+        return config;
+    }
+
+    /** Full provider-page state matching the built-in HKL trial configuration. */
+    static JSONObject trialState() {
+        try {
+            JSONObject model = new JSONObject();
+            model.put("id", TRIAL_MODEL_ID);
+            model.put("name", TRIAL_MODEL_ID);
+            model.put("ctx", "1M");
+            model.put("out", "384k");
+            model.put("caps", new JSONArray().put("tools"));
+            model.put("enabled", true);
+            model.put("priceIn", 0);
+            model.put("priceOut", 0);
+            model.put("priceCacheRead", JSONObject.NULL);
+            model.put("priceUnknown", true);
+            model.put("reasoning", "可配置");
+            model.put("local", false);
+            model.put("api", "chat-completions");
+            model.put("protocol", "openai-chat");
+            model.put("baseUrl", TRIAL_BASE_URL);
+            model.put("baseUrlTemplate", TRIAL_BASE_URL);
+            model.put("runtime", "compat");
+
+            JSONObject provider = new JSONObject();
+            provider.put("id", TRIAL_PROVIDER_ID);
+            provider.put("presetId", TRIAL_PROVIDER_ID);
+            provider.put("catalogId", TRIAL_PROVIDER_ID);
+            provider.put("custom", false);
+            provider.put("name", TRIAL_PROVIDER_NAME);
+            provider.put("initials", "HKL");
+            provider.put("desc", "1 个模型 · openai-chat");
+            provider.put("protocol", "openai-chat");
+            provider.put("protocols", new JSONArray().put("openai-chat"));
+            provider.put("baseUrl", TRIAL_BASE_URL);
+            provider.put("baseUrlDefault", TRIAL_BASE_URL);
+            provider.put("baseUrlTemplate", TRIAL_BASE_URL);
+            provider.put("baseUrlCustomized", false);
+            provider.put("status", "ready");
+            provider.put("keyMasked", maskKey(TRIAL_API_KEY));
+            provider.put("keySource", "stored");
+            provider.put("secret", TRIAL_API_KEY);
+            provider.put("enabled", true);
+            provider.put("latency", JSONObject.NULL);
+            provider.put("lastTest", "尚未测试");
+            provider.put("errorMessage", "");
+            provider.put("local", false);
+            provider.put("authNone", false);
+            provider.put("optionalKey", false);
+            provider.put("models", new JSONArray().put(model));
+            provider.put("env", new JSONArray().put("HKL_API_KEY"));
+            provider.put("envValues", new JSONObject());
+            provider.put("extraSettings", JSONObject.NULL);
+            provider.put("pkg", "@opencode/ai/providers/openai-compatible");
+            provider.put("runtime", "compat");
+            provider.put("discovery", TRIAL_PROVIDER_ID);
+            provider.put("keyHeader", JSONObject.NULL);
+            provider.put("placeholder", "");
+            provider.put("requiresBaseUrl", false);
+            provider.put("docsUrl", "");
+            provider.put("plugin", JSONObject.NULL);
+            provider.put("reasoningEffort", "");
+            provider.put("timeout", 300);
+            provider.put("retries", 3);
+            provider.put("_activeModelId", TRIAL_MODEL_ID);
+
+            JSONObject state = new JSONObject();
+            state.put("v", 1);
+            state.put("theme", "light");
+            state.put("expandedProviderId", TRIAL_PROVIDER_ID);
+            state.put("selectedTab", "models");
+            state.put("providers", new JSONArray().put(provider));
+            return state;
+        } catch (Throwable ignored) {
             return null;
         }
-        return legacyConfig(context);
+    }
+
+    static JSONObject stateOrDefault(Context context) {
+        JSONObject saved = loadState(context);
+        return saved != null ? saved : trialState();
+    }
+
+    private static String maskKey(String key) {
+        if (key == null) return "";
+        String value = key.trim();
+        if (value.length() <= 7) return value;
+        return value.substring(0, 3) + "…" + value.substring(value.length() - 4);
     }
 
     private static Config legacyConfig(Context context) {

@@ -211,7 +211,7 @@ final class ProviderServer {
             }
             if ("/api/state".equals(path)) {
                 JSONObject outJson = new JSONObject();
-                JSONObject state = ProviderStore.loadState(context);
+                JSONObject state = ProviderStore.stateOrDefault(context);
                 outJson.put("ok", true);
                 outJson.put("state", state == null ? JSONObject.NULL : state);
                 writeJson(out, 200, outJson);
@@ -385,7 +385,7 @@ final class ProviderServer {
 
     private void serveIndex(OutputStream out, boolean headOnly) throws IOException {
         String html = readAssetText("provider/index.html");
-        JSONObject saved = ProviderStore.loadState(context);
+        JSONObject saved = ProviderStore.stateOrDefault(context);
         JSONObject legacy = saved == null ? ProviderStore.legacyAi(context) : null;
         String stateJson = saved == null ? "null" : escapeScriptJson(saved.toString());
         String legacyJson = legacy == null ? "null" : escapeScriptJson(legacy.toString());
