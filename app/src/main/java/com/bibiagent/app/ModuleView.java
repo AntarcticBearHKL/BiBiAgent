@@ -5,6 +5,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -99,6 +100,7 @@ final class ModuleView extends FrameLayout {
         this.initialTitle = title;
         this.listener = listener;
         this.embedded = embedded;
+        final boolean favoritesStyle = type == Type.FAVORITES;
         setBackgroundColor(NativeTheme.background(context));
         setClickable(true);
         LinearLayout linearLayout = new LinearLayout(context);
@@ -106,7 +108,7 @@ final class ModuleView extends FrameLayout {
         linearLayout.setOrientation(1);
         linearLayout.setBackground(NativeTheme.glassHeader(context));
         linearLayout.setPadding(NativeTheme.dp(context, 8.0f), embedded ? NativeTheme.dp(context, 8.0f) : TopBlur.insetTop(this) + NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 8.0f), 0);
-        addView(linearLayout, new FrameLayout.LayoutParams(-1, -2));
+        if (!favoritesStyle) addView(linearLayout, new FrameLayout.LayoutParams(-1, -2));
         LinearLayout titleRow = new LinearLayout(context);
         titleRow.setOrientation(0);
         titleRow.setGravity(16);
@@ -207,18 +209,27 @@ final class ModuleView extends FrameLayout {
         listParams.topMargin = 0;
         this.list.setClipToPadding(false);
         int historySide = isHistoryStyle() ? NativeTheme.dp(context, 10.0f) : 0;
-        int historyBottom = NativeTheme.dp(context, 108.0f);
-        this.list.setPadding(historySide, headerHeight, historySide, historyBottom);
+        int titleInset = favoritesStyle ? TopBlur.insetTop(this) : headerHeight;
+        int contentBottom = favoritesStyle
+            ? NativeTheme.dp(context, 112.0f) + navigationBar()
+            : NativeTheme.dp(context, 108.0f);
+        this.list.setPadding(historySide, titleInset, historySide, contentBottom);
         FrameLayout contentHost = new FrameLayout(context);
         contentHost.setBackgroundColor(NativeTheme.background(context));
         contentHost.addView(this.list, listParams);
         addView(contentHost, new FrameLayout.LayoutParams(-1, -1));
+        int blurHeight = favoritesStyle
+            ? TopBlur.insetTop(this) + NativeTheme.dp(context, 14.0f)
+            : headerHeight;
         FrostedBackdropView headerBlur = new FrostedBackdropView(context);
         headerBlur.setSource(contentHost);
-        FrameLayout.LayoutParams headerBlurParams = new FrameLayout.LayoutParams(-1, headerHeight);
-        headerBlurParams.gravity = 48;
+        FrameLayout.LayoutParams headerBlurParams = new FrameLayout.LayoutParams(-1, blurHeight);
+        headerBlurParams.gravity = Gravity.TOP;
         addView(headerBlur, headerBlurParams);
-        if (!embedded) {
+        if (favoritesStyle) {
+            // Same status-bar frosted fade as the home video feed, with no title bar.
+            TopBlur.install(this, headerBlur, 14);
+        } else if (!embedded) {
             TopBlur.install(this, headerBlur, (this.filterLabels.length > 0 ? 40 : 0) + 58);
         } else {
             headerBlur.setFadeBottom(true);
@@ -227,7 +238,7 @@ final class ModuleView extends FrameLayout {
             headerBlur.setTint(NativeTheme.glassBarColor(context));
             headerBlur.setFadeStops(0.0f, 1.0f);
         }
-        linearLayout.bringToFront();
+        if (!favoritesStyle) linearLayout.bringToFront();
         this.status = new TextView(context);
         this.status.setTextColor(NativeTheme.secondary(context));
         this.status.setTextSize(2, 11.0f);
@@ -281,6 +292,11 @@ final class ModuleView extends FrameLayout {
     private int statusBar() {
         int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
         return id > 0 ? getResources().getDimensionPixelSize(id) : NativeTheme.dp(this.context, 24.0f);
+    }
+
+    private int navigationBar() {
+        int id = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
     }
 
     private void buildFilters() {

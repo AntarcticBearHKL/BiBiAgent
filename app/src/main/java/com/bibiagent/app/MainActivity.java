@@ -308,6 +308,19 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         FrameLayout.LayoutParams tabParams = new FrameLayout.LayoutParams(-1, -1);
         this.root.addView(this.tabBar, tabParams);
         this.tabBar.setBackdropSource(this.content);
+        this.tabBar.setFavoritesSource(new ChatDrawerOverlay.FavoritesSource() {
+            @Override // com.bibiagent.app.ChatDrawerOverlay.FavoritesSource
+            public JSONObject loadFavoritesPage(int page) {
+                return MainActivity.this.extras == null ? null : MainActivity.this.extras.favorites(page);
+            }
+
+            @Override // com.bibiagent.app.ChatDrawerOverlay.FavoritesSource
+            public void openFavorite(ModuleItem item, View source) {
+                if (item != null) {
+                    MainActivity.this.lambda$showTab$7(item.toVideo(), source);
+                }
+            }
+        });
         this.settingsButton = new ImageButton(this);
         this.settingsButton.setImageResource(android.R.drawable.ic_menu_manage);
         this.settingsButton.setColorFilter(NativeTheme.foreground(this));
@@ -632,6 +645,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             } else {
                 maybeShowHomeGuide();
             }
+        }
+        if (index == 3 && this.fourthView instanceof SettingsHomeView && this.tabBar != null) {
+            this.tabBar.setExpanded(false, true);
         }
     }
 
@@ -2225,6 +2241,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             openHomeModule("settings", "设置", R.drawable.ic_nav_settings, new SettingsHomeView(this, this));
         } else {
             showTab(3);
+        }
+        if (this.tabBar != null) {
+            this.tabBar.setExpanded(false, true);
         }
     }
 

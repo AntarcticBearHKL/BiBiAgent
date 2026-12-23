@@ -397,6 +397,14 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         if (notify && onSelect != null) onSelect.select(id);
     }
 
+    @Override
+    protected int peekUpTargetMode() {
+        if (!this.playerPeekActive && hasFavoritesSource() && "favorites".equals(this.selectedId)) {
+            return MODE_FAVORITES;
+        }
+        return super.peekUpTargetMode();
+    }
+
     void previewExpansion(float value) {
         if (value <= 0.01f) {
             if (isPeekDragPreviewActive()) cancelPeekDragPreview();
@@ -416,7 +424,10 @@ final class GlassTabBarView extends ChatDrawerOverlay {
                 openPeekDragPreview();
                 return;
             }
-            if (getMode() != MODE_HISTORY && getMode() != MODE_CHAT && getMode() != MODE_VIDEO) openHistory();
+            if (getMode() != MODE_HISTORY && getMode() != MODE_CHAT && getMode() != MODE_VIDEO
+                && getMode() != MODE_FAVORITES) {
+                openHistory();
+            }
         } else {
             if (isPeekDragPreviewActive()) cancelPeekDragPreview();
             if (isExpanded()) closeDrawer();

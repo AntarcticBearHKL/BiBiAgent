@@ -69,6 +69,14 @@ class ChatDrawerOverlay extends FrameLayout {
     static final int MODE_CHAT = 2;
     static final int MODE_ASK = 3;
     static final int MODE_VIDEO = 4;
+    static final int MODE_FAVORITES = 5;
+
+    interface FavoritesSource {
+        /** Called on a background thread. */
+        JSONObject loadFavoritesPage(int page);
+        /** Called on the main thread when a favorite video row is tapped. */
+        void openFavorite(ModuleItem item, View source);
+    }
 
     interface Host {
         void onDrawerModeChanged(int mode);
@@ -123,6 +131,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private final LinearLayout historyPanel;
     private final LinearLayout chatPanel;
     private final LinearLayout askPanel;
+    private final FrameLayout favoritesPanel;
     private VideoAiPanel videoPanel;
     private View historyHeader;
     private View chatHeader;
@@ -169,6 +178,25 @@ class ChatDrawerOverlay extends FrameLayout {
             if (mode == MODE_HISTORY) refreshHistory(false);
         }
     };
+
+    // favorites drawer
+    private FavoritesSource favoritesSource;
+    private RecyclerView favoritesList;
+    private ModuleAdapter favoritesAdapter;
+    private TextView favoritesStatus;
+    private boolean favoritesLoading;
+    private boolean favoritesLoaded;
+    private boolean favoritesHasMore;
+    private int favoritesPage = 1;
+    private int favoritesGeneration;
+    private final ExecutorService favoritesPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "bibiagent-favorites-drawer");
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
 
     // chat
     private TextView chatTitle;
@@ -336,6 +364,10 @@ class ChatDrawerOverlay extends FrameLayout {
         this.chatPanel = buildChatPanel();
         this.chatPanel.setVisibility(GONE);
         this.panelHost.addView(this.chatPanel, new FrameLayout.LayoutParams(-1, -1));
+
+        this.favoritesPanel = buildFavoritesPanel();
+        this.favoritesPanel.setVisibility(GONE);
+        this.panelHost.addView(this.favoritesPanel, new FrameLayout.LayoutParams(-1, -1));
 
         // ask panel
         this.askPanel = new LinearLayout(context);
@@ -575,6 +607,14 @@ class ChatDrawerOverlay extends FrameLayout {
 
     void setHost(Host value) {
         this.host = value;
+    }
+
+    void setFavoritesSource(FavoritesSource value) {
+        this.favoritesSource = value;
+    }
+
+    protected boolean hasFavoritesSource() {
+        return this.favoritesSource != null;
     }
 
     void setPeekView(View view) {
@@ -840,7 +880,8 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     boolean isExpanded() {
-        return mode == MODE_HISTORY || mode == MODE_CHAT || mode == MODE_ASK || mode == MODE_VIDEO;
+        return mode == MODE_HISTORY || mode == MODE_CHAT || mode == MODE_ASK || mode == MODE_VIDEO
+            || mode == MODE_FAVORITES;
     }
 
     boolean isCollapsedPeek() {
@@ -975,6 +1016,153 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     void onHistoryShortcutSelected(String id) {
+    }
+
+    /** Drawer panel shown while the home shell is on the Favorites page. */
+    private FrameLayout buildFavoritesPanel() {
+        FrameLayout panel = new FrameLayout(context);
+        this.favoritesList = new RecyclerView(context);
+        this.favoritesList.setLayoutManager(new LinearLayoutManager(context));
+        this.favoritesList.setItemAnimator(null);
+        this.favoritesList.setVerticalScrollBarEnabled(false);
+        this.favoritesList.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        this.favoritesList.setClipToPadding(false);
+        this.favoritesList.setPadding(dp(8), dp(6), dp(8), dp(12));
+        this.favoritesAdapter = new ModuleAdapter(context, dp(2), false, new ModuleAdapter.OnClick() {
+            @Override
+            public void onClick(ModuleItem item, View view) {
+                if (item == null || favoritesSource == null) return;
+                FavoritesSource source = favoritesSource;
+                closeDrawer();
+                source.openFavorite(item, view);
+            }
+        });
+        this.favoritesList.setAdapter(this.favoritesAdapter);
+        this.favoritesList.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
+                if (dy <= 0 || favoritesLoading || !favoritesHasMore) return;
+                LinearLayoutManager lm = (LinearLayoutManager) favoritesList.getLayoutManager();
+                if (lm == null) return;
+                int last = lm.findLastVisibleItemPosition();
+                if (favoritesAdapter.itemCount() > 0 && last >= favoritesAdapter.itemCount() - 4) {
+                    scheduleFavoritesPage();
+                }
+            }
+        });
+        panel.addView(this.favoritesList, new FrameLayout.LayoutParams(-1, -1));
+        this.favoritesStatus = new TextView(context);
+        this.favoritesStatus.setTextColor(NativeTheme.secondary(context));
+        this.favoritesStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        this.favoritesStatus.setGravity(Gravity.CENTER);
+        this.favoritesStatus.setPadding(dp(24), dp(24), dp(24), dp(24));
+        this.favoritesStatus.setVisibility(GONE);
+        panel.addView(this.favoritesStatus, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        return panel;
+    }
+
+    private void prepareFavoritesOpen(boolean force) {
+        if (favoritesSource == null) {
+            if (favoritesStatus != null) {
+                favoritesStatus.setText("收藏夹不可用");
+                favoritesStatus.setVisibility(VISIBLE);
+            }
+            return;
+        }
+        if (force || (!favoritesLoaded && !favoritesLoading)) {
+            loadFavoritesPage(1, true);
+        } else if (favoritesAdapter.itemCount() == 0 && !favoritesLoading && favoritesStatus != null) {
+            favoritesStatus.setVisibility(VISIBLE);
+        }
+    }
+
+    private void loadFavoritesPage(final int page, final boolean reset) {
+        if (favoritesSource == null) return;
+        final FavoritesSource source = favoritesSource;
+        final int generation;
+        if (reset) {
+            generation = ++favoritesGeneration;
+            favoritesLoading = false;
+            favoritesLoaded = false;
+            favoritesHasMore = false;
+            favoritesPage = 1;
+            if (favoritesAdapter.itemCount() == 0 && favoritesStatus != null) {
+                favoritesStatus.setText("正在加载收藏夹…");
+                favoritesStatus.setVisibility(VISIBLE);
+            }
+        } else {
+            generation = favoritesGeneration;
+        }
+        if (favoritesLoading) return;
+        favoritesLoading = true;
+        final int requestPage = page;
+        favoritesPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                JSONObject value = null;
+                String failure = "";
+                try {
+                    value = source.loadFavoritesPage(requestPage);
+                } catch (Throwable error) {
+                    failure = AgentEngine.messageOf(error);
+                }
+                final JSONObject result = value;
+                final String errorText = failure;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (killed || generation != favoritesGeneration) return;
+                        favoritesLoading = false;
+                        if (result == null || !result.optBoolean("ok", false)) {
+                            String message = result != null ? result.optString("error", "") : "";
+                            if (message == null || message.isEmpty()) {
+                                message = errorText == null || errorText.isEmpty() ? "收藏夹加载失败" : errorText;
+                            }
+                            if (favoritesAdapter.itemCount() == 0 && favoritesStatus != null) {
+                                favoritesStatus.setText(message);
+                                favoritesStatus.setVisibility(VISIBLE);
+                            }
+                            return;
+                        }
+                        ArrayList<ModuleItem> rows = new ArrayList<>();
+                        JSONArray items = result.optJSONArray("items");
+                        if (items != null) {
+                            for (int i = 0; i < items.length(); i += 1) {
+                                JSONObject row = items.optJSONObject(i);
+                                if (row != null) rows.add(ModuleItem.fromVideo(row));
+                            }
+                        }
+                        if (reset) {
+                            favoritesAdapter.setItems(rows);
+                            favoritesList.scrollToPosition(0);
+                        } else {
+                            favoritesAdapter.append(rows);
+                        }
+                        favoritesPage = requestPage;
+                        favoritesLoaded = true;
+                        favoritesHasMore = result.optBoolean("hasMore", false) && !rows.isEmpty();
+                        if (favoritesAdapter.itemCount() == 0) {
+                            if (favoritesStatus != null) {
+                                favoritesStatus.setText(result.optString("note", "收藏夹为空"));
+                                favoritesStatus.setVisibility(VISIBLE);
+                            }
+                        } else if (favoritesStatus != null) {
+                            favoritesStatus.setVisibility(GONE);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void scheduleFavoritesPage() {
+        if (favoritesLoading || !favoritesHasMore || favoritesSource == null || !favoritesLoaded) return;
+        loadFavoritesPage(favoritesPage + 1, false);
+    }
+
+    private void openFavoritesDrawer() {
+        prepareFavoritesOpen(true);
+        setMode(MODE_FAVORITES, true);
     }
 
     private LinearLayout buildChatPanel() {
@@ -1328,7 +1516,7 @@ class ChatDrawerOverlay extends FrameLayout {
         finishPeekDragPreview(false, 1000f);
     }
 
-    private int peekUpTargetMode() {
+    protected int peekUpTargetMode() {
         if (host != null) {
             String current = host.currentVideoBvid();
             if (current != null && !current.trim().isEmpty() && videoPanel != null) {
@@ -1350,9 +1538,11 @@ class ChatDrawerOverlay extends FrameLayout {
     /** Prepare an interactive upward drag preview from the collapsed peek. */
     private void beginPeekDragPreview() {
         if (peekDragPreview) return;
-        if (engine == null) engine = lazyEngine();
-        if (engine == null) return;
         int target = peekUpTargetMode();
+        if (target != MODE_FAVORITES) {
+            if (engine == null) engine = lazyEngine();
+            if (engine == null) return;
+        }
         if (target == MODE_VIDEO) {
             String bvid = host == null ? "" : host.currentVideoBvid().trim();
             if (bvid.isEmpty() || videoPanel == null) {
@@ -1364,6 +1554,8 @@ class ChatDrawerOverlay extends FrameLayout {
         if (target == MODE_HISTORY) {
             prepareHistoryOpen();
             refreshHistory(false);
+        } else if (target == MODE_FAVORITES) {
+            prepareFavoritesOpen(false);
         }
         int base = Math.max(1, peekHeight());
         int max = Math.max(base, targetHeightFor(target));
@@ -1377,6 +1569,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (chatPanel != null) chatPanel.setVisibility(targetView == chatPanel ? VISIBLE : GONE);
         if (askPanel != null) askPanel.setVisibility(targetView == askPanel ? VISIBLE : GONE);
         if (videoPanel != null) videoPanel.setVisibility(targetView == videoPanel ? VISIBLE : GONE);
+        if (favoritesPanel != null) favoritesPanel.setVisibility(targetView == favoritesPanel ? VISIBLE : GONE);
         if (panelHost != null) {
             panelHost.setVisibility(VISIBLE);
             panelHost.setAlpha(1f);
@@ -1466,6 +1659,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (chatPanel != null) chatPanel.setVisibility(targetView == chatPanel ? VISIBLE : GONE);
         if (askPanel != null) askPanel.setVisibility(targetView == askPanel ? VISIBLE : GONE);
         if (videoPanel != null) videoPanel.setVisibility(targetView == videoPanel ? VISIBLE : GONE);
+        if (favoritesPanel != null) favoritesPanel.setVisibility(targetView == favoritesPanel ? VISIBLE : GONE);
         if (panelHost != null) {
             panelHost.setVisibility(VISIBLE);
             panelHost.setAlpha(1f);
@@ -1647,15 +1841,20 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     void openHistory() {
-        if (engine == null) engine = lazyEngine();
-        if (engine == null) return;
-        if (host != null) {
+        int target = peekUpTargetMode();
+        if (target == MODE_FAVORITES) {
+            openFavoritesDrawer();
+            return;
+        }
+        if (target == MODE_VIDEO && host != null) {
             String current = host.currentVideoBvid();
             if (current != null && !current.trim().isEmpty()) {
                 openVideo(current.trim(), host.currentVideoTitle(), host.currentVideoCover(), -1);
                 return;
             }
         }
+        if (engine == null) engine = lazyEngine();
+        if (engine == null) return;
         prepareHistoryOpen();
         setMode(MODE_HISTORY, true);
     }
@@ -1768,11 +1967,13 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private boolean isExpandedMode(int value) {
-        return value == MODE_HISTORY || value == MODE_CHAT || value == MODE_ASK || value == MODE_VIDEO;
+        return value == MODE_HISTORY || value == MODE_CHAT || value == MODE_ASK || value == MODE_VIDEO
+            || value == MODE_FAVORITES;
     }
 
     private int targetHeightFor(int value) {
         if (value == MODE_HISTORY) return historyHeight();
+        if (value == MODE_FAVORITES) return historyHeight();
         if (value == MODE_CHAT) return chatHeight();
         if (value == MODE_ASK) return askHeight();
         if (value == MODE_VIDEO) return videoHeight();
@@ -1798,6 +1999,7 @@ class ChatDrawerOverlay extends FrameLayout {
         chatPanel.setVisibility(value == MODE_CHAT ? VISIBLE : GONE);
         askPanel.setVisibility(value == MODE_ASK ? VISIBLE : GONE);
         if (videoPanel != null) videoPanel.setVisibility(value == MODE_VIDEO ? VISIBLE : GONE);
+        favoritesPanel.setVisibility(value == MODE_FAVORITES ? VISIBLE : GONE);
         if (panelHost != null) {
             panelHost.setVisibility(isExpandedMode(value) ? VISIBLE : GONE);
             panelHost.setAlpha(1f);
@@ -1810,6 +2012,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (value == MODE_CHAT) return chatPanel;
         if (value == MODE_ASK) return askPanel;
         if (value == MODE_VIDEO) return videoPanel;
+        if (value == MODE_FAVORITES) return favoritesPanel;
         return null;
     }
 
@@ -1820,6 +2023,8 @@ class ChatDrawerOverlay extends FrameLayout {
         chatPanel.setTranslationY(0f);
         askPanel.setAlpha(1f);
         askPanel.setTranslationY(0f);
+        favoritesPanel.setAlpha(1f);
+        favoritesPanel.setTranslationY(0f);
         if (videoPanel != null) {
             videoPanel.setAlpha(1f);
             videoPanel.setTranslationY(0f);
@@ -1872,6 +2077,7 @@ class ChatDrawerOverlay extends FrameLayout {
         chatPanel.setVisibility(chatPanel == next || chatPanel == old ? VISIBLE : GONE);
         askPanel.setVisibility(askPanel == next || askPanel == old ? VISIBLE : GONE);
         if (videoPanel != null) videoPanel.setVisibility(videoPanel == next || videoPanel == old ? VISIBLE : GONE);
+        favoritesPanel.setVisibility(favoritesPanel == next || favoritesPanel == old ? VISIBLE : GONE);
         if (panelHost != null) {
             panelHost.setVisibility(VISIBLE);
             panelHost.setAlpha(1f);
@@ -2233,6 +2439,9 @@ class ChatDrawerOverlay extends FrameLayout {
             main.removeCallbacks(historyRefreshRunnable);
             refreshHistory(false);
         }
+        if (nextMode == MODE_FAVORITES) {
+            prepareFavoritesOpen(false);
+        }
         if (nextMode == MODE_CHAT) {
             if (resetChatPanel) resetChatPanelForOpen();
             main.removeCallbacks(pollRunnable);
@@ -2303,6 +2512,7 @@ class ChatDrawerOverlay extends FrameLayout {
             if (mode == MODE_COLLAPSED || mode == MODE_HIDDEN) {
                 applySheetHeight(mode == MODE_HIDDEN ? 0 : peekHeight());
             } else if (mode == MODE_HISTORY) applySheetHeight(historyHeight());
+            else if (mode == MODE_FAVORITES) applySheetHeight(historyHeight());
             else if (mode == MODE_CHAT) applySheetHeight(chatHeight());
             else if (mode == MODE_ASK) applySheetHeight(askHeight());
             else if (mode == MODE_VIDEO) applySheetHeight(videoHeight());
@@ -3735,6 +3945,7 @@ class ChatDrawerOverlay extends FrameLayout {
             this.historyTabAnimator = null;
         }
         if (this.videoPanel != null) this.videoPanel.destroy();
+        this.favoritesPool.shutdownNow();
         setBlurPausedForDrawer(false);
         pollPool.shutdownNow();
         actionPool.shutdownNow();
@@ -3798,7 +4009,7 @@ class ChatDrawerOverlay extends FrameLayout {
             downAt = SystemClock.uptimeMillis();
             dragging = false;
             dragMode = DRAG_NONE;
-            downInTitlebar = isExpandedMode(mode) && ev.getY() <= titlebarBottom();
+            downInTitlebar = isExpandedMode(mode) && mode != MODE_FAVORITES && ev.getY() <= titlebarBottom();
             downCanDismiss = isExpandedMode(mode)
                 && (downInTitlebar || !pointCanScrollUp(sheet, ev.getX(), ev.getY()));
         }
