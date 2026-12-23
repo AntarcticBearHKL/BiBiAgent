@@ -49,6 +49,8 @@ final class MemberView {
         LinearLayout linearLayout = new LinearLayout(context);
         linearLayout.setOrientation(1);
         linearLayout.setBackground(NativeTheme.rounded(NativeTheme.background(context), NativeTheme.dp(context, 18.0f)));
+        linearLayout.setClipChildren(true);
+        linearLayout.setClipToOutline(true);
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(0);
         header.setGravity(16);

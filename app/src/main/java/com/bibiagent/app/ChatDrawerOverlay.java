@@ -305,6 +305,7 @@ class ChatDrawerOverlay extends FrameLayout {
         this.sheet.setElevation(0f);
         this.sheet.setClipChildren(true);
         this.sheet.setClipToPadding(true);
+        this.sheet.setClipToOutline(true);
         addView(this.sheet, new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 62.0f), Gravity.BOTTOM));
 
         FrameLayout gripWrap = new FrameLayout(context);

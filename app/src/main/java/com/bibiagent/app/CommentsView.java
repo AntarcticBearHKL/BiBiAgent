@@ -74,7 +74,9 @@ final class CommentsView {
         }
         LinearLayout linearLayout = new LinearLayout(context);
         linearLayout.setOrientation(1);
-        linearLayout.setBackground(NativeTheme.rounded(NativeTheme.background(context), NativeTheme.dp(context, 18.0f)));
+        linearLayout.setBackground(NativeTheme.rounded(NativeTheme.background(context), NativeTheme.dp(context, 24.0f)));
+        linearLayout.setClipChildren(true);
+        linearLayout.setClipToOutline(true);
         linearLayout.setPadding(0, 0, 0, 0);
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(0);

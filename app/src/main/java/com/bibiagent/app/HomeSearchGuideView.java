@@ -93,6 +93,8 @@ final class HomeSearchGuideView extends FrameLayout {
         sheet.setPadding(dp(18), dp(18), dp(18), dp(18));
         sheet.setBackground(roundedCard(dp(24)));
         sheet.setElevation(dp(14));
+        sheet.setClipChildren(true);
+        sheet.setClipToOutline(true);
         LinearLayout.LayoutParams sheetParams = new LinearLayout.LayoutParams(-1, -2);
         sheetParams.leftMargin = dp(14);
         sheetParams.rightMargin = dp(14);

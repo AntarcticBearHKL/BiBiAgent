@@ -1349,11 +1349,13 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         linearLayout.setPadding(dp(12.0f), dp(12.0f), dp(12.0f), dp(12.0f) + navigationBar());
         GradientDrawable background = new GradientDrawable();
         background.setColor(NativeTheme.isDark(this.context) ? -15461354 : -526342);
-        float radius = dp(8.0f);
+        float radius = dp(24.0f);
         int i3 = 0;
         int i4 = 2;
         background.setCornerRadii(new float[]{radius, radius, radius, radius, 0.0f, 0.0f, 0.0f, 0.0f});
         linearLayout.setBackground(background);
+        linearLayout.setClipChildren(true);
+        linearLayout.setClipToOutline(true);
         final boolean[] closed = {false};
         final Runnable close = new Runnable() {
         final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda14

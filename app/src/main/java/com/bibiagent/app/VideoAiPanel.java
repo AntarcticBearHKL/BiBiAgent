@@ -176,13 +176,13 @@ final class VideoAiPanel extends LinearLayout {
         this.context = context;
         this.callbacks = callbacks;
         setOrientation(VERTICAL);
-        setBackgroundColor(NativeTheme.card(context));
+        setBackgroundColor(0);
         setClickable(true);
 
         // ----- header + tabs (also the drag-to-dismiss titlebar)
         this.topBar = new LinearLayout(context);
         this.topBar.setOrientation(VERTICAL);
-        this.topBar.setBackgroundColor(NativeTheme.card(context));
+        this.topBar.setBackgroundColor(0);
 
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(HORIZONTAL);

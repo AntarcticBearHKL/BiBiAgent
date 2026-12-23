@@ -112,9 +112,11 @@ final class FavoriteFolderDrawer {
         sheet.setPadding(dp(12.0f), dp(12.0f), dp(12.0f), dp(12.0f) + navigationBar());
         GradientDrawable background = new GradientDrawable();
         background.setColor(NativeTheme.isDark(this.context) ? -15461354 : -526342);
-        float radius = dp(8.0f);
+        float radius = dp(24.0f);
         background.setCornerRadii(new float[]{radius, radius, radius, radius, 0.0f, 0.0f, 0.0f, 0.0f});
         sheet.setBackground(background);
+        sheet.setClipChildren(true);
+        sheet.setClipToOutline(true);
         sheet.addView(this.scroll, new LinearLayout.LayoutParams(-1, -2));
         Context context = this.context;
         ScrollView scrollView = this.scroll;

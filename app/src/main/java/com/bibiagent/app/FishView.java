@@ -499,6 +499,7 @@ final class FishView extends FrameLayout {
         drawerSheet.setElevation(0f);
         drawerSheet.setClipChildren(true);
         drawerSheet.setClipToPadding(true);
+        drawerSheet.setClipToOutline(true);
         FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, drawerExpandedHeight());
         sheetParams.gravity = Gravity.BOTTOM;
         addView(drawerSheet, sheetParams);
@@ -558,7 +559,7 @@ final class FishView extends FrameLayout {
 
         this.drawerComposerSlot = new DrawerComposerSlot(context);
         drawerComposerSlot.setPadding(dp(14), dp(2), dp(14), dp(14) + navBarHeight);
-        drawerComposerSlot.setBackgroundColor(NativeTheme.card(context));
+        drawerComposerSlot.setBackgroundColor(0);
         drawerBody.addView(drawerComposerSlot, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         drawerSheet.addView(drawerBody, new LinearLayout.LayoutParams(-1, 0, 1f));
 
