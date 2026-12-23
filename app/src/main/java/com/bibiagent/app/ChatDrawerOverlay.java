@@ -687,6 +687,9 @@ class ChatDrawerOverlay extends FrameLayout {
 
             @Override
             public void onSeekRequested(String bvid, double seconds) {
+                if (context instanceof MainActivity && ((MainActivity) context).seekVideoFromDrawer(bvid, seconds)) {
+                    return;
+                }
                 if (host != null) host.seekVideo(bvid, seconds);
             }
 

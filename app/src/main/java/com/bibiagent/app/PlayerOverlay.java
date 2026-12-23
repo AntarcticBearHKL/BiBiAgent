@@ -1201,16 +1201,7 @@ final class PlayerOverlay extends FrameLayout {
 
             @Override
             public void seekVideo(String bvid, double seconds) {
-                if (PlayerOverlay.this.item == null || PlayerOverlay.this.item.bvid == null || bvid == null
-                    || !bvid.equals(PlayerOverlay.this.item.bvid)) {
-                    return;
-                }
-                long target = Math.max(0L, Math.round(seconds * 1000.0));
-                if (PlayerOverlay.this.durationMs > 0 && target > PlayerOverlay.this.durationMs) {
-                    target = PlayerOverlay.this.durationMs;
-                }
-                PlayerOverlay.this.engine.seekTo(target);
-                PlayerOverlay.this.danmaku.seekTo(target);
+                PlayerOverlay.this.seekFromTimeline(bvid, seconds);
             }
 
             @Override
@@ -1362,6 +1353,28 @@ final class PlayerOverlay extends FrameLayout {
                 this.recycleArStartFrame();
                 this.arGestureActive = false;
             }
+        }
+    }
+
+    /** Jump to a timeline chapter start and make sure playback is running. */
+    void seekFromTimeline(String bvid, double seconds) {
+        if (this.item == null || this.item.bvid == null || bvid == null
+            || !bvid.equals(this.item.bvid)) {
+            return;
+        }
+        long target = Math.max(0L, Math.round(seconds * 1000.0));
+        if (this.durationMs > 0 && target > this.durationMs) {
+            target = this.durationMs;
+        }
+        this.engine.seekTo(target);
+        this.danmaku.seekTo(target);
+        if (this.durationMs > 0) {
+            this.wheel.setProgress(target, this.durationMs);
+            this.grid.setProgress(target, this.durationMs);
+        }
+        if (!this.engine.isPlaying()) {
+            this.engine.play();
+            updatePlayState(true);
         }
     }
 

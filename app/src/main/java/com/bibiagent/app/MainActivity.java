@@ -1023,6 +1023,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return true;
     }
 
+    /** Route timeline chapter taps straight to the live player when the drawer host is detached. */
+    boolean seekVideoFromDrawer(String bvid, double seconds) {
+        PlayerOverlay ov = this.overlay;
+        if (ov == null) return false;
+        ov.seekFromTimeline(bvid, seconds);
+        return true;
+    }
+
     private void restoreDrawerAfterPlayer(final boolean allowHandback) {
         if (this.tabBar == null) return;
         if (allowHandback) this.tabBar.setHost(this.homeDrawerHost);
