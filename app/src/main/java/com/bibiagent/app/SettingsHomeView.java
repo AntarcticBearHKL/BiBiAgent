@@ -157,6 +157,22 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         }
     }
 
+    @Override // android.view.ViewGroup, android.view.View
+    protected void onDetachedFromWindow() {
+        if (this.drawer != null) {
+            Dialog current = this.drawer;
+            this.drawer = null;
+            try {
+                if (current.isShowing()) {
+                    current.dismiss();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        clearTransitionLayer();
+        super.onDetachedFromWindow();
+    }
+
     private void clearTransitionLayer() {
         ImageView layer = this.transitionLayer;
         if (layer == null) {
@@ -1365,9 +1381,11 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             }
         };
         sideLyingDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-        final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda15
-            @Override // android.content.DialogInterface.OnDismissListener
-            public final void onDismiss(DialogInterface dialogInterface) {
+            @Override
+            public void onDismiss(DialogInterface dialogInterface) {
+                if (SettingsHomeView.this.drawer == sideLyingDialog) {
+                    SettingsHomeView.this.drawer = null;
+                }
                 SettingsHomeView.lambda$showDrawer$24(closed, linearLayout, dialogInterface);
             }
         });
@@ -1414,7 +1432,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             i3 = 0;
             i4 = 2;
         }
-        final DrawerDragRoot drawerRoot = new DrawerDragRoot(this.context, linearLayout, null, close);
+        final DrawerDragRoot drawerRoot = new DrawerDragRoot(this.context, linearLayout, null, new Runnable() {
+            @Override
+            public void run() {
+                sideLyingDialog.dismiss();
+            }
+        });
         drawerRoot.setOnClickListener(new View.OnClickListener() {
             @Override // android.view.View.OnClickListener
             public final void onClick(View view) {
