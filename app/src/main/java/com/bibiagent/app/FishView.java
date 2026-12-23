@@ -126,7 +126,6 @@ final class FishView extends FrameLayout {
     private final FrameLayout emptyComposerSlot;
     private final TextView emptyKeyHint;
     private final LinearLayout drawerSheet;
-    private final View drawerShadow;
     private final FrameLayout drawerComposerSlot;
     private final LinearLayout drawerHistory;
     private final RecyclerView drawerHistoryRecycler;
@@ -481,20 +480,10 @@ final class FishView extends FrameLayout {
         addView(drawerScrim, new FrameLayout.LayoutParams(-1, -1));
         drawerScrim.setVisibility(GONE);
 
-        this.drawerShadow = new View(context);
-        GradientDrawable shadowBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0x00000000, NativeTheme.isDark(context) ? 0x40000000 : 0x240C121C});
-        this.drawerShadow.setBackground(shadowBg);
-        this.drawerShadow.setClickable(false);
-        this.drawerShadow.setVisibility(GONE);
-        FrameLayout.LayoutParams shadowParams = new FrameLayout.LayoutParams(-1, dp(14));
-        shadowParams.gravity = Gravity.BOTTOM;
-        addView(this.drawerShadow, shadowParams);
-
         this.drawerSheet = new LinearLayout(context);
         drawerSheet.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable sheetBg = roundedTop(NativeTheme.card(context), dp(26));
-        sheetBg.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context));
+        GradientDrawable sheetBg = roundedTop(NativeTheme.drawerSheet(context), dp(26));
+        sheetBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.drawerOutline(context));
         drawerSheet.setBackground(sheetBg);
         drawerSheet.setElevation(0f);
         drawerSheet.setClipChildren(true);
@@ -909,12 +898,6 @@ final class FishView extends FrameLayout {
         int collapsedH = drawerCollapsedHeight;
         float ty = (expandedH - collapsedH) * (1f - p);
         drawerSheet.setTranslationY(ty);
-        if (drawerShadow != null) {
-            boolean visible = drawerSheet.getVisibility() == VISIBLE;
-            int vis = visible ? VISIBLE : GONE;
-            if (drawerShadow.getVisibility() != vis) drawerShadow.setVisibility(vis);
-            if (visible) drawerShadow.setTranslationY(ty - expandedH);
-        }
         if (drawerScrim != null) {
             if (p > 0.001f) {
                 if (drawerScrim.getVisibility() != VISIBLE) drawerScrim.setVisibility(VISIBLE);
@@ -953,11 +936,6 @@ final class FishView extends FrameLayout {
         drawerComposerSlot.setAlpha(1f);
         drawerScrim.setAlpha(0f);
         drawerScrim.setVisibility(GONE);
-        if (drawerShadow != null) {
-            boolean visible = drawerSheet.getVisibility() == VISIBLE;
-            drawerShadow.setVisibility(visible ? VISIBLE : GONE);
-            if (visible) drawerShadow.setTranslationY(-drawerCollapsedHeight);
-        }
         setDrawerLayerEnabled(false);
         setDrawerBackdropPaused(false);
     }
@@ -1584,7 +1562,6 @@ final class FishView extends FrameLayout {
             drawerExpandedLayout = false;
             drawerSheet.setVisibility(GONE);
             drawerSheet.setTranslationY(0f);
-            if (drawerShadow != null) drawerShadow.setVisibility(GONE);
             drawerScrim.setVisibility(GONE);
             drawerScrim.setAlpha(0f);
             drawerHistory.setVisibility(GONE);
@@ -1601,7 +1578,6 @@ final class FishView extends FrameLayout {
             emptyScroll.setVisibility(GONE);
             column.setVisibility(VISIBLE);
             drawerSheet.setVisibility(VISIBLE);
-            if (drawerShadow != null) drawerShadow.setVisibility(VISIBLE);
             topBlur.setSource(threadScroll);
             attachComposer(drawerComposerSlot, false);
             if (!chatUiShown) {

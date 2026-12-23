@@ -130,7 +130,6 @@ class ChatDrawerOverlay extends FrameLayout {
     private Host host;
 
     private final View scrim;
-    private final View topShadow;
     private final DrawerSheet sheet;
     private final FrameLayout body;
     private final FrameLayout peekSlot;
@@ -315,7 +314,6 @@ class ChatDrawerOverlay extends FrameLayout {
     private boolean forcedDark = false;
     private GradientDrawable sheetBgDrawable;
     private View gripBarView;
-    private GradientDrawable topShadowGradient;
     private final List<View> hairlines = new ArrayList<>();
     private final List<LinearLayout> shortcutItems = new ArrayList<>();
     private final List<ImageView> shortcutIcons = new ArrayList<>();
@@ -377,10 +375,10 @@ class ChatDrawerOverlay extends FrameLayout {
         this.sheet.setPadding(0, 0, 0, navInset);
         GradientDrawable sheetBg = new GradientDrawable();
         this.sheetBgDrawable = sheetBg;
-        sheetBg.setColor(NativeTheme.card(context, isDark()));
-        float radius = NativeTheme.dp(context, 24.0f);
+        sheetBg.setColor(NativeTheme.drawerSheet(context, isDark()));
+        float radius = NativeTheme.dp(context, 26.0f);
         sheetBg.setCornerRadii(new float[]{radius, radius, radius, radius, 0f, 0f, 0f, 0f});
-        sheetBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.6f)), NativeTheme.hairline(context, isDark()));
+        sheetBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.8f)), NativeTheme.drawerOutline(context, isDark()));
         this.sheet.setBackground(sheetBg);
         this.sheet.setElevation(0f);
         this.sheet.setClipChildren(true);
@@ -394,7 +392,7 @@ class ChatDrawerOverlay extends FrameLayout {
         grip.setBackground(NativeTheme.rounded(isDark() ? 0x40FFFFFF : 0x2E111827, NativeTheme.dp(context, 2.0f)));
         FrameLayout.LayoutParams gripLp = new FrameLayout.LayoutParams(NativeTheme.dp(context, 40.0f), NativeTheme.dp(context, 4.5f), Gravity.CENTER);
         gripWrap.addView(grip, gripLp);
-        this.sheet.addView(gripWrap, new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 22.0f)));
+        this.sheet.addView(gripWrap, new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 28.0f)));
 
         // Peek and expanded panels share one overlay body so the collapsed tab bar
         // can cross-fade in place with the outgoing panel while the sheet resizes.
@@ -633,16 +631,7 @@ class ChatDrawerOverlay extends FrameLayout {
         this.videoPanel.setVisibility(GONE);
         this.panelHost.addView(this.videoPanel, new FrameLayout.LayoutParams(-1, -1));
 
-        this.topShadow = new View(context);
-        GradientDrawable shadow = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0x00000000, isDark() ? 0x40000000 : 0x240C121C});
-        this.topShadowGradient = shadow;
-        this.topShadow.setBackground(shadow);
-        this.topShadow.setClickable(false);
-        addView(this.topShadow, new FrameLayout.LayoutParams(-1, dp(14), Gravity.BOTTOM));
-
         updateSheetHeightInstant(peekHeight());
-        updateShadowForSheet();
     }
 
     // ------------------------------------------------------------------ setup
@@ -3014,16 +3003,7 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private void updateShadowForSheet() {
-        int h = sheetHeight();
-        float translation = sheet.getTranslationY();
-        boolean visible = sheet.getVisibility() == VISIBLE && h > 0 && translation < h - 1f;
-        int vis = visible ? VISIBLE : GONE;
-        if (topShadow.getVisibility() != vis) topShadow.setVisibility(vis);
-        if (visible) {
-            topShadow.setTranslationY(translation - h);
-            float reveal = Math.max(0f, Math.min(1f, 1f - Math.abs(translation) / Math.max(1f, h)));
-            topShadow.setAlpha((mode == MODE_COLLAPSED ? 0.75f : 1f) * Math.max(0.2f, reveal));
-        }
+        // Intentionally no shadow/backdrop behind the drawer; only the rounded sheet surface.
     }
 
     private int rootHeight() {
@@ -3052,7 +3032,7 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private int peekHeightFor(View peek) {
-        int h = NativeTheme.dp(context, 22.0f) + navInset;
+        int h = NativeTheme.dp(context, 28.0f) + navInset;
         if (peek != null) {
             peek.measure(MeasureSpec.makeMeasureSpec(Math.max(1, getWidth() > 0 ? getWidth() : context.getResources().getDisplayMetrics().widthPixels), MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
@@ -3117,14 +3097,11 @@ class ChatDrawerOverlay extends FrameLayout {
     private void applyDrawerTheme() {
         boolean dark = isDark();
         if (sheetBgDrawable != null) {
-            sheetBgDrawable.setColor(NativeTheme.card(context, dark));
-            sheetBgDrawable.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context, dark));
+            sheetBgDrawable.setColor(NativeTheme.drawerSheet(context, dark));
+            sheetBgDrawable.setStroke(Math.max(1, dp(0.8f)), NativeTheme.drawerOutline(context, dark));
         }
         if (gripBarView != null) {
             gripBarView.setBackground(NativeTheme.rounded(dark ? 0x40FFFFFF : 0x2E111827, dp(2)));
-        }
-        if (topShadowGradient != null) {
-            topShadowGradient.setColors(new int[]{0x00000000, dark ? 0x40000000 : 0x240C121C});
         }
         for (int i = 0; i < hairlines.size(); i += 1) {
             hairlines.get(i).setBackgroundColor(NativeTheme.hairline(context, dark));

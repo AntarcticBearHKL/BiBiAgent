@@ -1364,11 +1364,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         linearLayout.setClickable(true);
         linearLayout.setPadding(dp(12.0f), dp(12.0f), dp(12.0f), dp(12.0f) + navigationBar());
         GradientDrawable background = new GradientDrawable();
-        background.setColor(NativeTheme.isDark(this.context) ? -15461354 : -526342);
-        float radius = dp(24.0f);
+        background.setColor(NativeTheme.drawerSheet(this.context));
+        float radius = dp(26.0f);
         int i3 = 0;
         int i4 = 2;
         background.setCornerRadii(new float[]{radius, radius, radius, radius, 0.0f, 0.0f, 0.0f, 0.0f});
+        background.setStroke(Math.max(1, dp(0.8f)), NativeTheme.drawerOutline(this.context));
         linearLayout.setBackground(background);
         linearLayout.setClipChildren(true);
         linearLayout.setClipToOutline(true);
@@ -1455,6 +1456,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         } else {
             window.setBackgroundDrawable(new ColorDrawable(0));
             window.setDimAmount(0.0f);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
             window.setStatusBarColor(0);
             window.setNavigationBarColor(0);

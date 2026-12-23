@@ -292,6 +292,23 @@ final class NativeTheme {
         return dark ? -14935010 : -1;
     }
 
+    /** Slightly tinted drawer surface so rounded top corners stay visible on white pages. */
+    static int drawerSheet(Context context) {
+        return drawerSheet(context, isDark(context));
+    }
+
+    static int drawerSheet(Context context, boolean dark) {
+        return dark ? 0xFF141416 : 0xFFF7F7FA;
+    }
+
+    static int drawerOutline(Context context) {
+        return drawerOutline(context, isDark(context));
+    }
+
+    static int drawerOutline(Context context, boolean dark) {
+        return dark ? 0x2EFFFFFF : 0x20000000;
+    }
+
     static int feedBackground(Context context) {
         if (isDark(context)) {
             return ViewCompat.MEASURED_STATE_MASK;
