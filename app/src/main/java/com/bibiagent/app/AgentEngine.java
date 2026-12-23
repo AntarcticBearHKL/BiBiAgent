@@ -386,6 +386,64 @@ final class AgentEngine {
         }
     }
 
+    /**
+     * Delete conversations whose last update is older than [ttlMs]. Only called
+     * from the idle retention sweep; skips when any AI generation is in flight.
+     */
+    int cleanupExpiredChats(long ttlMs) {
+        if (ttlMs <= 0) return 0;
+        if (sidebar != null && sidebar.hasActiveWork()) return 0;
+        long cutoffSec = (System.currentTimeMillis() - ttlMs) / 1000L;
+        if (cutoffSec <= 0) return 0;
+        final HashSet<String> droppedBvids = new HashSet<>();
+        final int removedCount;
+        synchronized (lock) {
+            if (busy || !chatDetailLoading.isEmpty()) return 0;
+            List<AgentModels.Chat> removed = store.pruneExpired(cutoffSec);
+            if (removed == null || removed.isEmpty()) return 0;
+            HashSet<String> removedIds = new HashSet<>();
+            for (AgentModels.Chat chat : removed) {
+                if (chat == null) continue;
+                if (chat.id != null) removedIds.add(chat.id);
+                String bvid = sidebarBvidForChat(chat);
+                if (bvid.endsWith("-initial")) bvid = bvid.substring(0, bvid.length() - "-initial".length());
+                if (!bvid.isEmpty()) droppedBvids.add(bvid);
+            }
+            removedCount = removed.size();
+            if (current == null || current.id == null || removedIds.contains(current.id)) {
+                AgentModels.Chat next = null;
+                List<AgentModels.Chat> metas = store.chats();
+                for (int i = 0; i < metas.size() && next == null; i += 1) {
+                    AgentModels.Chat meta = metas.get(i);
+                    if (meta == null || meta.id == null) continue;
+                    next = store.getMeta(meta.id);
+                }
+                if (next == null) {
+                    current = newChatObject();
+                    store.setCurrent("");
+                } else {
+                    current = next;
+                    store.setCurrent(next.id);
+                    if (next.detailsLoaded) {
+                        prepareLoadedChat(next);
+                        publishCurrentChatToDb();
+                    } else {
+                        loadChatDetailsAsync(next);
+                    }
+                }
+            }
+        }
+        if (sidebar != null && !droppedBvids.isEmpty()) sidebar.dropCachedVideos(droppedBvids);
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                notifyChanged();
+                notifyChatsChanged();
+            }
+        });
+        return removedCount;
+    }
+
     List<AgentModels.Chat> listChats() {
         return store.chats();
     }

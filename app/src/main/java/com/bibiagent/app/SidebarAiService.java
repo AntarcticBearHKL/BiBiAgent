@@ -2154,6 +2154,30 @@ final class SidebarAiService {
         if (engine != null) engine.focusSidebarChat(entryId);
     }
 
+    /** True while any sidebar analysis, quick-overview or Q&A task is still running. */
+    boolean hasActiveWork() {
+        synchronized (lock) {
+            return !activeAsks.isEmpty() || !enriching.isEmpty() || !pendingSays.isEmpty()
+                || !generations.isEmpty();
+        }
+    }
+
+    /** Drop in-memory bundle caches for conversations removed by retention cleanup. */
+    void dropCachedVideos(Set<String> bvids) {
+        if (bvids == null || bvids.isEmpty()) return;
+        synchronized (lock) {
+            for (String raw : bvids) {
+                String key = raw == null ? "" : raw.trim();
+                if (key.isEmpty()) continue;
+                bundles.remove(key);
+                initialBundles.remove(key);
+                mergedSnapshots.remove(key);
+                publishedRevisions.remove(key);
+                pendingSays.remove(key);
+            }
+        }
+    }
+
     /**
      * Capture the current frame (via the existing range extractor), crop the
      * normalized region the user circled with two fingers, and persist it as a

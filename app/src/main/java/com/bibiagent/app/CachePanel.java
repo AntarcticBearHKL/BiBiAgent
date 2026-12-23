@@ -152,6 +152,11 @@ final class CachePanel {
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(-1, -2);
         noteParams.topMargin = dp(context, 12.0f);
         content.addView(note, noteParams);
+        TextView retentionNote = label(context, "AI 对话记录保留 " + AgentRetention.TTL_LABEL
+            + "，到期后会在下次空闲时自动清理", 10.0f, MUTED);
+        LinearLayout.LayoutParams retentionParams = new LinearLayout.LayoutParams(-1, -2);
+        retentionParams.topMargin = dp(context, 6.0f);
+        content.addView(retentionNote, retentionParams);
 
         ScrollView scroll = new ScrollView(context);
         scroll.setVerticalScrollBarEnabled(false);

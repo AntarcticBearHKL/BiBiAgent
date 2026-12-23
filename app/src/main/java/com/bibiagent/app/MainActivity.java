@@ -94,6 +94,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private FrameLayout root;
     private View portraitCover;
     private Runnable pendingPortraitAction;
+    private static final long RETENTION_IDLE_DELAY_MS = 4000L;
+    private static final long RETENTION_RETRY_DELAY_MS = 2500L;
+    private static final long RETENTION_PERIODIC_MS = 30L * 60L * 1000L;
     private boolean searchVisible;
     private final Handler clipboardHandler = new Handler(Looper.getMainLooper());
     private View clipboardShareOverlay;
@@ -308,6 +311,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             }
 
             @Override
+            public void onDrawerClosed() {
+                MainActivity.this.scheduleAgentRetentionCleanup(1800L);
+            }
+
+            @Override
             public boolean onOpenVideo(VideoItem item) {
                 return MainActivity.this.openVideoFromDrawerCard(item);
             }
@@ -460,6 +468,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.feedReady = true;
         final int generation = this.authGeneration;
         final FrameLayout root = this.root;
+        scheduleAgentRetentionCleanup(RETENTION_IDLE_DELAY_MS);
         root.postDelayed(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
@@ -1424,6 +1433,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         restoreDrawerAfterPlayer(allowHandback);
         refreshPageOrientation();
+        scheduleAgentRetentionCleanup(RETENTION_RETRY_DELAY_MS);
         Log.i("BiBiAgentBack", "closeOverlay end");
     }
 
@@ -3385,7 +3395,52 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.overlay != null && !isInPictureInPictureMode() && isFinishing()) {
             this.overlay.close();
         }
+        if (!isFinishing() && canRunRetentionCleanup()) {
+            AgentRetention.runAsync(getApplicationContext());
+        }
     }
+
+    private boolean canRunRetentionCleanup() {
+        if (this.root == null || isFinishing() || isDestroyed() || this.loginGateView != null) return false;
+        if (!this.feedReady) return false;
+        if (this.overlay != null || this.myView != null || hasModuleOverlay()
+            || this.messagesView != null || this.settingsView != null || this.profileView != null
+            || this.tutorialView != null || this.homeGuide != null
+            || this.searchVisible || (this.feed != null && this.feed.isSearchOpen())
+            || this.playerOpening) {
+            return false;
+        }
+        if (this.tabBar != null && this.tabBar.isExpanded()) return false;
+        if (this.profileDialog != null && this.profileDialog.isShowing()) return false;
+        if (this.pageDialog != null && this.pageDialog.isShowing()) return false;
+        if (this.clipboardShareOverlay != null) return false;
+        AgentEngine engine = AgentEngine.sharedInstance();
+        if (engine != null) {
+            if (engine.isBusy() || engine.isCurrentRunning()) return false;
+            if (engine.sidebar() != null && engine.sidebar().hasActiveWork()) return false;
+        }
+        return true;
+    }
+
+    private void scheduleAgentRetentionCleanup(long delayMs) {
+        if (this.root == null || isFinishing() || isDestroyed()) return;
+        this.root.removeCallbacks(this.retentionCleanupRunnable);
+        if (delayMs <= 0L) {
+            this.root.post(this.retentionCleanupRunnable);
+        } else {
+            this.root.postDelayed(this.retentionCleanupRunnable, delayMs);
+        }
+    }
+
+    private final Runnable retentionCleanupRunnable = new Runnable() {
+        @Override // java.lang.Runnable
+        public void run() {
+            if (isFinishing() || isDestroyed() || MainActivity.this.root == null) return;
+            if (!canRunRetentionCleanup()) return;
+            AgentRetention.runAsync(getApplicationContext());
+            scheduleAgentRetentionCleanup(RETENTION_PERIODIC_MS);
+        }
+    };
 
     @Override // android.app.Activity
     public void onWindowFocusChanged(boolean hasFocus) {
@@ -3422,6 +3477,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (!isInPictureInPictureMode()) {
             refreshPageOrientation();
             runPendingPortraitActionIfReady();
+        }
+        if (this.feedReady) {
+            scheduleAgentRetentionCleanup(RETENTION_RETRY_DELAY_MS);
         }
         this.clipboardCheckPending = true;
         scheduleClipboardShareCheck(320L);
@@ -3963,6 +4021,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // android.app.Activity
     protected void onDestroy() {
+        if (this.root != null) {
+            this.root.removeCallbacks(this.retentionCleanupRunnable);
+        }
         if (this.clipboardHandler != null) {
             this.clipboardHandler.removeCallbacksAndMessages(null);
         }

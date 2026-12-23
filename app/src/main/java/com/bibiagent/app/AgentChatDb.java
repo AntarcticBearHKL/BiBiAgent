@@ -460,6 +460,18 @@ final class AgentChatDb extends SQLiteOpenHelper {
         return found;
     }
 
+    /** Reclaim disk space after retention sweeps when enough free pages accumulated. */
+    synchronized void compactIfNeeded() {
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            long freePages = android.database.DatabaseUtils.longForQuery(db, "PRAGMA freelist_count", null);
+            if (freePages >= 1024L) {
+                db.execSQL("VACUUM");
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     synchronized boolean isEmpty() {
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM chats", null)) {
@@ -475,6 +487,42 @@ final class AgentChatDb extends SQLiteOpenHelper {
         db.delete("chats", "chat_id=?", new String[]{chatId});
         db.delete("chat_steps", "chat_id=?", new String[]{chatId});
         db.delete("chat_deletes", "chat_id=?", new String[]{chatId});
+        clearChatCaches(chatId);
+    }
+
+    /** Batch-delete expired chats in one transaction and persist the new current chat id. */
+    synchronized int deleteChats(java.util.List<String> chatIds, String nextCurrent) {
+        if (chatIds == null || chatIds.isEmpty()) return 0;
+        SQLiteDatabase db = getWritableDatabase();
+        int deleted = 0;
+        db.beginTransaction();
+        try {
+            for (String chatId : chatIds) {
+                if (chatId == null || chatId.isEmpty()) continue;
+                String[] args = new String[]{chatId};
+                deleted += db.delete("chats", "chat_id=?", args);
+                db.delete("chat_steps", "chat_id=?", args);
+                db.delete("chat_deletes", "chat_id=?", args);
+            }
+            ContentValues cv = new ContentValues();
+            cv.put("k", "current");
+            cv.put("v", nextCurrent == null ? "" : nextCurrent);
+            db.insertWithOnConflict("app_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            db.setTransactionSuccessful();
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                db.endTransaction();
+            } catch (Throwable ignored) {
+            }
+        }
+        for (String chatId : chatIds) {
+            if (chatId != null && !chatId.isEmpty()) clearChatCaches(chatId);
+        }
+        return deleted;
+    }
+
+    private void clearChatCaches(String chatId) {
         stepCache.remove(chatId);
         orderCache.remove(chatId);
         revCache.remove(chatId);

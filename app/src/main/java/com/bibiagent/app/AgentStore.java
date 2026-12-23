@@ -14,9 +14,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -427,6 +429,75 @@ final class AgentStore {
         deleteTree(imageDir(id));
         deleteTree(workDir(id));
         if (found != null) found.busy = false;
+    }
+
+    private static String sidebarBvid(AgentModels.Chat chat) {
+        if (chat == null || chat.id == null || !chat.id.startsWith("sidebar-")) return "";
+        String bvid = chat.openedBvid == null ? "" : chat.openedBvid.trim();
+        if (bvid.isEmpty()) {
+            bvid = chat.id.substring("sidebar-".length());
+            if (bvid.endsWith("-initial")) bvid = bvid.substring(0, bvid.length() - "-initial".length());
+        }
+        return bvid;
+    }
+
+    /**
+     * Remove conversations whose last update predates [cutoffSec] and clean their
+     * DB rows, images, workspaces and sidebar bundle cache.
+     */
+    List<AgentModels.Chat> pruneExpired(long cutoffSec) {
+        List<AgentModels.Chat> removed = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        Set<String> survivingBvids = new HashSet<>();
+        String nextCurrent;
+        synchronized (this) {
+            for (int i = chats.size() - 1; i >= 0; i -= 1) {
+                AgentModels.Chat chat = chats.get(i);
+                if (chat == null) {
+                    chats.remove(i);
+                    continue;
+                }
+                long stamp = Math.max(chat.updatedAt, chat.createdAt);
+                if (stamp > 0 && stamp < cutoffSec) {
+                    chats.remove(i);
+                    removed.add(chat);
+                    if (chat.id != null && !chat.id.isEmpty()) ids.add(chat.id);
+                }
+            }
+            if (removed.isEmpty()) return removed;
+            for (AgentModels.Chat chat : chats) {
+                String bvid = sidebarBvid(chat);
+                if (!bvid.isEmpty()) survivingBvids.add(bvid);
+            }
+            synchronized (syncLock) {
+                for (String id : ids) pendingSyncs.remove(id);
+            }
+            for (AgentModels.Chat chat : removed) {
+                if (chat.id != null && chat.id.equals(currentId)) {
+                    currentId = chats.isEmpty() ? "" : chats.get(0).id;
+                    break;
+                }
+            }
+            nextCurrent = currentId;
+        }
+        try {
+            db.deleteChats(ids, nextCurrent);
+            db.compactIfNeeded();
+        } catch (Throwable ignored) {
+        }
+        for (AgentModels.Chat chat : removed) {
+            if (chat.id == null || chat.id.isEmpty()) continue;
+            deleteTree(new File(new File(root, "images"), safeName(chat.id)));
+            deleteTree(new File(new File(root, "workspace"), safeName(chat.id)));
+            String bvid = sidebarBvid(chat);
+            if (!bvid.isEmpty() && !survivingBvids.contains(bvid)) {
+                File bundle = new File(new File(context.getFilesDir(), "ai_sidebar"),
+                    SidebarAiService.safeId(bvid) + ".json");
+                //noinspection ResultOfMethodCallIgnored
+                bundle.delete();
+            }
+        }
+        return removed;
     }
 
     synchronized void clear() {
