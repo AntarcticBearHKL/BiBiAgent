@@ -186,7 +186,7 @@ final class CommentsPanelView extends FrameLayout {
         setBackgroundColor(NativeTheme.surface(context));
         setClickable(true);
         FrameLayout headerBar = new FrameLayout(context);
-        headerBar.setBackgroundColor(NativeTheme.glassBarColor(context));
+        headerBar.setBackgroundColor(0);
         FrameLayout.LayoutParams headerParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 56.0f));
         headerParams.gravity = 48;
         addView(headerBar, headerParams);
@@ -319,11 +319,6 @@ final class CommentsPanelView extends FrameLayout {
 
             @Override // androidx.recyclerview.widget.RecyclerView.OnScrollListener
             public void onScrolled(RecyclerView view, int dx, int dy) {
-                if (dy != 0 && CommentsPanelView.this.headerBlur != null) {
-                    CommentsPanelView.this.headerBlur.setCapturePaused(true);
-                    CommentsPanelView.this.main.removeCallbacks(CommentsPanelView.this.blurResumeRunnable);
-                    CommentsPanelView.this.main.postDelayed(CommentsPanelView.this.blurResumeRunnable, 140L);
-                }
                 if (CommentsPanelView.this.scrollListener != null && dy != 0) {
                     CommentsPanelView.this.scrollListener.onContentScroll(dy, view.computeVerticalScrollOffset());
                 }
@@ -338,10 +333,10 @@ final class CommentsPanelView extends FrameLayout {
         addView(contentHost, new FrameLayout.LayoutParams(-1, -1));
         this.headerBlur = new FrostedBackdropView(context);
         this.headerBlur.setSource(contentHost);
-        this.headerBlur.setSolidColor(NativeTheme.solidGlassColor(context));
-        this.headerBlur.setFrameIntervalMs(60L);
-        this.headerBlur.setBlurRadiusDp(44.0f);
+        this.headerBlur.setFrameIntervalMs(30L);
+        this.headerBlur.setBlurRadiusDp(NativeTheme.MAX_GLASS_BLUR_DP);
         this.headerBlur.setGpuBlurEnabled(false);
+        this.headerBlur.setTint(NativeTheme.videoGlassTint(context, NativeTheme.isDark(context)));
         FrameLayout.LayoutParams headerBlurParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 56.0f));
         headerBlurParams.gravity = 48;
         addView(this.headerBlur, headerBlurParams);

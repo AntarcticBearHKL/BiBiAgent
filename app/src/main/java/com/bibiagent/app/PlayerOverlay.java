@@ -1350,6 +1350,7 @@ final class PlayerOverlay extends FrameLayout {
         if (this.chatDrawer == null) return;
         boolean full = isFullscreenArStage();
         this.chatDrawer.setPeekAllowed(!full);
+        this.chatDrawer.refreshVideoDrawerHeight();
         if (full) {
             if (!this.arHintShown && !this.arGestureActive && !this.chatDrawer.isExpanded()) {
                 showArHint();

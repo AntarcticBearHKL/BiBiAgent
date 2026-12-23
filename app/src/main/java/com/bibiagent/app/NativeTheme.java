@@ -316,6 +316,14 @@ final class NativeTheme {
         return dark ? 0x99141416 : 0x99F7F7FA;
     }
 
+    /** Shared live-glass tint for the video drawer and all player page headers. */
+    static int videoGlassTint(Context context, boolean dark) {
+        return dark ? 0x30000000 : 0x30F7F7FA;
+    }
+
+    /** Maximum software blur radius used by drawer and player page headers. */
+    static final float MAX_GLASS_BLUR_DP = 60.0f;
+
     static int drawerOutline(Context context) {
         return drawerOutline(context, isDark(context));
     }

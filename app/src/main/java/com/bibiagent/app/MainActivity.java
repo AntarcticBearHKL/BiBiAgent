@@ -14,6 +14,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.os.Build;
@@ -25,6 +26,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.util.Rational;
 import android.view.Display;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.OrientationEventListener;
 import android.view.View;
@@ -33,6 +35,8 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import android.window.BackEvent;
 import android.window.OnBackAnimationCallback;
@@ -87,6 +91,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private FrameLayout root;
     private boolean searchVisible;
     private final Handler clipboardHandler = new Handler(Looper.getMainLooper());
+    private View clipboardShareOverlay;
+    private ChatDrawerOverlay.OpenState pendingDrawerRestore;
+    private ChatDrawerOverlay.Host homeDrawerHost;
     private String lastClipboardShareText = "";
     private boolean clipboardShareBusy = false;
     private boolean clipboardCheckPending = false;
@@ -296,6 +303,17 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.content.setBackgroundColor(NativeTheme.background(this));
         this.root.addView(this.content, new FrameLayout.LayoutParams(-1, -1));
         this.tabBar = new GlassTabBarView(this);
+        this.homeDrawerHost = new ChatDrawerOverlay.Host() {
+            @Override
+            public void onDrawerModeChanged(int mode) {
+            }
+
+            @Override
+            public boolean onOpenVideo(VideoItem item) {
+                return MainActivity.this.openVideoFromDrawerCard(item);
+            }
+        };
+        this.tabBar.setHost(this.homeDrawerHost);
         this.tabBar.setOnSelect(new GlassTabBarView.OnSelect() {
         final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity$$ExternalSyntheticLambda16
             @Override // com.bibiagent.app.GlassTabBarView.OnSelect
@@ -980,11 +998,50 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // com.bibiagent.app.FeedView.Host
     public void onOpenPlayer(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+        this.pendingDrawerRestore = null;
         openPlayer(item, source, handoff);
+    }
+
+    /** Video card tapped inside the conversation drawer: open the real player, remember the drawer. */
+    private boolean openVideoFromDrawerCard(final VideoItem item) {
+        if (item == null || item.bvid == null || item.bvid.trim().isEmpty()) return false;
+        if (this.clipboardShareOverlay != null) dismissClipboardSharePrompt();
+        if (this.overlay != null) {
+            this.overlay.openRelated(item);
+            return true;
+        }
+        if (this.cookies == null || !this.cookies.loggedIn()) {
+            openPlayer(item, null, null);
+            return true;
+        }
+        if (this.tabBar != null) {
+            ChatDrawerOverlay.OpenState state = this.tabBar.captureOpenState();
+            if (state != null) this.pendingDrawerRestore = state;
+            this.tabBar.setMode(ChatDrawerOverlay.MODE_COLLAPSED, false);
+        }
+        openPlayer(item, null, null);
+        return true;
+    }
+
+    private void restoreDrawerAfterPlayer(final boolean allowHandback) {
+        if (this.tabBar == null) return;
+        if (allowHandback) this.tabBar.setHost(this.homeDrawerHost);
+        if (!allowHandback || this.pendingDrawerRestore == null) return;
+        final ChatDrawerOverlay.OpenState restore = this.pendingDrawerRestore;
+        this.pendingDrawerRestore = null;
+        this.tabBar.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                if (MainActivity.this.overlay != null || MainActivity.this.tabBar == null) return;
+                MainActivity.this.tabBar.restoreOpenState(restore);
+            }
+        }, 280L);
     }
 
     @Override // com.bibiagent.app.FeedView.Host
     public void onOpenComments(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+        this.pendingDrawerRestore = null;
         openPlayer(item, source, handoff, true);
     }
 
@@ -1254,6 +1311,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         view.releaseSharedDrawer(allowHandback);
         this.root.removeView(view);
+        if (allowHandback && this.tabBar != null) this.tabBar.setHost(this.homeDrawerHost);
         updateDrawerBackdropSource();
         if (this.fish != null) {
             this.fish.setHostActive(true);
@@ -1313,6 +1371,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 this.profilePausedFeed = true;
             }
         }
+        restoreDrawerAfterPlayer(allowHandback);
         refreshPageOrientation();
         Log.i("BiBiAgentBack", "closeOverlay end");
     }
@@ -2488,6 +2547,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void teardownAuthenticatedUi() {
+        dismissClipboardSharePrompt();
         releaseBackgroundPrepared();
         cancelScheduledPlayerOrientation();
         endPlayerOrientationTracking();
@@ -3204,9 +3264,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                             return;
                         }
                         if (video != null && video.bvid != null && !video.bvid.isEmpty()) {
-                            Toast.makeText(MainActivity.this, "已打开分享视频", Toast.LENGTH_SHORT).show();
-                            openPlayer(video, null, null);
-                        } else if (target == null || video == null) {
+                            showClipboardShareDialog(video);
+                        } else if (target != null) {
                             Toast.makeText(MainActivity.this, "打开分享视频失败", Toast.LENGTH_SHORT).show();
                         }
                         if (clipboardCheckPending) {
@@ -3219,6 +3278,130 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }, "bibiagent-share-open");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    private void showClipboardShareDialog(final VideoItem video) {
+        if (isFinishing() || isDestroyed() || this.root == null) return;
+        if (this.clipboardShareOverlay != null) return;
+        final boolean dark = NativeTheme.isDark(this);
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setClickable(true);
+        overlay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dismissClipboardSharePrompt();
+            }
+        });
+        FrostedBackdropView blur = new FrostedBackdropView(this);
+        View source = this.currentView != null ? this.currentView : this.content;
+        blur.setSource(source);
+        blur.setFrameIntervalMs(30L);
+        blur.setBlurRadiusDp(NativeTheme.MAX_GLASS_BLUR_DP);
+        blur.setGpuBlurEnabled(false);
+        blur.setTint(NativeTheme.drawerTint(this, dark));
+        overlay.addView(blur, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setClickable(true);
+        card.setPadding(NativeTheme.dp(this, 22f), NativeTheme.dp(this, 22f),
+            NativeTheme.dp(this, 22f), NativeTheme.dp(this, 16f));
+        GradientDrawable cardBg = NativeTheme.rounded(NativeTheme.card(this), NativeTheme.dp(this, 22f));
+        cardBg.setStroke(Math.max(1, NativeTheme.dp(this, 0.6f)), NativeTheme.hairline(this));
+        card.setBackground(cardBg);
+
+        String videoTitle = video.title == null ? "" : video.title.trim();
+        if (videoTitle.isEmpty()) videoTitle = video.bvid == null ? "" : video.bvid;
+        TextView question = new TextView(this);
+        question.setText("打开《" + videoTitle + "》？");
+        question.setTextColor(NativeTheme.foreground(this));
+        question.setTextSize(2, 15.5f);
+        question.setTypeface(NativeTheme.titleTypeface());
+        question.setGravity(Gravity.CENTER);
+        question.setMaxLines(3);
+        question.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        question.setLineSpacing(NativeTheme.dp(this, 3f), 1.2f);
+        card.addView(question, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-1, -2);
+        actionsLp.topMargin = NativeTheme.dp(this, 18f);
+        card.addView(actions, actionsLp);
+
+        TextView ignore = new TextView(this);
+        ignore.setText("无视");
+        ignore.setTextColor(NativeTheme.secondary(this));
+        ignore.setTextSize(2, 13.5f);
+        ignore.setTypeface(NativeTheme.titleTypeface());
+        ignore.setGravity(Gravity.CENTER);
+        ignore.setPadding(NativeTheme.dp(this, 18f), 0, NativeTheme.dp(this, 18f), 0);
+        ignore.setClickable(true);
+        ignore.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dismissClipboardSharePrompt();
+            }
+        });
+        actions.addView(ignore, new LinearLayout.LayoutParams(-2, NativeTheme.dp(this, 40f)));
+
+        TextView open = new TextView(this);
+        open.setText("打开");
+        open.setTextColor(0xFFFFFFFF);
+        open.setTextSize(2, 13.5f);
+        open.setTypeface(NativeTheme.titleTypeface());
+        open.setGravity(Gravity.CENTER);
+        open.setPadding(NativeTheme.dp(this, 22f), 0, NativeTheme.dp(this, 22f), 0);
+        open.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, NativeTheme.dp(this, 20f)));
+        open.setClickable(true);
+        open.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dismissClipboardSharePrompt();
+                clearClipboardAfterShareOpen();
+                pendingDrawerRestore = null;
+                openPlayer(video, null, null);
+            }
+        });
+        LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(-2, NativeTheme.dp(this, 40f));
+        openLp.leftMargin = NativeTheme.dp(this, 8f);
+        actions.addView(open, openLp);
+
+        int cardWidth = Math.min(getResources().getDisplayMetrics().widthPixels - NativeTheme.dp(this, 64f),
+            NativeTheme.dp(this, 360f));
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(Math.max(1, cardWidth), -2, Gravity.CENTER);
+        overlay.addView(card, cardLp);
+        this.clipboardShareOverlay = overlay;
+        this.root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        this.root.bringChildToFront(overlay);
+        overlay.setAlpha(0f);
+        overlay.animate().alpha(1f).setDuration(150L).start();
+        card.setScaleX(0.96f);
+        card.setScaleY(0.96f);
+        card.animate().scaleX(1f).scaleY(1f).setDuration(180L)
+            .setInterpolator(DrawerMotion.easeOut()).start();
+    }
+
+    private void dismissClipboardSharePrompt() {
+        View overlay = this.clipboardShareOverlay;
+        this.clipboardShareOverlay = null;
+        if (overlay != null && overlay.getParent() instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) overlay.getParent()).removeView(overlay);
+        }
+    }
+
+    private void clearClipboardAfterShareOpen() {
+        try {
+            ClipboardManager manager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (manager != null) {
+                if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip();
+                else manager.setPrimaryClip(ClipData.newPlainText("", ""));
+            }
+        } catch (Throwable ignored) {
+        }
+        this.lastClipboardShareText = "";
+        ShareLink.noteOwnShareCopy("");
     }
 
     private VideoItem resolveShareVideo(ShareLink.Target target) {
@@ -3359,6 +3542,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.loginGateView != null) {
             return;
         }
+        if (this.clipboardShareOverlay != null) {
+            dismissClipboardSharePrompt();
+            return;
+        }
         if (this.profileDialog != null && this.profileDialog.isShowing()) {
             this.profileDialog.dismiss();
             return;
@@ -3437,6 +3624,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         int swipeEdge = this.lastBackSwipeEdge;
         this.lastBackSwipeEdge = -1;
         if (this.loginGateView != null) {
+            return;
+        }
+        if (this.clipboardShareOverlay != null) {
+            dismissClipboardSharePrompt();
             return;
         }
         if (this.profileDialog != null && this.profileDialog.isShowing()) {

@@ -251,6 +251,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private final Map<String, View> chatRowViews = new LinkedHashMap<>();
     private final Map<String, String> chatRowSignatures = new LinkedHashMap<>();
     private final Set<String> chatExpanded = new HashSet<>();
+    private final Set<String> chatCollapsed = new HashSet<>();
     private String chatRenderedChatId = "";
 
     private static final class ChatItem {
@@ -2431,6 +2432,58 @@ class ChatDrawerOverlay extends FrameLayout {
         setMode(MODE_VIDEO, true);
     }
 
+    /** Snapshot of the open drawer so a video card jump can return to it after player back. */
+    static final class OpenState {
+        int mode = MODE_COLLAPSED;
+        String chatId = "";
+        String videoBvid = "";
+        String videoTitle = "";
+        String videoCover = "";
+        int videoTab = VideoAiPanel.TAB_OVERVIEW;
+        int historyCategory = HISTORY_CATEGORY_NEW;
+    }
+
+    OpenState captureOpenState() {
+        if (!isExpanded()) return null;
+        OpenState state = new OpenState();
+        state.mode = mode;
+        if (mode == MODE_CHAT) {
+            state.chatId = dbChatId == null || dbChatId.isEmpty() ? desiredChatId : dbChatId;
+        } else if (mode == MODE_VIDEO && videoPanel != null) {
+            state.videoBvid = videoPanel.boundBvid();
+            state.videoTitle = videoPanel.boundTitle();
+            state.videoCover = videoPanel.boundCover();
+            state.videoTab = videoPanel.selectedTab();
+        } else if (mode == MODE_HISTORY) {
+            state.historyCategory = historyCategory;
+        }
+        return state;
+    }
+
+    void restoreOpenState(OpenState state) {
+        if (state == null) return;
+        if (state.mode == MODE_CHAT && state.chatId != null && !state.chatId.isEmpty()) {
+            openChat(state.chatId);
+        } else if (state.mode == MODE_VIDEO && state.videoBvid != null && !state.videoBvid.isEmpty()) {
+            openVideo(state.videoBvid, state.videoTitle, state.videoCover, state.videoTab);
+        } else if (state.mode == MODE_FAVORITES) {
+            openFavoritesDrawer();
+        } else if (state.mode == MODE_HISTORY) {
+            if (state.historyCategory != historyCategory) {
+                historyCategory = state.historyCategory;
+                historyGeneration++;
+                historyLoading = false;
+                historyLoadQueued = false;
+                historySignature = "";
+                historyHasMore = false;
+                historyNextOffset = 0;
+                updateHistoryCategoryTabs();
+            }
+            setMode(MODE_HISTORY, true);
+            refreshHistory(false);
+        }
+    }
+
     void openVideo(String bvid, String title) {
         openVideo(bvid, title, "", -1);
     }
@@ -2785,6 +2838,7 @@ class ChatDrawerOverlay extends FrameLayout {
         chatRowViews.clear();
         chatRowSignatures.clear();
         chatExpanded.clear();
+        chatCollapsed.clear();
         chatRenderedChatId = "";
         chatTitle.setText("对话");
         chatBadge.setVisibility(GONE);
@@ -3143,19 +3197,29 @@ class ChatDrawerOverlay extends FrameLayout {
         return Math.min(Math.round(rootHeight() * 0.80f), rootHeight() - dp(64));
     }
 
-    /** Video AI window stays below the video stage and never grows to cover it. */
+    /** Video AI window grows upward until its top edge sits exactly at the video bottom. */
     private int videoHeight() {
         int root = Math.max(1, rootHeight());
-        int reserved = dp(48);
-        int max = Math.min(Math.round(root * 0.58f), root - reserved);
-        if (host != null) {
-            int bottom = host.currentVideoBottom();
-            if (bottom > 0 && bottom < root) {
-                int available = root - bottom - dp(4);
-                if (available > dp(160)) max = Math.min(max, available);
-            }
+        int minH = Math.min(dp(160), root);
+        int bottom = host == null ? 0 : host.currentVideoBottom();
+        if (bottom > 0 && bottom < root) {
+            int h = root - bottom;
+            return Math.max(minH, Math.min(root, h));
         }
-        return Math.max(Math.min(dp(160), root - reserved), Math.min(max, root - reserved));
+        int fallback = Math.min(Math.round(root * 0.58f), root - dp(48));
+        return Math.max(minH, fallback);
+    }
+
+    /** Called when the player's video stage height/bottom changes, keeping an open panel flush underneath. */
+    void refreshVideoDrawerHeight() {
+        if (killed) return;
+        if (mode != MODE_VIDEO || sheetAnimator != null || sheet.getVisibility() != VISIBLE) return;
+        int target = videoHeight();
+        if (Math.abs(sheetHeight() - target) > 1) {
+            applySheetHeight(target);
+            sheet.setTranslationY(0f);
+            sheet.setAlpha(1f);
+        }
     }
 
     private int dp(float value) {
@@ -3196,11 +3260,12 @@ class ChatDrawerOverlay extends FrameLayout {
     private void applyBackdropStyle() {
         if (sheetBackdrop == null) return;
         boolean dark = isDark();
-        if (videoGlassActive()) {
-            sheetBackdrop.setBlurRadiusDp(24.0f);
-            sheetBackdrop.setTint(dark ? 0x30000000 : 0x30F7F7FA);
+        // Maximize blur for every drawer mode; the video drawer keeps the light
+        // dock glass tint so it matches the player pages and bottom controls.
+        sheetBackdrop.setBlurRadiusDp(NativeTheme.MAX_GLASS_BLUR_DP);
+        if (videoGlassActive() || mode == MODE_VIDEO) {
+            sheetBackdrop.setTint(NativeTheme.videoGlassTint(context, dark));
         } else {
-            sheetBackdrop.setBlurRadiusDp(30.0f);
             sheetBackdrop.setTint(NativeTheme.drawerTint(context, dark));
         }
     }
@@ -4118,6 +4183,7 @@ class ChatDrawerOverlay extends FrameLayout {
             chatRowViews.clear();
             chatRowSignatures.clear();
             chatExpanded.clear();
+            chatCollapsed.clear();
             chatStack.removeAllViews();
         }
         JSONObject meta = dbMeta;
@@ -4693,7 +4759,9 @@ class ChatDrawerOverlay extends FrameLayout {
         String trimmed = rawText == null ? "" : rawText.trim();
         boolean running = "running".equals(step.state);
         final String foldKey = "r:" + rowKey;
-        final boolean open = chatExpanded.contains(foldKey);
+        // Every assistant reply is expanded by default; users can collapse it
+        // explicitly, and trace/process groups stay collapsed by default.
+        final boolean open = !chatCollapsed.contains(foldKey);
 
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -4777,8 +4845,8 @@ class ChatDrawerOverlay extends FrameLayout {
             @Override
             public void onClick(View v) {
                 Haptics.tap(v);
-                boolean next = !chatExpanded.contains(foldKey);
-                if (next) chatExpanded.add(foldKey); else chatExpanded.remove(foldKey);
+                boolean next = chatCollapsed.contains(foldKey);
+                if (next) chatCollapsed.remove(foldKey); else chatCollapsed.add(foldKey);
                 fold.setOpen(next);
             }
         });
@@ -4790,6 +4858,9 @@ class ChatDrawerOverlay extends FrameLayout {
             @Override
             public void onVideo(String bvid) {
                 if (killed || bvid == null || bvid.isEmpty()) return;
+                VideoItem item = new VideoItem();
+                item.bvid = bvid;
+                if (host != null && host.onOpenVideo(item)) return;
                 openVideo(bvid, "", "", -1);
             }
 

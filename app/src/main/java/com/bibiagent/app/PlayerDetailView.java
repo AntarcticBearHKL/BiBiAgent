@@ -183,15 +183,15 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         addView(contentHost, new FrameLayout.LayoutParams(-1, -1));
         FrostedBackdropView headerBlur2 = new FrostedBackdropView(context);
         headerBlur2.setSource(contentHost);
-        headerBlur2.setSolidColor(NativeTheme.solidGlassColor(context));
         headerBlur2.setFrameIntervalMs(30L);
-        headerBlur2.setBlurRadiusDp(44.0f);
+        headerBlur2.setBlurRadiusDp(NativeTheme.MAX_GLASS_BLUR_DP);
         headerBlur2.setGpuBlurEnabled(false);
+        headerBlur2.setTint(NativeTheme.videoGlassTint(context, NativeTheme.isDark(context)));
         FrameLayout.LayoutParams headerBlurParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 56.0f));
         headerBlurParams.gravity = 48;
         addView(headerBlur2, headerBlurParams);
         FrameLayout headerBar = new FrameLayout(context);
-        headerBar.setBackgroundColor(NativeTheme.glassBarColor(context));
+        headerBar.setBackgroundColor(0);
         FrameLayout.LayoutParams headerParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 56.0f));
         headerParams.gravity = 48;
         addView(headerBar, headerParams);
