@@ -1,6 +1,7 @@
 package com.bibiagent.app;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.SystemClock;
 import android.text.Html;
 import android.util.Log;
@@ -87,6 +88,10 @@ final class BiliApi {
     private final TtlCache<String, JSONObject> recommendCache = new TtlCache<>(180000, 16);
     private final Set<String> recommendPrefetching = new HashSet();
     private final ExecutorService recommendPrefetchPool = Executors.newSingleThreadExecutor();
+    private static final String WBI_PREFS = "bibiagent_wbi";
+    private static final long WBI_TTL_MS = 6L * 60L * 60L * 1000L;
+    private final Object wbiLock = new Object();
+    private boolean wbiPrefetchStarted = false;
     private volatile String cachedWbiKey = "";
     private volatile long cachedWbiAt = 0L;
     private final TtlCache<String, String> shareCache = new TtlCache<>(600000, 32);
@@ -155,6 +160,49 @@ final class BiliApi {
             loader.setDaemon(true);
             loader.start();
         }
+        loadPersistedWbiKey();
+        prefetchWbiKey();
+    }
+
+    private void loadPersistedWbiKey() {
+        if (this.context == null) return;
+        try {
+            SharedPreferences prefs = this.context.getSharedPreferences(WBI_PREFS, 0);
+            String key = prefs.getString("key", "");
+            long at = prefs.getLong("at", 0L);
+            if (key != null && !key.isEmpty() && at > 0L && System.currentTimeMillis() - at < WBI_TTL_MS) {
+                synchronized (this.wbiLock) {
+                    if (this.cachedWbiKey == null || this.cachedWbiKey.isEmpty()) {
+                        this.cachedWbiKey = key;
+                        this.cachedWbiAt = at;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Warm the Web WBI signing key off the UI thread and persist it across launches. */
+    void prefetchWbiKey() {
+        if (this.context == null) return;
+        synchronized (this.wbiLock) {
+            if (this.wbiPrefetchStarted) return;
+            if (wbiFreshLocked()) return;
+            this.wbiPrefetchStarted = true;
+        }
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                refreshWbiKey();
+            }
+        }, "bibiagent-wbi-prewarm");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private boolean wbiFreshLocked() {
+        return this.cachedWbiKey != null && !this.cachedWbiKey.isEmpty()
+            && System.currentTimeMillis() - this.cachedWbiAt < WBI_TTL_MS;
     }
 
     void importCookieHeader(String header) {
@@ -540,27 +588,42 @@ final class BiliApi {
     }
 
     private String wbiKey() {
-        long now = System.currentTimeMillis();
-        if (this.cachedWbiKey != null && !this.cachedWbiKey.isEmpty()
-            && now - this.cachedWbiAt < 6L * 60L * 60L * 1000L) {
-            return this.cachedWbiKey;
-        }
-        try {
-            String raw = this.cookies.request("https://api.bilibili.com/x/web-interface/nav", null, null);
-            JSONObject data = new JSONObject(raw).optJSONObject("data");
-            JSONObject wbi = data == null ? null : data.optJSONObject("wbi_img");
-            if (wbi != null) {
-                String key = WbiSigner.mixinKey(wbi.optString("img_url", ""), wbi.optString("sub_url", ""));
-                if (!key.isEmpty()) {
-                    this.cachedWbiKey = key;
-                    this.cachedWbiAt = now;
-                    return key;
+        return refreshWbiKey();
+    }
+
+    private String refreshWbiKey() {
+        // Single-flight: the prewarm thread holds this lock while fetching, so the
+        // first feed request simply waits for it instead of issuing a duplicate /nav.
+        synchronized (this.wbiLock) {
+            if (wbiFreshLocked()) return this.cachedWbiKey;
+            try {
+                String raw = this.cookies.request("https://api.bilibili.com/x/web-interface/nav", null, null);
+                JSONObject data = new JSONObject(raw).optJSONObject("data");
+                JSONObject wbi = data == null ? null : data.optJSONObject("wbi_img");
+                if (wbi != null) {
+                    String key = WbiSigner.mixinKey(wbi.optString("img_url", ""), wbi.optString("sub_url", ""));
+                    if (!key.isEmpty()) {
+                        long now = System.currentTimeMillis();
+                        this.cachedWbiKey = key;
+                        this.cachedWbiAt = now;
+                        persistWbiKey(key, now);
+                        return key;
+                    }
                 }
+            } catch (Throwable error) {
+                Log.w(TAG, "wbi key failed", error);
             }
-        } catch (Throwable error) {
-            Log.w(TAG, "wbi key failed", error);
+            return this.cachedWbiKey == null ? "" : this.cachedWbiKey;
         }
-        return this.cachedWbiKey == null ? "" : this.cachedWbiKey;
+    }
+
+    private void persistWbiKey(String key, long at) {
+        if (this.context == null) return;
+        try {
+            this.context.getSharedPreferences(WBI_PREFS, 0).edit()
+                .putString("key", key).putLong("at", at).apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     void clearRecommendCache() {

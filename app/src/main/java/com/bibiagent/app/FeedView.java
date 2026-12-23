@@ -216,7 +216,7 @@ final class FeedView extends FrameLayout {
         this.extras = extras;
         this.cookies = cookies;
         this.host = host;
-        FeedSeenStore.init(context);
+        FeedSeenStore.prewarm(context);
         this.prefetcher = new FeedPrefetchManager(context, api, cookies);
         this.fresh = storedFresh();
         this.frictionlessSlop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -261,42 +261,9 @@ final class FeedView extends FrameLayout {
         });
         addView(this.list, new FrameLayout.LayoutParams(-1, -1));
         this.list.setVisibility(this.immersiveMode ? 8 : 0);
-        this.immersive = new ImmersiveFeedView(context, api, cookies, new ImmersiveFeedView.Listener() {
-        final FeedView f$0 = FeedView.this; // from class: com.bibiagent.app.FeedView.3
-            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
-            public void onOpen(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
-                if (host != null) {
-                    host.onOpenPlayer(item, source, handoff);
-                }
-            }
-
-            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
-            public void onOpenComments(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
-                if (host != null) {
-                    host.onOpenComments(item, source, handoff);
-                }
-            }
-
-            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
-            public void onProfile(long mid) {
-                if (host != null) {
-                    host.onOpenProfile(mid);
-                }
-            }
-
-            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
-            public void onNeedMore() {
-                FeedView.this.load(false);
-            }
-
-            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
-            public void onDiscardFront(int count) {
-                FeedView.this.discardImmersiveFront(count);
-            }
-        });
-        this.immersive.setVisibility(this.immersiveMode ? 0 : 8);
-        addView(this.immersive, new FrameLayout.LayoutParams(-1, -1));
         if (this.immersiveMode) {
+            ensureImmersiveView();
+            this.immersive.setVisibility(0);
             this.immersive.start();
         }
         int topHeight = topInset(null) + NativeTheme.dp(context, 14.0f);
@@ -372,6 +339,56 @@ final class FeedView extends FrameLayout {
                 this.f$0.loadInitial();
             }
         });
+    }
+
+    /** Build the immersive (Douyin) feed lazily, only when that mode is actually used. */
+    private void ensureImmersiveView() {
+        if (this.immersive != null) return;
+        final Context context = this.context;
+        final BiliApi api = this.api;
+        final CookieStore cookies = this.cookies;
+        final FeedView.Host host = this.host;
+        ImmersiveFeedView view = new ImmersiveFeedView(context, api, cookies, new ImmersiveFeedView.Listener() {
+        final FeedView f$0 = FeedView.this; // from class: com.bibiagent.app.FeedView.3
+            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
+            public void onOpen(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+                if (host != null) {
+                    host.onOpenPlayer(item, source, handoff);
+                }
+            }
+
+            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
+            public void onOpenComments(VideoItem item, View source, ImmersiveFeedView.Handoff handoff) {
+                if (host != null) {
+                    host.onOpenComments(item, source, handoff);
+                }
+            }
+
+            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
+            public void onProfile(long mid) {
+                if (host != null) {
+                    host.onOpenProfile(mid);
+                }
+            }
+
+            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
+            public void onNeedMore() {
+                FeedView.this.load(false);
+            }
+
+            @Override // com.bibiagent.app.ImmersiveFeedView.Listener
+            public void onDiscardFront(int count) {
+                FeedView.this.discardImmersiveFront(count);
+            }
+        });
+        view.setVisibility(this.immersiveMode ? 0 : 8);
+        int listIndex = this.list == null ? -1 : indexOfChild(this.list);
+        if (listIndex >= 0) {
+            addView(view, listIndex + 1, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            addView(view, new FrameLayout.LayoutParams(-1, -1));
+        }
+        this.immersive = view;
     }
 
     /* JADX INFO: renamed from: com.bibiagent.app.FeedView$1, reason: invalid class name */
@@ -1945,9 +1962,9 @@ final class FeedView extends FrameLayout {
             this.main.postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    FeedView.this.prefetchCoverItems(coverRows, 12);
+                    FeedView.this.prefetchCoverItems(coverRows, 6);
                 }
-            }, 160L);
+            }, 260L);
         }
         applyGridBufferProgress();
     }
@@ -1973,18 +1990,15 @@ final class FeedView extends FrameLayout {
             this.gridBuffer.appendPendingRows(take);
         }
         if (this.gridPendingReplace) {
-            boolean full = this.gridBuffer.activeRowCount() >= GridFeedBuffer.QUEUE_ROWS;
+            boolean reveal = this.gridBuffer.activeRowCount() >= GridFeedBuffer.INITIAL_REVEAL_ROWS;
             boolean ended = !this.gridHasMore && !this.gridFetchingPage && this.gridBuffer.pendingRowCount() == 0;
-            if (full || ended) {
+            if (reveal || ended) {
                 this.gridPendingReplace = false;
                 replaceGridItemsFromBuffer(true);
                 reportInitialReady();
                 if (!this.items.isEmpty()) {
-                    prefetchCovers(0, 12);
-                    prefetchSources();
-                    if (!this.feedPaused && this.host != null) {
-                        this.host.onBackgroundPrepare(this.items.get(0), NativeTheme.quality(this.context));
-                    }
+                    prefetchCovers(0, 6);
+                    scheduleGridWarmup();
                 }
                 scheduleGridQueueCheck();
             }
@@ -2117,16 +2131,33 @@ final class FeedView extends FrameLayout {
                 this.items.addAll(appended);
                 this.adapter.append(appended);
                 final List<VideoItem> appendedRows = appended;
-                this.main.post(new Runnable() {
+                this.main.postDelayed(new Runnable() {
                     @Override
                     public void run() {
-                        FeedView.this.prefetchCoverItems(appendedRows, appendedRows.size());
+                        FeedView.this.prefetchCoverItems(appendedRows, Math.min(6, appendedRows.size()));
                     }
-                });
+                }, 420L);
             }
         }
         maybePrefetchGridBuffer();
     }
+
+    /** Delay video/playurl prefetch until the first grid screen and its buffer pages are settled. */
+    private void scheduleGridWarmup() {
+        this.main.removeCallbacks(this.gridWarmupRunnable);
+        this.main.postDelayed(this.gridWarmupRunnable, 1100L);
+    }
+
+    private final Runnable gridWarmupRunnable = new Runnable() {
+        @Override // java.lang.Runnable
+        public void run() {
+            if (FeedView.this.immersiveMode || FeedView.this.feedPaused || FeedView.this.items.isEmpty()) {
+                return;
+            }
+            FeedView.this.prefetchSources();
+            FeedView.this.updatePreparedTarget();
+        }
+    };
 
     private void applyGridShift(int rows, GridFocusAnchor focus) {
         if (rows <= 0 || focus == null || this.gridBuffer.pendingRowCount() < rows) {
@@ -2407,6 +2438,7 @@ final class FeedView extends FrameLayout {
         this.loading = false;
         this.immersiveMode = nextImmersive;
         if (nextImmersive) {
+            ensureImmersiveView();
             this.prefetcher.pause();
             if (this.host != null) {
                 this.host.onBackgroundPrepareCancel();
@@ -2490,6 +2522,7 @@ final class FeedView extends FrameLayout {
         if (!this.immersiveMode) {
             return;
         }
+        ensureImmersiveView();
         this.gridQueueToken++;
         this.gridFetchingPage = false;
         this.gridPendingReplace = false;

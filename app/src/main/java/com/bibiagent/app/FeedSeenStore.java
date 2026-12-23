@@ -7,6 +7,9 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import org.json.JSONObject;
 
 /**
@@ -27,6 +30,7 @@ final class FeedSeenStore {
     private static final LinkedHashMap<String, Entry> hidden = new LinkedHashMap<>();
     private static boolean initialized = false;
     private static SharedPreferences prefs;
+    private static ExecutorService writer;
 
     private static final class Entry {
         long at;
@@ -41,6 +45,20 @@ final class FeedSeenStore {
     }
 
     private FeedSeenStore() {
+    }
+
+    /** Parse the persisted shown/hidden JSON off the main thread before the first feed page arrives. */
+    static void prewarm(final Context context) {
+        if (context == null || initialized) return;
+        final Context app = context.getApplicationContext();
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                init(app);
+            }
+        }, "bibiagent-feed-seen-load");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     static synchronized void init(Context context) {
@@ -119,7 +137,7 @@ final class FeedSeenStore {
         shown.remove(key);
         shown.put(key, new Entry(System.currentTimeMillis(), item.aid, item.isFollowed == 1));
         prune(shown, SHOWN_TTL_MS, MAX_SHOWN);
-        persist(KEY_SHOWN, shown);
+        persistAsync(KEY_SHOWN, shown);
     }
 
     static synchronized void markShown(Context context, List<VideoItem> items) {
@@ -132,7 +150,7 @@ final class FeedSeenStore {
             shown.put(key, new Entry(System.currentTimeMillis(), item.aid, item.isFollowed == 1));
         }
         prune(shown, SHOWN_TTL_MS, MAX_SHOWN);
-        persist(KEY_SHOWN, shown);
+        persistAsync(KEY_SHOWN, shown);
     }
 
     static synchronized void markHidden(Context context, VideoItem item) {
@@ -146,8 +164,8 @@ final class FeedSeenStore {
         shown.put(key, new Entry(now, item.aid, item.isFollowed == 1));
         prune(hidden, HIDDEN_TTL_MS, MAX_HIDDEN);
         prune(shown, SHOWN_TTL_MS, MAX_SHOWN);
-        persist(KEY_HIDDEN, hidden);
-        persist(KEY_SHOWN, shown);
+        persistAsync(KEY_HIDDEN, hidden);
+        persistAsync(KEY_SHOWN, shown);
     }
 
     /** Most recent shown aids (newest last) formatted as listed in official last_showlist. */
@@ -171,18 +189,46 @@ final class FeedSeenStore {
         return shown.size();
     }
 
-    private static void persist(String key, LinkedHashMap<String, Entry> map) {
+    private static ExecutorService writer() {
+        synchronized (FeedSeenStore.class) {
+            if (writer == null) {
+                writer = Executors.newSingleThreadExecutor(new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable task) {
+                        Thread thread = new Thread(task, "bibiagent-feed-seen-save");
+                        thread.setDaemon(true);
+                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                        return thread;
+                    }
+                });
+            }
+            return writer;
+        }
+    }
+
+    private static void persistAsync(final String key, final LinkedHashMap<String, Entry> map) {
         if (prefs == null) return;
         try {
-            JSONObject root = new JSONObject();
-            for (Map.Entry<String, Entry> e : map.entrySet()) {
-                JSONObject value = new JSONObject();
-                value.put("at", e.getValue().at);
-                value.put("aid", e.getValue().aid);
-                value.put("followed", e.getValue().followed);
-                root.put(e.getKey(), value);
-            }
-            prefs.edit().putString(key, root.toString()).apply();
+            writer().execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        JSONObject root = new JSONObject();
+                        synchronized (FeedSeenStore.class) {
+                            for (Map.Entry<String, Entry> e : map.entrySet()) {
+                                JSONObject value = new JSONObject();
+                                value.put("at", e.getValue().at);
+                                value.put("aid", e.getValue().aid);
+                                value.put("followed", e.getValue().followed);
+                                root.put(e.getKey(), value);
+                            }
+                        }
+                        SharedPreferences p = prefs;
+                        if (p != null) p.edit().putString(key, root.toString()).apply();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
         } catch (Throwable ignored) {
         }
     }

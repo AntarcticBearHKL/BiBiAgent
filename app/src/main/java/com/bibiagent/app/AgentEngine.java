@@ -2,12 +2,15 @@ package com.bibiagent.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
@@ -62,6 +65,17 @@ final class AgentEngine {
             return thread;
         }
     });
+    private final ExecutorService chatDetailLoader = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "bibiagent-agent-detail");
+            thread.setDaemon(true);
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            return thread;
+        }
+    });
+    private final HashSet<String> chatDetailLoading = new HashSet<>();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private AgentModels.Chat current;
     private boolean busy;
@@ -92,20 +106,71 @@ final class AgentEngine {
         AgentModels.Chat chosen = null;
         String cur = store.currentId();
         if (cur != null && !cur.isEmpty()) {
-            chosen = store.get(cur);
+            chosen = store.getMeta(cur);
             if (AgentStore.isHiddenDraftChat(chosen)) chosen = null;
         }
         if (chosen == null) {
             List<AgentModels.Chat> metas = store.chats();
             if (!metas.isEmpty()) {
-                chosen = store.get(metas.get(0).id);
+                chosen = store.getMeta(metas.get(0).id);
                 if (chosen != null) store.setCurrent(chosen.id);
             }
         }
         if (chosen == null) chosen = newChatObject();
-        prepareLoadedChat(chosen);
         this.current = chosen;
-        publishCurrentChatToDb();
+        if (chosen.detailsLoaded) {
+            prepareLoadedChat(chosen);
+            publishCurrentChatToDb();
+        } else {
+            loadChatDetailsAsync(chosen);
+        }
+    }
+
+    /** Load a chat's large fields off the UI thread, then notify the drawer when ready. */
+    private void loadChatDetailsAsync(final AgentModels.Chat chat) {
+        if (chat == null || chat.id == null || chat.id.isEmpty() || chat.detailsLoaded) return;
+        synchronized (lock) {
+            if (chat.detailsLoaded || !chatDetailLoading.add(chat.id)) return;
+        }
+        try {
+            chatDetailLoader.execute(new Runnable() {
+                @Override
+                public void run() {
+                    boolean prepared = false;
+                    try {
+                        store.ensureDetails(chat);
+                        synchronized (lock) {
+                            if (current == chat) {
+                                prepareLoadedChat(chat);
+                                prepared = true;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        synchronized (lock) {
+                            chatDetailLoading.remove(chat.id);
+                        }
+                    }
+                    if (prepared) {
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                synchronized (lock) {
+                                    if (current != chat) return;
+                                    publishCurrentChatToDb();
+                                }
+                                notifyChanged();
+                                notifyChatsChanged();
+                            }
+                        });
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+            synchronized (lock) {
+                chatDetailLoading.remove(chat.id);
+            }
+        }
     }
 
     SidebarAiService sidebar() {
@@ -149,7 +214,7 @@ final class AgentEngine {
         AgentModels.Chat snapshot;
         synchronized (lock) {
             AgentModels.Chat chat = current;
-            if (chat == null || chat.id == null || chat.id.isEmpty()) return;
+            if (chat == null || chat.id == null || chat.id.isEmpty() || !chat.detailsLoaded) return;
             synchronized (store) {
                 if (!store.hasChat(chat.id)) return;
                 String sidebarBvid = sidebarBvidForChat(chat);
@@ -205,13 +270,14 @@ final class AgentEngine {
         boolean changed = false;
         synchronized (lock) {
             if (busy) return false;
-            AgentModels.Chat chosen = store.get(chatId);
+            AgentModels.Chat chosen = store.getMeta(chatId);
             if (chosen == null) return false;
             if (current == null || !chatId.equals(current.id) || chosen != current) {
-                prepareLoadedChat(chosen);
                 current = chosen;
                 store.setCurrent(chatId);
                 changed = true;
+                if (chosen.detailsLoaded) prepareLoadedChat(chosen);
+                else loadChatDetailsAsync(chosen);
             }
         }
         if (changed) {
@@ -380,6 +446,10 @@ final class AgentEngine {
                 return;
             }
             chat = current;
+            if (chat != null && !chat.detailsLoaded) {
+                store.ensureDetails(chat);
+                prepareLoadedChat(chat);
+            }
             chat.model = configuredModel();
             if (chat.systemPrompt == null || chat.systemPrompt.trim().isEmpty()) {
                 chat.systemPrompt = AgentAssets.systemPrompt();
@@ -471,14 +541,15 @@ final class AgentEngine {
                 toast("AI 正在回复，等它说完", true);
                 return;
             }
-            AgentModels.Chat chosen = store.get(id);
+            AgentModels.Chat chosen = store.getMeta(id);
             if (chosen == null) {
                 toast("对话不存在", true);
                 return;
             }
-            prepareLoadedChat(chosen);
             current = chosen;
             store.setCurrent(id);
+            if (chosen.detailsLoaded) prepareLoadedChat(chosen);
+            else loadChatDetailsAsync(chosen);
         }
         notifyChanged();
         notifyChatsChanged();
@@ -497,17 +568,18 @@ final class AgentEngine {
             if (wasCurrent) {
                 AgentModels.Chat next = null;
                 String cur = store.currentId();
-                if (cur != null && !cur.isEmpty()) next = store.get(cur);
+                if (cur != null && !cur.isEmpty()) next = store.getMeta(cur);
                 if (next == null) {
                     List<AgentModels.Chat> metas = store.chats();
                     if (!metas.isEmpty()) {
-                        next = store.get(metas.get(0).id);
+                        next = store.getMeta(metas.get(0).id);
                         if (next != null) store.setCurrent(next.id);
                     }
                 }
                 if (next != null) {
-                    prepareLoadedChat(next);
                     current = next;
+                    if (next.detailsLoaded) prepareLoadedChat(next);
+                    else loadChatDetailsAsync(next);
                 } else {
                     current = newChatObject();
                 }

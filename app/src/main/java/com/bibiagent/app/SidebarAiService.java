@@ -2132,7 +2132,7 @@ final class SidebarAiService {
         String entryId = chatIdFor(id);
         String draftId = initialChatIdFor(id);
         synchronized (store) {
-            if (store.get(entryId) == null) {
+            if (store.getMeta(entryId) == null) {
                 AgentModels.Chat fresh = newSidebarChat(id, title == null ? "" : title,
                     ProviderStore.modelId(context), System.currentTimeMillis());
                 fresh.openedBvid = id;
@@ -2140,7 +2140,7 @@ final class SidebarAiService {
                 fresh.note = "AI 陪看 · 正在准备当前视频";
                 store.saveFromSidebar(fresh);
             }
-            if (store.get(draftId) == null) {
+            if (store.getMeta(draftId) == null) {
                 AgentModels.Chat draft = newSidebarChat(id, title == null ? "" : title,
                     ProviderStore.modelId(context), System.currentTimeMillis());
                 draft.id = draftId;

@@ -78,7 +78,7 @@ final class AgentStore {
         loaded = true;
         chats.clear();
         currentId = "";
-        List<AgentModels.Chat> fromDb = db.loadChats();
+        List<AgentModels.Chat> fromDb = db.loadChatsLite();
         if (!fromDb.isEmpty()) {
             chats.addAll(fromDb);
             sortChats();
@@ -162,7 +162,15 @@ final class AgentStore {
             }
         }
         out.steps = steps;
+        out.detailsLoaded = src.detailsLoaded;
         return out;
+    }
+
+    /** Load messages/sidebar bundle/steps for one chat the first time they are needed. */
+    synchronized boolean ensureDetails(AgentModels.Chat chat) {
+        if (chat == null) return false;
+        if (chat.detailsLoaded) return true;
+        return db.loadChatDetails(chat);
     }
 
     // ---------------------------------------------------------------- db writer
@@ -319,6 +327,7 @@ final class AgentStore {
 
     synchronized void save(AgentModels.Chat chat) {
         if (chat == null || chat.id.isEmpty()) return;
+        if (!chat.detailsLoaded) ensureDetails(chat);
         long now = System.currentTimeMillis() / 1000L;
         if (chat.createdAt <= 0) chat.createdAt = now;
         chat.updatedAt = now;
@@ -352,6 +361,7 @@ final class AgentStore {
     /** Persist a chat updated by the AI sidebar without hijacking the active chat slot. */
     synchronized void saveFromSidebar(AgentModels.Chat chat) {
         if (chat == null || chat.id.isEmpty()) return;
+        if (!chat.detailsLoaded) ensureDetails(chat);
         long now = System.currentTimeMillis() / 1000L;
         if (chat.createdAt <= 0) chat.createdAt = now;
         chat.updatedAt = now;
@@ -486,16 +496,23 @@ final class AgentStore {
     }
 
     private List<AgentModels.Chat> chatsPage(int offset, int limit, boolean videoOnly, boolean filter) {
-        List<AgentModels.Chat> copy = new ArrayList<>();
-        if (limit <= 0) return copy;
-        int start = Math.max(0, offset);
-        int seen = 0;
-        for (int i = 0; i < chats.size() && copy.size() < limit; i += 1) {
-            AgentModels.Chat chat = chats.get(i);
-            if (isHiddenDraftChat(chat)) continue;
-            if (filter && isVideoChat(chat) != videoOnly) continue;
-            if (seen >= start) copy.add(chat.copyMeta());
-            seen += 1;
+        List<AgentModels.Chat> page = new ArrayList<>();
+        if (limit <= 0) return page;
+        synchronized (this) {
+            int start = Math.max(0, offset);
+            int seen = 0;
+            for (int i = 0; i < chats.size() && page.size() < limit; i += 1) {
+                AgentModels.Chat chat = chats.get(i);
+                if (isHiddenDraftChat(chat)) continue;
+                if (filter && isVideoChat(chat) != videoOnly) continue;
+                if (seen >= start) page.add(chat);
+                seen += 1;
+            }
+        }
+        for (AgentModels.Chat chat : page) ensureDetails(chat);
+        List<AgentModels.Chat> copy = new ArrayList<>(page.size());
+        synchronized (this) {
+            for (AgentModels.Chat chat : page) copy.add(chat.copyMeta());
         }
         return copy;
     }
@@ -508,26 +525,37 @@ final class AgentStore {
         return chat != null && chat.id != null && chat.id.startsWith("sidebar-") && chat.id.endsWith("-initial");
     }
 
-    synchronized AgentModels.Chat get(String id) {
+    /** Metadata-only lookup that never touches the large transcript/bundle columns. */
+    synchronized AgentModels.Chat getMeta(String id) {
         for (AgentModels.Chat chat : chats) {
-            if (chat.id != null && chat.id.equals(id)) return chat;
+            if (chat != null && chat.id != null && chat.id.equals(id)) return chat;
         }
         return null;
     }
 
+    /** Fetch a chat and lazily load its transcript/bundle/steps when first accessed. */
+    AgentModels.Chat get(String id) {
+        AgentModels.Chat chat;
+        synchronized (this) {
+            chat = findChat(id);
+        }
+        if (chat == null) return null;
+        ensureDetails(chat);
+        return chat;
+    }
+
     /** Thread-safe copy for polling UIs (keeps the persisted bundle reference; steps are copied). */
-    synchronized AgentModels.Chat copyChatForUi(String id) {
+    AgentModels.Chat copyChatForUi(String id) {
         if (id == null || id.isEmpty()) return null;
-        AgentModels.Chat src = null;
-        for (int i = 0; i < chats.size(); i += 1) {
-            AgentModels.Chat chat = chats.get(i);
-            if (chat != null && id.equals(chat.id)) {
-                src = chat;
-                break;
-            }
+        AgentModels.Chat src;
+        synchronized (this) {
+            src = findChat(id);
         }
         if (src == null) return null;
-        return snapshotForDb(src, false, true);
+        ensureDetails(src);
+        synchronized (this) {
+            return snapshotForDb(src, false, true);
+        }
     }
 
     private void sortChats() {

@@ -14,6 +14,8 @@ final class GridFeedBuffer {
     static final int GROUP_COUNT = 3;
     static final int GROUP_ROWS = 6;
     static final int QUEUE_ROWS = GROUP_COUNT * GROUP_ROWS; // 18 rows
+    /** Rows needed before the first grid page is revealed (rest fills in the background). */
+    static final int INITIAL_REVEAL_ROWS = 6;
     static final int ROWS_AFTER_FOCUS = 9;
     static final int PENDING_TARGET_ROWS = 10; // one API page is 20 videos = 10 rows
 

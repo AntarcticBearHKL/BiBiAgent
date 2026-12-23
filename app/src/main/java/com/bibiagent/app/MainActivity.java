@@ -232,15 +232,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         WatchStore.init(this);
         ImageGlideModule.clearLegacyDiskCacheOnce(this);
         CacheManager.oneTimeResetIfNeeded(this);
+        FeedSeenStore.prewarm(this);
         final int generation = this.authGeneration;
-        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
-            @Override // java.lang.Runnable
-            public void run() {
-                if (generation == MainActivity.this.authGeneration && MainActivity.this.loginGateView == null && MainActivity.this.extras != null) {
-                    MainActivity.this.extras.prefetchDynamic();
-                }
-            }
-        }, 600L);
         this.currentEntryId = "recommend";
         showTab(0);
         if (this.clipboardCheckPending) {
@@ -252,7 +245,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         installNetworkMonitor();
         NetworkPrewarm.start();
-        this.cookies.prewarm();
         ImageGlideModule.prewarm();
         requestHighRefreshRate();
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
@@ -478,6 +470,16 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 }
             }
         }, 350L);
+        root.postDelayed(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (generation == MainActivity.this.authGeneration && MainActivity.this.loginGateView == null
+                        && MainActivity.this.root == root && !isFinishing() && !isDestroyed()
+                        && MainActivity.this.extras != null) {
+                    MainActivity.this.extras.prefetchDynamic();
+                }
+            }
+        }, 900L);
         root.postDelayed(new Runnable() {
             @Override // java.lang.Runnable
             public void run() {

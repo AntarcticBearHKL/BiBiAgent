@@ -259,6 +259,7 @@ final class AgentModels {
         JSONArray messages = new JSONArray();
         JSONObject sidebarBundle;
         transient boolean busy;
+        transient boolean detailsLoaded = true;
 
         Chat copyMeta() {
             Chat row = new Chat();
@@ -278,6 +279,7 @@ final class AgentModels {
             row.openedTitle = openedTitle == null ? "" : openedTitle;
             row.clipCount = clipCount;
             row.sidebarBundle = sidebarBundle;
+            row.detailsLoaded = detailsLoaded;
             return row;
         }
     }

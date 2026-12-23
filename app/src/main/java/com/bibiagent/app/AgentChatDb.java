@@ -378,13 +378,13 @@ final class AgentChatDb extends SQLiteOpenHelper {
         return out;
     }
 
-    synchronized List<AgentModels.Chat> loadChats() {
+    /** Lightweight metadata-only load used during app startup (never reads large JSON blobs). */
+    synchronized List<AgentModels.Chat> loadChatsLite() {
         List<AgentModels.Chat> out = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.query("chats", new String[]{"chat_id", "title", "model", "system_prompt",
-                "note", "state", "created_at", "updated_at", "tokens_in", "tokens_out", "tokens_cached",
-                "cost_cny", "model_ms", "opened_bvid", "opened_title", "clip_count", "busy",
-                "messages", "sidebar_bundle"},
+                "note", "created_at", "updated_at", "tokens_in", "tokens_out", "tokens_cached",
+                "cost_cny", "model_ms", "opened_bvid", "opened_title", "clip_count"},
             null, null, null, null, "updated_at DESC, created_at DESC")) {
             while (c.moveToNext()) {
                 AgentModels.Chat chat = new AgentModels.Chat();
@@ -394,7 +394,7 @@ final class AgentChatDb extends SQLiteOpenHelper {
                 chat.model = nullToEmpty(c.getString(c.getColumnIndexOrThrow("model")));
                 chat.systemPrompt = nullToEmpty(c.getString(c.getColumnIndexOrThrow("system_prompt")));
                 String persistedNote = nullToEmpty(c.getString(c.getColumnIndexOrThrow("note")));
-                chat.note = persistedNote.isEmpty() ? "等你说话。" : persistedNote;
+                chat.note = persistedNote.isEmpty() ? "\u7b49\u4f60\u8bf4\u8bdd\u3002" : persistedNote;
                 chat.state = "idle";
                 chat.createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"));
                 chat.updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at"));
@@ -407,33 +407,57 @@ final class AgentChatDb extends SQLiteOpenHelper {
                 chat.openedTitle = nullToEmpty(c.getString(c.getColumnIndexOrThrow("opened_title")));
                 chat.clipCount = c.getInt(c.getColumnIndexOrThrow("clip_count"));
                 chat.busy = false;
-                String messages = nullToEmpty(c.getString(c.getColumnIndexOrThrow("messages")), "[]");
+                chat.messages = new JSONArray();
+                chat.steps = new ArrayList<>();
+                chat.sidebarBundle = null;
+                chat.detailsLoaded = false;
+                out.add(chat);
+            }
+        }
+        return out;
+    }
+
+    /** Load one chat's transcript messages, sidebar bundle and steps on demand. */
+    synchronized boolean loadChatDetails(AgentModels.Chat chat) {
+        if (chat == null || chat.id == null || chat.id.isEmpty()) return false;
+        SQLiteDatabase db = getReadableDatabase();
+        boolean found = false;
+        try (Cursor c = db.query("chats", new String[]{"messages", "sidebar_bundle"},
+            "chat_id=?", new String[]{chat.id}, null, null, null)) {
+            if (c.moveToFirst()) {
+                found = true;
+                String messages = nullToEmpty(c.getString(0), "[]");
                 try {
                     chat.messages = new JSONArray(messages);
                 } catch (Throwable ignored) {
                     chat.messages = new JSONArray();
                 }
-                String bundle = nullToEmpty(c.getString(c.getColumnIndexOrThrow("sidebar_bundle")));
+                String bundle = nullToEmpty(c.getString(1), "");
+                chat.sidebarBundle = null;
                 if (!bundle.isEmpty()) {
                     try {
                         chat.sidebarBundle = new JSONObject(bundle);
                     } catch (Throwable ignored) {
                     }
                 }
-                try (Cursor rows = db.query("chat_steps", new String[]{"step_id", "payload"},
-                    "chat_id=?", new String[]{chat.id}, null, null, "ord ASC, step_id ASC")) {
-                    while (rows.moveToNext()) {
-                        try {
-                            AgentModels.Step step = AgentModels.Step.fromJson(new JSONObject(rows.getString(1)));
-                            if (step != null) chat.steps.add(step);
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                }
-                out.add(chat);
             }
+        } catch (Throwable ignored) {
         }
-        return out;
+        List<AgentModels.Step> steps = new ArrayList<>();
+        try (Cursor rows = db.query("chat_steps", new String[]{"payload"}, "chat_id=?",
+            new String[]{chat.id}, null, null, "ord ASC, step_id ASC")) {
+            while (rows.moveToNext()) {
+                try {
+                    AgentModels.Step step = AgentModels.Step.fromJson(new JSONObject(rows.getString(0)));
+                    if (step != null) steps.add(step);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        chat.steps = steps;
+        chat.detailsLoaded = true;
+        return found;
     }
 
     synchronized boolean isEmpty() {
