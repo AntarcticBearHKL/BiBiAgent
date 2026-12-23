@@ -4,6 +4,8 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -14,6 +16,7 @@ import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
+import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -238,17 +241,15 @@ final class VideoAiPanel extends LinearLayout {
         final double end;
         final String title;
         final String reason;
-        final int color;
 
         TimelineRowData(String key, String sig, double start, double end,
-                        String title, String reason, int color) {
+                        String title, String reason) {
             this.key = key;
             this.sig = sig;
             this.start = start;
             this.end = end;
             this.title = title;
             this.reason = reason;
-            this.color = color;
         }
     }
 
@@ -343,10 +344,6 @@ final class VideoAiPanel extends LinearLayout {
     private final EmptyState advancedEmpty;
     private final ScrollView timelineScroll;
     private final LinearLayout timelineContent;
-    private final LinearLayout timelineHead;
-    private final TextView timelineSummary;
-    private final TextView timelineHint;
-    private final LinearLayout timelineTrack;
     private final LinearLayout timelineItems;
     private final VideoAiSkeletonView timelineSkeleton;
     private final EmptyState timelineEmpty;
@@ -390,7 +387,23 @@ final class VideoAiPanel extends LinearLayout {
     private boolean askAutoFollow = true;
     private boolean askPendingVisible;
     private boolean showConversation;
-    private String timelineTrackSig = "";
+    private final ExecutorService framePool = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread t = new Thread(task, "bibiagent-video-ai-frame");
+            t.setDaemon(true);
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            return t;
+        }
+    });
+    private final Map<String, Bitmap> frameCache = new LinkedHashMap<String, Bitmap>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Bitmap> eldest) {
+            return size() > 48;
+        }
+    };
+    private final Set<String> frameLoading = new HashSet<>();
+    private final Map<String, List<TimelineRowView>> timelinePreviewWaiters = new HashMap<>();
     private Snapshot snap;
     private final int[] scrollY = {0, 0, 0, 0};
     private final int[] convScrollY = {0, 0};
@@ -580,32 +593,7 @@ final class VideoAiPanel extends LinearLayout {
         });
         this.timelineContent = new LinearLayout(context);
         this.timelineContent.setOrientation(VERTICAL);
-        this.timelineContent.setPadding(dp(16), dp(12), dp(16), dp(20));
-        this.timelineHead = new LinearLayout(context);
-        this.timelineHead.setOrientation(VERTICAL);
-        LinearLayout summaryRow = new LinearLayout(context);
-        summaryRow.setOrientation(HORIZONTAL);
-        summaryRow.setGravity(Gravity.CENTER_VERTICAL);
-        this.timelineSummary = new TextView(context);
-        this.timelineSummary.setTextColor(dim());
-        this.timelineSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
-        this.timelineSummary.setTypeface(NativeTheme.bodyTypeface());
-        summaryRow.addView(this.timelineSummary, new LinearLayout.LayoutParams(0, -2, 1f));
-        this.timelineHint = new TextView(context);
-        this.timelineHint.setText("点击片段跳转");
-        this.timelineHint.setTextColor(accent());
-        this.timelineHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        this.timelineHint.setTypeface(NativeTheme.titleTypeface());
-        summaryRow.addView(this.timelineHint, new LinearLayout.LayoutParams(-2, -2));
-        this.timelineHead.addView(summaryRow, new LinearLayout.LayoutParams(-1, -2));
-        this.timelineTrack = new LinearLayout(context);
-        this.timelineTrack.setOrientation(HORIZONTAL);
-        LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(-1, dp(9));
-        trackLp.topMargin = dp(9);
-        trackLp.bottomMargin = dp(6);
-        this.timelineHead.addView(this.timelineTrack, trackLp);
-        this.timelineHead.setVisibility(GONE);
-        this.timelineContent.addView(this.timelineHead, new LinearLayout.LayoutParams(-1, -2));
+        this.timelineContent.setPadding(dp(16), dp(10), dp(16), dp(20));
         this.timelineItems = new LinearLayout(context);
         this.timelineItems.setOrientation(VERTICAL);
         this.timelineContent.addView(this.timelineItems, new LinearLayout.LayoutParams(-1, -2));
@@ -902,7 +890,7 @@ final class VideoAiPanel extends LinearLayout {
         this.askAutoFollow = true;
         this.askPendingVisible = false;
         this.askInput.setText("");
-        this.timelineTrackSig = "";
+        this.timelinePreviewWaiters.clear();
         this.convScrollY[0] = 0;
         this.convScrollY[1] = 0;
         this.convTab = 0;
@@ -913,8 +901,6 @@ final class VideoAiPanel extends LinearLayout {
         this.timelineList.clear();
         this.askList.clear();
         this.conversationList.clear();
-        this.timelineHead.setVisibility(GONE);
-        this.timelineTrack.removeAllViews();
         styleTabs();
         styleConvTabs();
         styleConversationToggle();
@@ -946,6 +932,10 @@ final class VideoAiPanel extends LinearLayout {
         }
         pollPool.shutdownNow();
         actionPool.shutdownNow();
+        framePool.shutdownNow();
+        frameCache.clear();
+        frameLoading.clear();
+        timelinePreviewWaiters.clear();
     }
 
     int selectedTab() {
@@ -1755,27 +1745,8 @@ final class VideoAiPanel extends LinearLayout {
     private void renderTimelineTab(boolean animate) {
         JSONObject bundle = snap == null ? null : snap.bundle;
         final List<JSONObject> clips = clipsOf(bundle);
-        double duration = bundle == null ? 0.0 : bundle.optDouble("duration_s", 0.0);
-        for (int i = 0; i < clips.size(); i += 1) {
-            duration = Math.max(duration, clips.get(i).optDouble("end_s", 0.0));
-        }
-        boolean hasClips = !clips.isEmpty();
-        boolean busy = busyNow();
-        setVisible(timelineHead, hasClips);
-        setVisible(timelineSkeleton, !hasClips && busy);
-        setVisible(timelineEmpty.root, !hasClips && !busy);
-        if (!hasClips) {
-            timelineList.render(new ArrayList<TimelineRowData>(), animate, timelineBinder);
-            return;
-        }
-        timelineSummary.setText("共 " + clips.size() + " 段 · 总时长 " + fmt(duration));
-        boolean canSeek = callbacks != null && callbacks.canSeek(bvid);
-        setVisible(timelineHint, canSeek);
-
-        int[] palette = timelinePalette();
         List<TimelineRowData> rows = new ArrayList<>();
         Set<String> usedKeys = new HashSet<>();
-        StringBuilder trackSig = new StringBuilder();
         for (int i = 0; i < clips.size(); i += 1) {
             JSONObject c = clips.get(i);
             double start = c.optDouble("start_s", 0.0);
@@ -1790,32 +1761,14 @@ final class VideoAiPanel extends LinearLayout {
                 key = baseKey + "#" + n;
                 n += 1;
             }
-            int color = palette[i % palette.length];
-            String sig = start + "|" + end + "|" + title + "|" + reason + "|" + color;
-            rows.add(new TimelineRowData(key, sig, start, end, title, reason, color));
-            trackSig.append(start).append('-').append(end).append(';');
-        }
-        if (!trackSig.toString().equals(timelineTrackSig)) {
-            timelineTrackSig = trackSig.toString();
-            rebuildTimelineTrack(clips, duration, palette);
+            String sig = start + "|" + end + "|" + title + "|" + reason;
+            rows.add(new TimelineRowData(key, sig, start, end, title, reason));
         }
         timelineList.render(rows, animate, timelineBinder);
-    }
-
-    private void rebuildTimelineTrack(List<JSONObject> clips, double duration, int[] palette) {
-        timelineTrack.removeAllViews();
-        double total = Math.max(1.0, duration);
-        for (int i = 0; i < clips.size(); i += 1) {
-            JSONObject c = clips.get(i);
-            double len = Math.max(0.6, c.optDouble("end_s", 0.0) - c.optDouble("start_s", 0.0));
-            View seg = new View(context);
-            seg.setBackground(NativeTheme.rounded(palette[i % palette.length], dp(3)));
-            LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(0, dp(7), (float) (len / total));
-            segLp.leftMargin = dp(1);
-            segLp.rightMargin = dp(1);
-            segLp.gravity = Gravity.CENTER_VERTICAL;
-            timelineTrack.addView(seg, segLp);
-        }
+        boolean empty = rows.isEmpty();
+        boolean busy = busyNow();
+        setVisible(timelineSkeleton, empty && busy);
+        setVisible(timelineEmpty.root, empty && !busy);
     }
 
     private final RowBinder<TimelineRowData> timelineBinder = new RowBinder<TimelineRowData>() {
@@ -1842,62 +1795,129 @@ final class VideoAiPanel extends LinearLayout {
         }
     };
 
+    private Bitmap loadTimelineFrame(String id, double startS) {
+        AgentEngine eng = callbacks == null ? null : callbacks.engine();
+        if (eng == null || eng.sidebar() == null) return null;
+        try {
+            JSONObject result = eng.sidebar().previewFrame(id, 0L, startS);
+            String dataUrl = result == null ? "" : result.optString("data_url", "");
+            int comma = dataUrl.indexOf(',');
+            String encoded = comma >= 0 ? dataUrl.substring(comma + 1) : dataUrl;
+            if (encoded.isEmpty()) return null;
+            byte[] bytes = Base64.decode(encoded, Base64.DEFAULT);
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void requestTimelinePreview(final TimelineRowView row, TimelineRowData item) {
+        final String id = bvid == null ? "" : bvid;
+        if (id.isEmpty()) {
+            row.preview.setError();
+            return;
+        }
+        final String key = id + "|" + Math.round(item.start * 1000.0);
+        if (key.equals(row.boundFrameKey)) return;
+        row.boundFrameKey = key;
+        Bitmap cached = frameCache.get(key);
+        if (cached != null && !cached.isRecycled()) {
+            row.preview.setFrame(cached);
+            return;
+        }
+        row.preview.setLoading();
+        List<TimelineRowView> waiters = timelinePreviewWaiters.get(key);
+        if (waiters == null) {
+            waiters = new ArrayList<>();
+            timelinePreviewWaiters.put(key, waiters);
+        }
+        if (!waiters.contains(row)) waiters.add(row);
+        if (!frameLoading.add(key)) return;
+        final double startS = item.start;
+        try {
+            framePool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    final Bitmap bitmap = loadTimelineFrame(id, startS);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            frameLoading.remove(key);
+                            if (killed) return;
+                            List<TimelineRowView> list = timelinePreviewWaiters.remove(key);
+                            if (list == null || list.isEmpty()) return;
+                            if (bitmap != null) {
+                                frameCache.put(key, bitmap);
+                                for (int i = 0; i < list.size(); i += 1) {
+                                    TimelineRowView w = list.get(i);
+                                    if (w != null && key.equals(w.boundFrameKey)) w.preview.setFrame(bitmap);
+                                }
+                            } else {
+                                for (int i = 0; i < list.size(); i += 1) {
+                                    TimelineRowView w = list.get(i);
+                                    if (w != null && key.equals(w.boundFrameKey)) w.preview.setError();
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        } catch (Throwable ignored) {
+            frameLoading.remove(key);
+            timelinePreviewWaiters.remove(key);
+            row.preview.setError();
+        }
+    }
+
     private final class TimelineRowView extends LinearLayout {
-        final TextView timeLabel;
-        final View dot;
+        final TimelinePreviewView preview;
         final TextView titleView;
         final TextView range;
         final TextView body;
         double currentStart;
+        String boundFrameKey = "";
 
         TimelineRowView() {
             super(context);
             setOrientation(HORIZONTAL);
-            setPadding(0, dp(7), 0, dp(7));
-            setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
-            timeLabel = new TextView(context);
-            timeLabel.setTextColor(dim());
-            timeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f);
-            timeLabel.setTypeface(NativeTheme.numberTypeface());
-            timeLabel.setSingleLine(true);
-            timeLabel.setPadding(0, dp(3), 0, 0);
-            addView(timeLabel, new LinearLayout.LayoutParams(dp(40), -2));
-            FrameLayout dotWrap = new FrameLayout(context);
-            dot = new View(context);
-            FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(8), dp(8),
-                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            dotLp.topMargin = dp(6);
-            dotWrap.addView(dot, dotLp);
-            addView(dotWrap, new LinearLayout.LayoutParams(dp(16), dp(22)));
-            LinearLayout card = new LinearLayout(context);
-            card.setOrientation(VERTICAL);
-            card.setPadding(dp(11), dp(9), dp(11), dp(9));
-            card.setBackground(NativeTheme.rounded(card2(), dp(12)));
-            addView(card, new LinearLayout.LayoutParams(0, -2, 1f));
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(0, dp(7), dp(11), dp(7));
+            setBackground(NativeTheme.rounded(card2(), dp(14)));
+            setClipToOutline(true);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+            rowLp.bottomMargin = dp(10);
+            setLayoutParams(rowLp);
+            preview = new TimelinePreviewView(context);
+            addView(preview, new LinearLayout.LayoutParams(dp(126f), dp(80f)));
+            LinearLayout textCol = new LinearLayout(context);
+            textCol.setOrientation(VERTICAL);
+            LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            colLp.leftMargin = dp(4);
+            addView(textCol, colLp);
             titleView = new TextView(context);
             titleView.setTextColor(NativeTheme.foreground(context));
             titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
             titleView.setTypeface(NativeTheme.titleTypeface());
             titleView.setMaxLines(2);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
-            card.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+            textCol.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
             range = new TextView(context);
             range.setTextColor(faint());
             range.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
             range.setTypeface(NativeTheme.numberTypeface());
             LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(-1, -2);
             rangeLp.topMargin = dp(2);
-            card.addView(range, rangeLp);
+            textCol.addView(range, rangeLp);
             body = new TextView(context);
             body.setTextColor(dim());
             body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
             body.setTypeface(NativeTheme.bodyTypeface());
-            applyLineHeight(body, 11.2f, 1.55f);
-            body.setMaxLines(3);
+            applyLineHeight(body, 11.2f, 1.5f);
+            body.setMaxLines(2);
             body.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
-            bodyLp.topMargin = dp(5);
-            card.addView(body, bodyLp);
+            bodyLp.topMargin = dp(4);
+            textCol.addView(body, bodyLp);
             setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -1910,8 +1930,6 @@ final class VideoAiPanel extends LinearLayout {
 
         void bind(TimelineRowData item) {
             currentStart = item.start;
-            timeLabel.setText(fmt(item.start));
-            dot.setBackground(NativeTheme.circle(item.color));
             titleView.setText(item.title);
             range.setText(fmt(item.start) + " – " + fmt(item.end));
             boolean hasReason = item.reason != null && !item.reason.isEmpty();
@@ -1919,14 +1937,9 @@ final class VideoAiPanel extends LinearLayout {
             setVisible(body, hasReason);
             boolean canSeek = callbacks != null && callbacks.canSeek(bvid);
             setClickable(canSeek);
+            setContentDescription(fmt(item.start) + " " + item.title);
+            requestTimelinePreview(this, item);
         }
-    }
-
-    private int[] timelinePalette() {
-        if (dark()) {
-            return new int[]{0xFFFB7299, 0xFFA895FF, 0xFFF2C14E, 0xFF6AD3A2, 0xFFFF8A70};
-        }
-        return new int[]{0xFFFB7299, 0xFF7A5AF8, 0xFFC98A12, 0xFF2D8761, 0xFFE2553D};
     }
 
     // ---------------------------------------------------------------- tab 3: 提问
