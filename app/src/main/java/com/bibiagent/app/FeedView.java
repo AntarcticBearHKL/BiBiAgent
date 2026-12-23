@@ -2225,7 +2225,7 @@ final class FeedView extends FrameLayout {
     /** Tapping the already-active 视频流 tab reloads the feed and returns to the top. */
     void refreshFromTabClick() {
         Toast.makeText(this.context, "正在刷新推荐…", Toast.LENGTH_SHORT).show();
-        refreshHomeFeed(REFRESH_TAB);
+        reloadFeedOnTab();
     }
 
     void onActivityPaused() {
@@ -2258,18 +2258,33 @@ final class FeedView extends FrameLayout {
     }
 
     /** Returning to 视频流 from another tab: refresh when the feed is stale and at the top. */
+    void onOrientationChanged() {
+        if (this.immersive != null) {
+            this.immersive.onOrientationChanged();
+        }
+    }
+
     void onFeedTabEntered() {
-        if (this.immersiveMode || this.searchOpen || this.feedPaused) {
+        if (this.searchOpen || this.feedPaused) {
             return;
         }
-        if (!this.items.isEmpty() && !isGridAtTop()) {
-            return;
-        }
-        if (this.lastFeedLoadAt > 0L && SystemClock.elapsedRealtime() - this.lastFeedLoadAt < 30000L) {
-            return;
-        }
+        reloadFeedOnTab();
+    }
+
+    private void reloadFeedOnTab() {
         this.pendingRefreshReason = REFRESH_TAB;
+        if (this.immersiveMode) {
+            showFeedSkeleton(HomeFeedLayout.IMMERSIVE);
+            this.initialReadyReported = false;
+            load(true);
+            return;
+        }
         resetGridQueue(REFRESH_TAB);
+        this.items.clear();
+        if (this.adapter != null) this.adapter.setItems(new ArrayList<>());
+        if (this.list != null) this.list.scrollToPosition(0);
+        showFeedSkeleton(HomeFeedLayout.GRID);
+        this.initialReadyReported = false;
     }
 
     void onResumeFeed() {

@@ -306,6 +306,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.homeDrawerHost = new ChatDrawerOverlay.Host() {
             @Override
             public void onDrawerModeChanged(int mode) {
+                MainActivity.this.refreshPageOrientation();
             }
 
             @Override
@@ -1465,6 +1466,18 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return this.profileHiddenForPlayer == null || !this.profileHiddenForPlayer.isShowing();
     }
 
+    /** Douyin full-screen feed supports both portrait and landscape rotation. */
+    private boolean isDouyinFeedRotatable() {
+        if (this.overlay != null || this.feed == null || this.currentView != this.feed) return false;
+        if (!this.feed.isImmersiveMode() || this.feed.isSearchOpen()) return false;
+        if (this.myView != null || this.settingsView != null || this.messagesView != null
+            || this.moduleView != null || this.profileView != null
+            || this.tutorialView != null || this.homeGuide != null) {
+            return false;
+        }
+        return this.tabBar == null || !this.tabBar.isExpanded();
+    }
+
     private void refreshPageOrientation() {
         if (!isPlayerPageVisible()) {
             if (SideLyingMode.enabled(this)) {
@@ -1473,8 +1486,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             } else {
                 endPlayerOrientationTracking();
             }
-            if (getRequestedOrientation() != 1) {
-                setRequestedOrientation(1);
+            int target = isDouyinFeedRotatable()
+                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            if (getRequestedOrientation() != target) {
+                setRequestedOrientation(target);
             }
             return;
         }
@@ -2192,6 +2208,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.feed.applyFeedLayoutMode(mode);
         }
         updateTabBarStyle();
+        refreshPageOrientation();
         if (this.feed != null && this.currentView == this.feed && this.overlay == null
             && this.myView == null && !hasModuleOverlay() && !isAgentVisible()
             && !this.playerOpening && !this.searchVisible
@@ -2386,6 +2403,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.tutorialView = null;
         if (this.root != null) this.root.removeView(view);
         view.destroy();
+        refreshPageOrientation();
     }
 
     private void showTutorialPicker() {
@@ -3116,9 +3134,14 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     @Override // android.app.Activity
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (!isPlayerPageVisible() && newConfig.orientation != Configuration.ORIENTATION_PORTRAIT) {
+        boolean douyinRotatable = isDouyinFeedRotatable();
+        if (!isPlayerPageVisible() && newConfig.orientation != Configuration.ORIENTATION_PORTRAIT
+            && !douyinRotatable) {
             setRequestedOrientation(1);
             return;
+        }
+        if (douyinRotatable && this.feed != null) {
+            this.feed.onOrientationChanged();
         }
         if (this.overlay != null) {
             this.overlay.relayoutForConfiguration();

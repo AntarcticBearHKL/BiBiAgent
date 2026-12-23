@@ -194,6 +194,7 @@ final class ImmersiveFeedView extends FrameLayout {
         this.layoutManager = linearLayoutManager;
         recyclerView.setLayoutManager(linearLayoutManager);
         this.list.setHasFixedSize(true);
+        this.list.setItemAnimator(null);
         this.list.setClipToPadding(false);
         this.list.setOverScrollMode(2);
         this.list.setItemViewCacheSize(3);
@@ -523,6 +524,26 @@ final class ImmersiveFeedView extends FrameLayout {
             this.danmaku = null;
         }
         this.playerView = null;
+    }
+
+    void onOrientationChanged() {
+        post(new Runnable() {
+            @Override
+            public void run() {
+                if (ImmersiveFeedView.this.list != null) {
+                    ImmersiveFeedView.this.list.requestLayout();
+                }
+                ImmersiveFeedView.this.updateActiveVideoHeight();
+            }
+        });
+    }
+
+    @Override // android.view.View
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w != oldw || h != oldh) {
+            onOrientationChanged();
+        }
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1822,15 +1843,14 @@ final class ImmersiveFeedView extends FrameLayout {
             int nav = navigationBar(context);
             this.backdrop = new ImageView(context);
             this.backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            if (Build.VERSION.SDK_INT >= 31) {
-                this.backdrop.setRenderEffect(RenderEffect.createBlurEffect(NativeTheme.dp(context, 64.0f), NativeTheme.dp(context, 64.0f), Shader.TileMode.CLAMP));
-            }
             addView(this.backdrop, new FrameLayout.LayoutParams(-1, -1));
             this.backdropScrim = new View(context);
             this.backdropScrim.setBackgroundColor(1711276032);
             addView(this.backdropScrim, new FrameLayout.LayoutParams(-1, -1));
             this.liveBackdrop = new LiveVideoBackdropView(context);
             this.liveBackdrop.setOpaqueFallback(false);
+            this.liveBackdrop.setFrameIntervalMs(160L);
+            this.liveBackdrop.setCaptureEnabled(false);
             addView(this.liveBackdrop, new FrameLayout.LayoutParams(-1, -1));
             this.cover = new ImageView(context);
             this.cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -2127,35 +2147,71 @@ final class ImmersiveFeedView extends FrameLayout {
             int iconTotal = likeHeight + coinHeight + favoriteHeight + commentHeight + shareHeight;
             int blockHeight = avatarHeight + nameGap + nameHeight;
             int gap = NativeTheme.dp(getContext(), 14.0f);
-            int iconStep = likeHeight + gap;
-            int shareBottom = titleTop - NativeTheme.dp(getContext(), 12.0f) + iconStep;
-            int columnTop = shareBottom - (blockHeight + iconTotal + (gap * 5));
-            int minTop = statusBar(getContext()) + NativeTheme.dp(getContext(), 20.0f);
-            if (columnTop < minTop) {
-                columnTop = minTop;
-                gap = Math.max(NativeTheme.dp(getContext(), 6.0f), (shareBottom - columnTop - blockHeight - iconTotal) / 5);
+            boolean landscape = getWidth() > height;
+            boolean railVisChanged = false;
+            if (landscape) {
+                railVisChanged = this.avatarBox.getVisibility() != GONE || this.railOwner.getVisibility() != GONE;
+                this.avatarBox.setVisibility(GONE);
+                this.railOwner.setVisibility(GONE);
+                int minTopL = NativeTheme.dp(getContext(), 12.0f);
+                int maxBottomL = height - NativeTheme.dp(getContext(), 140.0f);
+                int gapL = Math.max(NativeTheme.dp(getContext(), 2.0f),
+                    Math.min(gap, Math.max(0, (maxBottomL - minTopL - iconTotal) / 4)));
+                int total = iconTotal + (gapL * 4);
+                int y = Math.min(minTopL, Math.max(minTopL, maxBottomL - total));
+                placeTop(this.likeGroup, y);
+                y += likeHeight + gapL;
+                placeTop(this.coinGroup, y);
+                y += coinHeight + gapL;
+                placeTop(this.favoriteGroup, y);
+                y += favoriteHeight + gapL;
+                placeTop(this.commentGroup, y);
+                y += commentHeight + gapL;
+                placeTop(this.shareGroup, y);
+            } else {
+                boolean ownerVisible = this.railOwner.getText() != null && this.railOwner.getText().length() > 0;
+                railVisChanged = this.avatarBox.getVisibility() != VISIBLE
+                    || this.railOwner.getVisibility() != (ownerVisible ? VISIBLE : GONE);
+                this.avatarBox.setVisibility(VISIBLE);
+                this.railOwner.setVisibility(ownerVisible ? VISIBLE : GONE);
+                int iconStep = likeHeight + gap;
+                int shareBottom = titleTop - NativeTheme.dp(getContext(), 12.0f) + iconStep;
+                int columnTop = shareBottom - (blockHeight + iconTotal + (gap * 5));
+                int minTop = statusBar(getContext()) + NativeTheme.dp(getContext(), 20.0f);
+                if (columnTop < minTop) {
+                    columnTop = minTop;
+                    gap = Math.max(NativeTheme.dp(getContext(), 6.0f), (shareBottom - columnTop - blockHeight - iconTotal) / 5);
+                }
+                int y = columnTop;
+                placeTop(this.avatarBox, y);
+                y += avatarHeight + nameGap;
+                if (nameHeight > 0) {
+                    placeTop(this.railOwner, y);
+                    y += nameHeight;
+                }
+                y += gap;
+                placeTop(this.likeGroup, y);
+                y += likeHeight + gap;
+                placeTop(this.coinGroup, y);
+                y += coinHeight + gap;
+                placeTop(this.favoriteGroup, y);
+                y += favoriteHeight + gap;
+                placeTop(this.commentGroup, y);
+                placeTop(this.shareGroup, shareBottom - shareHeight);
             }
-            int y = columnTop;
-            placeTop(this.avatarBox, y);
-            y += avatarHeight + nameGap;
-            if (nameHeight > 0) {
-                placeTop(this.railOwner, y);
-                y += nameHeight;
-            }
-            y += gap;
-            placeTop(this.likeGroup, y);
-            y += likeHeight + gap;
-            placeTop(this.coinGroup, y);
-            y += coinHeight + gap;
-            placeTop(this.favoriteGroup, y);
-            y += favoriteHeight + gap;
-            placeTop(this.commentGroup, y);
-            placeTop(this.shareGroup, shareBottom - shareHeight);
             FrameLayout.LayoutParams ownerParams = (FrameLayout.LayoutParams) this.owner.getLayoutParams();
             int ownerBottom = (height - titleTop) + NativeTheme.dp(getContext(), 4.0f);
             if (ownerParams.bottomMargin != ownerBottom) {
                 ownerParams.bottomMargin = ownerBottom;
                 this.owner.setLayoutParams(ownerParams);
+            }
+            if (railVisChanged) {
+                this.rail.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        ImmersivePageView.this.positionRail();
+                    }
+                });
             }
         }
 
@@ -2342,21 +2398,28 @@ final class ImmersiveFeedView extends FrameLayout {
             this.owner.setVisibility((item.owner == null || item.owner.isEmpty()) ? 4 : 0);
             this.railOwner.setText(item.owner);
             this.railOwner.setVisibility((item.owner == null || item.owner.isEmpty()) ? 8 : 0);
-            this.cover.setImageDrawable(null);
-            this.backdrop.setImageDrawable(null);
-            this.liveBackdrop.clearFrame();
-            this.cover.setVisibility(0);
-            this.backdrop.setVisibility(0);
-            this.backdropScrim.setVisibility(0);
-            if (!item.pic.isEmpty()) {
-                Glide.with(this).load(item.pic).fitCenter().into(this.cover);
-                Glide.with(this).load(item.pic).centerCrop().into(this.backdrop);
-            }
-            if (item.ownerFace.isEmpty()) {
-                Glide.with(this).clear(this.avatar);
-                this.avatar.setImageDrawable(null);
-            } else {
-                Glide.with(this).load(item.ownerFace).transform(new CircleCrop()).into(this.avatar);
+            if (changed) {
+                this.cover.setImageDrawable(null);
+                this.backdrop.setImageDrawable(null);
+                this.liveBackdrop.clearFrame();
+                this.cover.setVisibility(0);
+                this.backdrop.setVisibility(0);
+                this.backdropScrim.setVisibility(0);
+                if (!item.pic.isEmpty()) {
+                    Glide.with(this).load(item.pic).fitCenter().into(this.cover);
+                    int bw = 72;
+                    int bh = Math.max(32, Math.min(220,
+                        Math.round(bw * (float) getResources().getDisplayMetrics().heightPixels
+                            / Math.max(1, getResources().getDisplayMetrics().widthPixels))));
+                    Glide.with(this).load(item.pic).override(bw, bh)
+                        .transform(BlurredBackdropTransform.INSTANCE).into(this.backdrop);
+                }
+                if (item.ownerFace.isEmpty()) {
+                    Glide.with(this).clear(this.avatar);
+                    this.avatar.setImageDrawable(null);
+                } else {
+                    Glide.with(this).load(item.ownerFace).transform(new CircleCrop()).into(this.avatar);
+                }
             }
             this.main.removeCallbacks(this.shareResetRunnable);
             if (this.shareLabel != null) {
