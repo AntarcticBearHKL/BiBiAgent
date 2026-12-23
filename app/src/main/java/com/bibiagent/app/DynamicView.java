@@ -211,7 +211,7 @@ final class DynamicView extends FrameLayout {
         linearLayout.setGravity(1);
         linearLayout.setPadding(dp(40.0f), 0, dp(40.0f), 0);
         FrameLayout iconWrap = new FrameLayout(context);
-        iconWrap.setBackground(NativeTheme.rounded(NativeTheme.navSoft(context), dp(28.0f)));
+        iconWrap.setBackground(NativeTheme.rounded(NativeTheme.tabPill(context), dp(28.0f)));
         linearLayout.addView(iconWrap, new LinearLayout.LayoutParams(dp(56.0f), dp(56.0f)));
         this.stateIcon = new ImageView(context);
         this.stateIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -236,12 +236,12 @@ final class DynamicView extends FrameLayout {
         detailParams.topMargin = dp(6.0f);
         linearLayout.addView(this.stateDetail, detailParams);
         this.stateButton = new TextView(context);
-        this.stateButton.setTextColor(NativeTheme.navBlue(context));
+        this.stateButton.setTextColor(NativeTheme.TAB_PINK);
         this.stateButton.setTextSize(2, 12.0f);
         this.stateButton.setTypeface(NativeTheme.boldTypeface());
         this.stateButton.setGravity(17);
         this.stateButton.setPadding(dp(18.0f), 0, dp(18.0f), 0);
-        this.stateButton.setBackground(NativeTheme.rounded(NativeTheme.navSoft(context), dp(10.0f)));
+        this.stateButton.setBackground(NativeTheme.rounded(NativeTheme.tabPill(context), dp(10.0f)));
         this.stateButton.setOnClickListener(new View.OnClickListener() {
         final DynamicView f$0 = DynamicView.this; // from class: com.bibiagent.app.DynamicView$$ExternalSyntheticLambda0
             @Override // android.view.View.OnClickListener
@@ -410,7 +410,7 @@ final class DynamicView extends FrameLayout {
         this.stateButton.setText(action);
         this.stateButton.setVisibility((action == null || action.isEmpty()) ? 8 : 0);
         this.stateIcon.setImageResource(iconRes);
-        this.stateIcon.setColorFilter(NativeTheme.navBlue(getContext()));
+        this.stateIcon.setColorFilter(NativeTheme.TAB_PINK);
         this.stateAction = actionKind;
         this.stateView.setVisibility(0);
         this.loadingView.setVisibility(8);

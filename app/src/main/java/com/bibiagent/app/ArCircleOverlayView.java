@@ -35,8 +35,7 @@ final class ArCircleOverlayView extends View {
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setVisibility(GONE);
-        boolean dark = NativeTheme.isDark(context);
-        int accent = dark ? 0xFF8AA7FF : 0xFF2F5BEA;
+        int accent = NativeTheme.TAB_PINK;
         halo.setStyle(Paint.Style.STROKE);
         halo.setStrokeCap(Paint.Cap.ROUND);
         halo.setStrokeJoin(Paint.Join.ROUND);
@@ -48,7 +47,7 @@ final class ArCircleOverlayView extends View {
         stroke.setStrokeWidth(NativeTheme.dp(context, 2.4f));
         stroke.setColor(accent);
         fill.setStyle(Paint.Style.FILL);
-        fill.setColor((accent & 0x00FFFFFF) | 0x102F5BEA);
+        fill.setColor((accent & 0x00FFFFFF) | 0x26000000);
         dim.setStyle(Paint.Style.FILL);
         dim.setColor(0x2E0B0F17);
         brush.setStyle(Paint.Style.FILL);

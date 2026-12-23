@@ -236,7 +236,7 @@ final class FavoriteFolderDrawer {
         box.setGravity(17);
         ProgressBar progress = new ProgressBar(this.context, null, android.R.attr.progressBarStyleSmall);
         progress.setIndeterminate(true);
-        progress.getIndeterminateDrawable().setColorFilter(NativeTheme.ACCENT, android.graphics.PorterDuff.Mode.SRC_IN);
+        progress.getIndeterminateDrawable().setColorFilter(NativeTheme.TAB_PINK, android.graphics.PorterDuff.Mode.SRC_IN);
         box.addView(progress, new LinearLayout.LayoutParams(dp(28.0f), dp(28.0f)));
         return box;
     }
@@ -267,7 +267,7 @@ final class FavoriteFolderDrawer {
         done.setText("完成");
         done.setTextSize(2, 14.0f);
         done.setTypeface(NativeTheme.titleTypeface());
-        done.setTextColor(NativeTheme.ACCENT);
+        done.setTextColor(NativeTheme.TAB_PINK);
         done.setPadding(dp(12.0f), dp(8.0f), dp(8.0f), dp(8.0f));
         done.setOnClickListener(new View.OnClickListener() {
             @Override // android.view.View.OnClickListener
@@ -281,11 +281,11 @@ final class FavoriteFolderDrawer {
     }
 
     private int accentTint(int alpha) {
-        return (alpha << 24) | (NativeTheme.ACCENT & 0xFFFFFF);
+        return (alpha << 24) | (NativeTheme.TAB_PINK & 0xFFFFFF);
     }
 
     private int selectedRowColor() {
-        return accentTint(NativeTheme.isDark(this.context) ? 46 : 31);
+        return NativeTheme.tabPill(this.context);
     }
 
     private View folderRow(final FavoriteFolder folder) {
@@ -304,14 +304,14 @@ final class FavoriteFolderDrawer {
         title.setText(folder.title);
         title.setTextSize(2, 14.0f);
         title.setTypeface(NativeTheme.titleTypeface());
-        title.setTextColor(folder.faved ? NativeTheme.ACCENT : NativeTheme.foreground(this.context));
+        title.setTextColor(folder.faved ? NativeTheme.TAB_PINK : NativeTheme.foreground(this.context));
         title.setMaxLines(1);
         copy.addView(title);
         TextView count = new TextView(this.context);
         count.setText(folder.count + " 个内容");
         count.setTextSize(2, 11.0f);
         count.setTypeface(NativeTheme.bodyTypeface());
-        count.setTextColor(folder.faved ? NativeTheme.blend(NativeTheme.tertiary(this.context), NativeTheme.ACCENT, 0.55f) : NativeTheme.tertiary(this.context));
+        count.setTextColor(folder.faved ? NativeTheme.blend(NativeTheme.tertiary(this.context), NativeTheme.TAB_PINK, 0.55f) : NativeTheme.tertiary(this.context));
         LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(-2, -2);
         countParams.topMargin = dp(2.0f);
         copy.addView(count, countParams);
@@ -337,7 +337,7 @@ final class FavoriteFolderDrawer {
         row.setText("+ 新建收藏夹");
         row.setTextSize(2, 14.0f);
         row.setTypeface(NativeTheme.titleTypeface());
-        row.setTextColor(NativeTheme.ACCENT);
+        row.setTextColor(NativeTheme.TAB_PINK);
         row.setGravity(8388627);
         row.setPadding(dp(14.0f), 0, dp(14.0f), 0);
         GradientDrawable background = NativeTheme.rounded(rowColor(), dp(6.0f));

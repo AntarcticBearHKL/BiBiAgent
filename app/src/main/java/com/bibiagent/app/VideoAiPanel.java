@@ -274,7 +274,7 @@ final class VideoAiPanel extends LinearLayout {
         this.askPending.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         this.askPending.setGravity(Gravity.CENTER);
         this.askPending.setPadding(dp(10), dp(6), dp(10), dp(6));
-        this.askPending.setBackground(NativeTheme.rounded(dark() ? 0x332F5BEA : 0x142F5BEA, dp(10)));
+        this.askPending.setBackground(NativeTheme.rounded(dark() ? 0x33FB7299 : 0x14FB7299, dp(10)));
         this.askPending.setVisibility(GONE);
         LinearLayout.LayoutParams pendingLp = new LinearLayout.LayoutParams(-1, -2);
         pendingLp.leftMargin = dp(16);
@@ -1337,9 +1337,9 @@ final class VideoAiPanel extends LinearLayout {
 
     private int[] timelinePalette() {
         if (dark()) {
-            return new int[]{0xFF8AA7FF, 0xFFA895FF, 0xFFF2C14E, 0xFF6AD3A2, 0xFFFF8A70};
+            return new int[]{0xFFFB7299, 0xFFA895FF, 0xFFF2C14E, 0xFF6AD3A2, 0xFFFF8A70};
         }
-        return new int[]{0xFF2F5BEA, 0xFF7A5AF8, 0xFFC98A12, 0xFF2D8761, 0xFFE2553D};
+        return new int[]{0xFFFB7299, 0xFF7A5AF8, 0xFFC98A12, 0xFF2D8761, 0xFFE2553D};
     }
 
     // ---------------------------------------------------------------- tab 3: ask
@@ -1516,7 +1516,7 @@ final class VideoAiPanel extends LinearLayout {
                     ImageView image = new ImageView(context);
                     image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                     GradientDrawable bg = NativeTheme.rounded(dark() ? 0xFF24262D : 0xFFEDE8DF, dp(11));
-                    bg.setStroke(Math.max(1, dp(1.2f)), dark() ? 0x998AA7FF : 0x882F5BEA);
+                    bg.setStroke(Math.max(1, dp(1.2f)), dark() ? 0x99FB7299 : 0x88FB7299);
                     image.setBackground(bg);
                     image.setClipToOutline(true);
                     Glide.with(context).load(file).centerCrop().into(image);
@@ -1532,9 +1532,9 @@ final class VideoAiPanel extends LinearLayout {
             TextView bubble = new TextView(context);
             bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
             bubble.setLineSpacing(dp(2f), 1.35f);
-            bubble.setTextColor(dark() ? 0xFFDDE5FF : 0xFF1A2440);
+            bubble.setTextColor(dark() ? 0xFFFFD1DE : 0xFF5A2434);
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(dark() ? 0xFF263254 : 0xFFE8ECFF);
+            bg.setColor(dark() ? 0x33FB7299 : 0xFFFFECF1);
             float r = dp(16);
             bg.setCornerRadii(new float[]{r, r, r, r, dp(4), dp(4), r, r});
             bubble.setBackground(bg);
@@ -1745,7 +1745,7 @@ final class VideoAiPanel extends LinearLayout {
             btn.setGravity(Gravity.CENTER);
             btn.setPadding(dp(14), 0, dp(14), 0);
             GradientDrawable bg = NativeTheme.rounded(accentSoft(), dp(15));
-            bg.setStroke(Math.max(1, dp(0.7f)), dark() ? 0x558AA7FF : 0x332F5BEA);
+            bg.setStroke(Math.max(1, dp(0.7f)), dark() ? 0x55FB7299 : 0x33FB7299);
             btn.setBackground(bg);
             btn.setOnClickListener(new OnClickListener() {
                 @Override
@@ -1915,11 +1915,11 @@ final class VideoAiPanel extends LinearLayout {
     }
 
     private int accent() {
-        return dark() ? 0xFF8AA7FF : 0xFF2F5BEA;
+        return dark() ? 0xFFFB7299 : 0xFFFB7299;
     }
 
     private int accentSoft() {
-        return dark() ? 0xFF1D2742 : 0xFFE8ECFF;
+        return dark() ? 0x33FB7299 : 0xFFFFECF1;
     }
 
     private int dim() {

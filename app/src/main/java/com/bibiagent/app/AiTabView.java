@@ -233,8 +233,8 @@ final class AiTabView extends FrameLayout {
         this.colText = dark ? 0xFFF1EEE6 : 0xFF202126;
         this.colTextDim = dark ? 0xFFB3AFA6 : 0xFF6F6C66;
         this.colTextFaint = dark ? 0xFF7D7971 : 0xFFA29D94;
-        this.colAccent = dark ? 0xFF8AA7FF : 0xFF2F5BEA;
-        this.colAccentSoft = dark ? 0xFF1D2742 : 0xFFE8ECFF;
+        this.colAccent = dark ? 0xFFFB7299 : 0xFFFB7299;
+        this.colAccentSoft = dark ? 0x33FB7299 : 0xFFFFECF1;
         this.colLine = dark ? 0x17FFFFFF : 0x1A1F1C17;
         this.colTlLine = dark ? 0x2BFFFFFF : 0x261F1C17;
         this.colDanger = dark ? 0xFFFF7F78 : 0xFFD54848;

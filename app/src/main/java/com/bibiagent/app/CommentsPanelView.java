@@ -2380,7 +2380,7 @@ final class CommentsPanelView extends FrameLayout {
             final boolean loading = state != null && state.loading;
             boolean noMore = !loading && !showMore;
             this.button.setText(loading ? "加载中…" : noMore ? "没有更多回复" : "加载更多回复");
-            int accent = NativeTheme.navBlue(getContext());
+            int accent = NativeTheme.TAB_PINK;
             int gray = NativeTheme.tertiary(getContext());
             int base = noMore
                     ? Color.argb(190, Color.red(gray), Color.green(gray), Color.blue(gray))
@@ -2608,7 +2608,7 @@ final class CommentsPanelView extends FrameLayout {
             metricRow.addView(this.likes, new LinearLayout.LayoutParams(0, -2, 1.5f));
             this.replyCount = metric(context);
             metricRow.addView(this.replyCount, new LinearLayout.LayoutParams(0, -2, 1.5f));
-            this.replyIcon = CommentsPanelView.tinted(context, R.drawable.ic_comment_bubble, NativeTheme.navBlue(context));
+            this.replyIcon = CommentsPanelView.tinted(context, R.drawable.ic_comment_bubble, NativeTheme.TAB_PINK);
             this.replySpinner = new RotateDrawable();
             this.replySpinner.setDrawable(this.replyIcon);
             this.replySpinner.setPivotX(0.5f);
@@ -2736,7 +2736,7 @@ final class CommentsPanelView extends FrameLayout {
             boolean expandable = total > 0 || (state != null && (!state.items.isEmpty() || state.expanded));
             this.onToggle = expandable ? toggle : null;
             this.replyCount.setText(" " + NativeTheme.count(total));
-            this.replyCount.setTextColor(NativeTheme.navBlue(getContext()));
+            this.replyCount.setTextColor(NativeTheme.TAB_PINK);
             boolean loading = state != null && state.userLoading;
             setReplyLoading(loading);
             String nextAvatar = item.avatar == null ? "" : item.avatar;

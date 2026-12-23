@@ -609,11 +609,11 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
 
     private void updateSettings() {
         this.qualityValue.setText(qualityLabel(this.quality));
-        this.qualityValue.setTextColor(NativeTheme.navBlue(this.context));
+        this.qualityValue.setTextColor(NativeTheme.TAB_PINK);
         this.danmakuValue.setText(this.danmakuOn ? "开" : "关");
-        this.danmakuValue.setTextColor(this.danmakuOn ? NativeTheme.navBlue(this.context) : NativeTheme.tertiary(this.context));
+        this.danmakuValue.setTextColor(this.danmakuOn ? NativeTheme.TAB_PINK : NativeTheme.tertiary(this.context));
         this.loopValue.setText(this.loopOn ? "开" : "关");
-        this.loopValue.setTextColor(this.loopOn ? NativeTheme.navBlue(this.context) : NativeTheme.tertiary(this.context));
+        this.loopValue.setTextColor(this.loopOn ? NativeTheme.TAB_PINK : NativeTheme.tertiary(this.context));
     }
 
     private void cycleQuality() {

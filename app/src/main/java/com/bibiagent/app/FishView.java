@@ -451,7 +451,7 @@ final class FishView extends FrameLayout {
         sendButton.setTypeface(NativeTheme.titleTypeface());
         sendButton.setTextColor(0xFFFFFFFF);
         sendButton.setGravity(Gravity.CENTER);
-        sendButton.setBackground(NativeTheme.circle(NativeTheme.navBlue(context)));
+        sendButton.setBackground(NativeTheme.circle(NativeTheme.TAB_PINK));
         sendButton.setContentDescription("发送");
         sendButton.setOnClickListener(new OnClickListener() {
             @Override
@@ -621,11 +621,11 @@ final class FishView extends FrameLayout {
     // ------------------------------------------------------------ empty state
 
     private int accentSoft() {
-        return NativeTheme.isDark(context) ? 0x1F4C9BFF : 0x14005FB8;
+        return NativeTheme.isDark(context) ? 0x33FB7299 : 0x1FFB7299;
     }
 
     private int accentText() {
-        return NativeTheme.isDark(context) ? 0xFF7FB8FF : 0xFF005FB8;
+        return NativeTheme.isDark(context) ? 0xFFFF8FB0 : 0xFFFB7299;
     }
 
     private GradientDrawable roundedTop(int color, float radius) {
@@ -648,7 +648,7 @@ final class FishView extends FrameLayout {
 
         ImageView mark = new ImageView(context);
         mark.setImageResource(R.drawable.ic_nav_ai);
-        mark.setColorFilter(NativeTheme.navBlue(context));
+        mark.setColorFilter(NativeTheme.TAB_PINK);
         mark.setPadding(dp(7), dp(7), dp(7), dp(7));
         mark.setBackground(NativeTheme.rounded(accentSoft(), dp(11)));
         brand.addView(mark, new LinearLayout.LayoutParams(dp(34), dp(34)));
@@ -729,7 +729,7 @@ final class FishView extends FrameLayout {
 
             ImageView icon = new ImageView(context);
             icon.setImageResource(R.drawable.ic_nav_ai);
-            icon.setColorFilter(NativeTheme.navBlue(context));
+            icon.setColorFilter(NativeTheme.TAB_PINK);
             icon.setPadding(dp(6), dp(6), dp(6), dp(6));
             icon.setBackground(NativeTheme.rounded(accentSoft(), dp(8)));
             LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(25), dp(25));
@@ -1729,7 +1729,7 @@ final class FishView extends FrameLayout {
         button.setPadding(dp(16), 0, dp(16), 0);
         if (primary) {
             button.setTextColor(0xFFFFFFFF);
-            button.setBackground(NativeTheme.rounded(NativeTheme.navBlue(context), dp(19)));
+            button.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, dp(19)));
         } else {
             button.setTextColor(NativeTheme.foreground(context));
             button.setBackground(NativeTheme.rounded(NativeTheme.glass(context), dp(19)));
@@ -1766,7 +1766,7 @@ final class FishView extends FrameLayout {
         } else {
             sendButton.setText("↑");
             sendButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
-            sendButton.setBackground(NativeTheme.circle(NativeTheme.navBlue(context)));
+            sendButton.setBackground(NativeTheme.circle(NativeTheme.TAB_PINK));
             sendButton.setTextColor(0xFFFFFFFF);
             sendButton.setContentDescription("发送");
             boolean ready = composer.getText().toString().trim().length() > 0;
@@ -2007,7 +2007,7 @@ final class FishView extends FrameLayout {
             body.setOrientation(LinearLayout.VERTICAL);
             body.setPadding(dp(12), dp(10), dp(12), dp(10));
             GradientDrawable bg = NativeTheme.rounded(active
-                ? (NativeTheme.isDark(context) ? 0x224C9BFF : 0x1A4C9BFF)
+                ? (NativeTheme.isDark(context) ? 0x33FB7299 : 0x1FFB7299)
                 : NativeTheme.isDark(context) ? 0x0AFFFFFF : 0x05000000, dp(14));
             body.setBackground(bg);
             body.setClickable(true);
@@ -2916,7 +2916,7 @@ final class FishView extends FrameLayout {
         GradientDrawable bg = NativeTheme.rounded(
             NativeTheme.isDark(context) ? 0xFF24262D : 0xFFEDE8DF, dp(12));
         bg.setStroke(Math.max(1, dp(1.2f)),
-            NativeTheme.isDark(context) ? 0x998AA7FF : 0x882F5BEA);
+            NativeTheme.isDark(context) ? 0x99FB7299 : 0x88FB7299);
         image.setBackground(bg);
         image.setClipToOutline(true);
         String label = ref.label == null ? "" : ref.label.trim();
@@ -3455,7 +3455,7 @@ final class FishView extends FrameLayout {
         });
         header.addView(headerText("回复", 12f, NativeTheme.foreground(context), true));
         if (running) {
-            TextView state = headerText("正在生成", 11f, NativeTheme.BLUE, false);
+            TextView state = headerText("正在生成", 11f, NativeTheme.TAB_PINK, false);
             LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(-2, -2);
             stateParams.leftMargin = dp(6);
             header.addView(state, stateParams);
@@ -3508,7 +3508,7 @@ final class FishView extends FrameLayout {
                 countParams.leftMargin = dp(6);
                 traceHeader.addView(count, countParams);
                 if (traceRunning) {
-                    TextView live = headerText("进行中", 11f, NativeTheme.BLUE, false);
+                    TextView live = headerText("进行中", 11f, NativeTheme.TAB_PINK, false);
                     LinearLayout.LayoutParams liveParams = new LinearLayout.LayoutParams(-2, -2);
                     liveParams.leftMargin = dp(6);
                     traceHeader.addView(live, liveParams);
@@ -3882,9 +3882,9 @@ final class FishView extends FrameLayout {
             ? AgentAssets.label(step.tool) : step.title;
         String titleText = thinking ? "思考" : call ? ("工具调用：" + label) : result ? ("工具调用结果：" + label) : label;
         int dotColor;
-        if (thinking) dotColor = running ? NativeTheme.BLUE : NativeTheme.tertiary(context);
+        if (thinking) dotColor = running ? NativeTheme.TAB_PINK : NativeTheme.tertiary(context);
         else if (call) dotColor = COLOR_TOOL_CALL;
-        else if (result) dotColor = "failed".equals(step.state) ? COLOR_ERR : (running ? NativeTheme.BLUE : NativeTheme.BLUE);
+        else if (result) dotColor = "failed".equals(step.state) ? COLOR_ERR : (running ? NativeTheme.TAB_PINK : NativeTheme.TAB_PINK);
         else dotColor = NativeTheme.tertiary(context);
         String thought = step.thinking == null ? "" : step.thinking.trim();
         String preview;
@@ -3970,7 +3970,7 @@ final class FishView extends FrameLayout {
         label.setTypeface(NativeTheme.bodyTypeface());
         row.addView(label);
         View cursor = new View(context);
-        cursor.setBackground(NativeTheme.rounded(NativeTheme.BLUE, dp(1.5f)));
+        cursor.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, dp(1.5f)));
         LinearLayout.LayoutParams cursorParams = new LinearLayout.LayoutParams(dp(6), dp(13));
         cursorParams.leftMargin = dp(6);
         row.addView(cursor, cursorParams);
@@ -3979,7 +3979,7 @@ final class FishView extends FrameLayout {
 
     private View buildCursor() {
         View cursor = new View(context);
-        cursor.setBackground(NativeTheme.rounded(NativeTheme.BLUE, dp(1.5f)));
+        cursor.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, dp(1.5f)));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(7), dp(14));
         params.topMargin = dp(2);
         cursor.setLayoutParams(params);
@@ -4727,7 +4727,7 @@ final class FishView extends FrameLayout {
             else if (ordered) markerText = counter + ".";
             else markerText = nested ? "◦" : "•";
             marker.setText(markerText);
-            marker.setTextColor(taskDone ? NativeTheme.BLUE : NativeTheme.secondary(context));
+            marker.setTextColor(taskDone ? NativeTheme.TAB_PINK : NativeTheme.secondary(context));
             marker.setTextSize(TypedValue.COMPLEX_UNIT_SP, ordered || taskOpen || taskDone ? 13f : 13f);
             marker.setTypeface(NativeTheme.bodyTypeface());
             marker.setPadding(0, dp(2), dp(8), 0);
@@ -4802,7 +4802,7 @@ final class FishView extends FrameLayout {
                 int start = out.length();
                 out.append(matcher.group(4));
                 out.setSpan(new TypefaceSpan("monospace"), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                out.setSpan(new ForegroundColorSpan(NativeTheme.BLUE), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new ForegroundColorSpan(NativeTheme.TAB_PINK), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (matcher.group(5) != null) {
                 String label = matcher.group(5);
                 String url = matcher.group(6) == null ? "" : matcher.group(6);
@@ -4813,7 +4813,7 @@ final class FishView extends FrameLayout {
                 } else {
                     out.setSpan(new UnderlineSpan(), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
-                out.setSpan(new ForegroundColorSpan(NativeTheme.BLUE), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new ForegroundColorSpan(NativeTheme.TAB_PINK), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 out.setSpan(new StyleSpan(Typeface.NORMAL), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (matcher.group(7) != null || matcher.group(8) != null) {
                 String value = matcher.group(7) != null ? matcher.group(7) : matcher.group(8);
@@ -4865,11 +4865,11 @@ final class FishView extends FrameLayout {
     }
 
     private int stateColor(String state) {
-        if (state == null) return NativeTheme.BLUE;
+        if (state == null) return NativeTheme.TAB_PINK;
         switch (state) {
             case "running":
             case "waiting":
-                return NativeTheme.BLUE;
+                return NativeTheme.TAB_PINK;
             case "ok":
             case "done":
                 return COLOR_OK;
@@ -4880,7 +4880,7 @@ final class FishView extends FrameLayout {
             case "error":
                 return COLOR_ERR;
             default:
-                return NativeTheme.BLUE;
+                return NativeTheme.TAB_PINK;
         }
     }
 

@@ -271,13 +271,13 @@ final class EpisodesView extends FrameLayout {
             boolean current = page.cid == EpisodesView.this.currentCid;
             String text = (page.title == null || page.title.isEmpty()) ? "P" + page.page : page.title;
             holder.title.setText(text);
-            holder.title.setTextColor(current ? NativeTheme.navBlue(EpisodesView.this.getContext()) : NativeTheme.foreground(EpisodesView.this.getContext()));
+            holder.title.setTextColor(current ? NativeTheme.TAB_PINK : NativeTheme.foreground(EpisodesView.this.getContext()));
             long watched = EpisodesView.this.watchedSeconds(page);
             boolean seen = EpisodesView.this.watched(page);
             holder.duration.setText(EpisodesView.progressText(page, watched, seen));
             TextView textView = holder.duration;
             if (current) {
-                iSecondary = NativeTheme.navBlue(EpisodesView.this.getContext());
+                iSecondary = NativeTheme.TAB_PINK;
             } else if (watched > 0 || seen) {
                 iSecondary = NativeTheme.secondary(EpisodesView.this.getContext());
             } else {

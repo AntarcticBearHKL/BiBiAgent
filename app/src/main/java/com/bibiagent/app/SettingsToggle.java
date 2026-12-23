@@ -20,7 +20,7 @@ final class SettingsToggle extends View {
         super(context);
         this.textPaint = new Paint(1);
         this.checked = false;
-        this.accentColor = NativeTheme.navBlue(context);
+        this.accentColor = NativeTheme.TAB_PINK;
         this.textPaint.setTextSize(NativeTheme.dp(context, 12.0f));
         this.textPaint.setTypeface(NativeTheme.bodyTypeface());
         this.textPaint.setTextAlign(Paint.Align.LEFT);

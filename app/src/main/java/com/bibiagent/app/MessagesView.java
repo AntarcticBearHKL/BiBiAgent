@@ -679,7 +679,7 @@ final class MessagesView extends FrameLayout {
             badge.setGravity(17);
             badge.setMinWidth(NativeTheme.dp(this.context, 18.0f));
             badge.setPadding(NativeTheme.dp(this.context, 5.0f), 0, NativeTheme.dp(this.context, 5.0f), 0);
-            badge.setBackground(NativeTheme.rounded(NativeTheme.navBlue(this.context), NativeTheme.dp(this.context, 9.0f)));
+            badge.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, NativeTheme.dp(this.context, 9.0f)));
             LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(-2, NativeTheme.dp(this.context, 18.0f));
             badgeParams.leftMargin = NativeTheme.dp(this.context, 8.0f);
             bottom.addView(badge, badgeParams);
@@ -820,7 +820,7 @@ final class MessagesView extends FrameLayout {
         this.sendButton.setTypeface(NativeTheme.titleTypeface());
         this.sendButton.setGravity(17);
         this.sendButton.setPadding(NativeTheme.dp(this.context, 16.0f), NativeTheme.dp(this.context, 8.0f), NativeTheme.dp(this.context, 16.0f), NativeTheme.dp(this.context, 8.0f));
-        this.sendButton.setBackground(NativeTheme.rounded(NativeTheme.navBlue(this.context), NativeTheme.dp(this.context, 18.0f)));
+        this.sendButton.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, NativeTheme.dp(this.context, 18.0f)));
         this.sendButton.setOnClickListener(new View.OnClickListener() {
             @Override // android.view.View.OnClickListener
             public void onClick(View view) {
@@ -847,7 +847,7 @@ final class MessagesView extends FrameLayout {
         if (this.threadHasMore) {
             TextView earlier = new TextView(this.context);
             earlier.setText("加载更早的消息");
-            earlier.setTextColor(NativeTheme.navBlue(this.context));
+            earlier.setTextColor(NativeTheme.TAB_PINK);
             earlier.setTextSize(2, 11.0f);
             earlier.setTypeface(NativeTheme.bodyTypeface());
             earlier.setGravity(17);
@@ -960,7 +960,7 @@ final class MessagesView extends FrameLayout {
         bubble.setOrientation(1);
         bubble.setPadding(NativeTheme.dp(this.context, 11.0f), NativeTheme.dp(this.context, 7.0f), NativeTheme.dp(this.context, 11.0f), NativeTheme.dp(this.context, 7.0f));
         bubble.setBackground(NativeTheme.rounded(mine
-            ? NativeTheme.navBlue(this.context)
+            ? NativeTheme.TAB_PINK
             : (NativeTheme.isDark(this.context) ? 0xFF242428 : 0xFFF1F2F4), NativeTheme.dp(this.context, 14.0f)));
         LinearLayout.LayoutParams bubbleParams = new LinearLayout.LayoutParams(-2, -2);
         bubbleParams.leftMargin = mine ? 0 : NativeTheme.dp(this.context, 2.0f);
@@ -1259,7 +1259,7 @@ final class MessagesView extends FrameLayout {
         footer.setTypeface(NativeTheme.bodyTypeface());
         if (hasMore) {
             footer.setText(this.noticesLoading ? "加载中…" : "加载更多通知");
-            footer.setTextColor(NativeTheme.navBlue(this.context));
+            footer.setTextColor(NativeTheme.TAB_PINK);
             footer.setOnClickListener(new View.OnClickListener() {
                 @Override // android.view.View.OnClickListener
                 public void onClick(View view) {
@@ -1587,7 +1587,7 @@ final class MessagesView extends FrameLayout {
         button.setTypeface(NativeTheme.titleTypeface());
         button.setGravity(17);
         button.setPadding(NativeTheme.dp(this.context, 18.0f), NativeTheme.dp(this.context, 8.0f), NativeTheme.dp(this.context, 18.0f), NativeTheme.dp(this.context, 8.0f));
-        button.setBackground(NativeTheme.rounded(NativeTheme.navBlue(this.context), NativeTheme.dp(this.context, 18.0f)));
+        button.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, NativeTheme.dp(this.context, 18.0f)));
         LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(-2, -2);
         buttonParams.topMargin = NativeTheme.dp(this.context, 14.0f);
         button.setOnClickListener(new View.OnClickListener() {

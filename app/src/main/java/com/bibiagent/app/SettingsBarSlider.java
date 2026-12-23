@@ -40,9 +40,9 @@ final class SettingsBarSlider extends View {
         this.dragging = false;
         this.downValue = 0.0f;
         this.radius = NativeTheme.dp(context, 6.0f);
-        this.accentColor = NativeTheme.navBlue(context);
-        this.fillPaint.setColor(NativeTheme.navSoft(context));
-        this.titleColor = NativeTheme.navBlue(context);
+        this.accentColor = NativeTheme.TAB_PINK;
+        this.fillPaint.setColor(NativeTheme.tabPill(context));
+        this.titleColor = NativeTheme.TAB_PINK;
         this.valueColor = NativeTheme.secondary(context);
         this.titlePaint.setTextSize(NativeTheme.dp(context, 13.0f));
         this.titlePaint.setTypeface(NativeTheme.bodyTypeface());

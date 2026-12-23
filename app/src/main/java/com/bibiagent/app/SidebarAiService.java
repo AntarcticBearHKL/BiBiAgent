@@ -2180,10 +2180,10 @@ final class SidebarAiService {
         matrix.postTranslate(-cropX * (outW / (float) cropW), -cropY * (outH / (float) cropH));
         Path mapped = new Path();
         normalizedPath.transform(matrix, mapped);
-        int accent = NativeTheme.isDark(context) ? 0xFF8AA7FF : 0xFF2F5BEA;
+        int accent = NativeTheme.TAB_PINK;
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         fill.setStyle(Paint.Style.FILL);
-        fill.setColor((accent & 0x00FFFFFF) | 0x1A000000);
+        fill.setColor((accent & 0x00FFFFFF) | 0x26000000);
         canvas.drawPath(mapped, fill);
         float base = Math.max(4f, outW * 0.0075f);
         Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);

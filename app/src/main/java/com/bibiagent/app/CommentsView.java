@@ -508,7 +508,7 @@ final class CommentsView {
             this.likes.setCompoundDrawablePadding(NativeTheme.dp(context, 4.0f));
             this.likes.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_heart, -41867), null, null, null);
             this.replyCount.setCompoundDrawablePadding(NativeTheme.dp(context, 4.0f));
-            this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_comment_bubble, NativeTheme.navBlue(context)), null, null, null);
+            this.replyCount.setCompoundDrawablesRelativeWithIntrinsicBounds(CommentsPanelView.tinted(context, R.drawable.ic_comment_bubble, NativeTheme.TAB_PINK), null, null, null);
             this.message.setTextColor(NativeTheme.foreground(context));
             this.message.setTextSize(2, 15.0f);
             this.message.setTypeface(NativeTheme.bodyTypeface());
@@ -536,7 +536,7 @@ final class CommentsView {
             this.likes.setText(" " + item.like);
             this.likes.setTextColor(-41867);
             this.replyCount.setText(" " + item.rcount);
-            this.replyCount.setTextColor(NativeTheme.navBlue(getContext()));
+            this.replyCount.setTextColor(NativeTheme.TAB_PINK);
             if (item.avatar == null || item.avatar.isEmpty()) {
                 this.avatar.setImageResource(android.R.drawable.sym_def_app_icon);
             } else {

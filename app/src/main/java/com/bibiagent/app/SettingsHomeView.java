@@ -293,7 +293,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         this.list.addView(eqCard, eqParams);
         final SettingsBarSlider unifyStrength = new SettingsBarSlider(this.context);
         unifyStrength.configure("音量统一强度", audioPercent(audioFx.unifyStrength()), audioFx.unifyStrength());
-        unifyStrength.setPalette(0x3360A5FA, NativeTheme.navBlue(this.context), NativeTheme.secondary(this.context));
+        unifyStrength.setPalette(0x33FB7299, NativeTheme.TAB_PINK, NativeTheme.secondary(this.context));
         unifyStrength.setEnabled(audioFx.isUnify());
         unifyStrength.setAlpha(audioFx.isUnify() ? 1.0f : 0.4f);
         unifyStrength.setOnValueChangedListener(new SettingsBarSlider.OnValueChanged() {
@@ -314,7 +314,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addSettingsSlider(unifyStrength);
         final SettingsBarSlider outputGain = new SettingsBarSlider(this.context);
         outputGain.configure("输出增益", audioDb(audioFx.preamp()), (audioFx.preamp() + 6.0f) / 12.0f);
-        outputGain.setPalette(0x3360A5FA, NativeTheme.navBlue(this.context), NativeTheme.secondary(this.context));
+        outputGain.setPalette(0x33FB7299, NativeTheme.TAB_PINK, NativeTheme.secondary(this.context));
         outputGain.setOnValueChangedListener(new SettingsBarSlider.OnValueChanged() {
             @Override // com.bibiagent.app.SettingsBarSlider.OnValueChanged
             public void onChanged(float value) {
@@ -758,7 +758,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         reset.setText("恢复均衡器默认");
         reset.setTextSize(2, 13.0f);
         reset.setTypeface(NativeTheme.titleTypeface());
-        reset.setTextColor(NativeTheme.navBlue(this.context));
+        reset.setTextColor(NativeTheme.TAB_PINK);
         reset.setGravity(17);
         reset.setPadding(0, dp(10.0f), 0, dp(2.0f));
         reset.setOnClickListener(new View.OnClickListener() {
@@ -787,7 +787,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             chip.setGravity(17);
             chip.setPadding(dp(12.0f), dp(7.0f), dp(12.0f), dp(7.0f));
             GradientDrawable background = NativeTheme.rounded(
-                    i == selected ? NativeTheme.navBlue(this.context) : NativeTheme.navSoft(this.context),
+                    i == selected ? NativeTheme.TAB_PINK : NativeTheme.tabPill(this.context),
                     dp(14.0f));
             background.setStroke(Math.max(1, dp(0.5f)), i == selected ? 0x00000000 : NativeTheme.hairline(this.context));
             chip.setBackground(background);
@@ -1399,15 +1399,15 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             button.setTypeface(NativeTheme.titleTypeface());
             int i6 = index == selected ? i2 : i3;
             if (i6 != 0) {
-                iSecondary = NativeTheme.navBlue(this.context);
+                iSecondary = NativeTheme.TAB_PINK;
             } else {
                 iSecondary = NativeTheme.secondary(this.context);
             }
             button.setTextColor(iSecondary);
             GradientDrawable outline = new GradientDrawable();
-            outline.setColor(i6 != 0 ? NativeTheme.navSoft(this.context) : 0);
+            outline.setColor(i6 != 0 ? NativeTheme.tabPill(this.context) : 0);
             outline.setCornerRadius(dp(6.0f));
-            int navBlue = NativeTheme.navBlue(this.context);
+            int navBlue = NativeTheme.TAB_PINK;
             int iMax = Math.max(i2, dp(1.0f));
             if (i6 != 0) {
                 iHairline = (navBlue & ViewCompat.MEASURED_SIZE_MASK) | 1711276032;
