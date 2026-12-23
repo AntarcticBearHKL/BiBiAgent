@@ -322,7 +322,7 @@ final class VideoAiPanel extends LinearLayout {
     private final FrameLayout tabRowWrap;
     private final LinearLayout tabRow;
     private final LinearLayout convTabsWrap;
-    private final TextView[] convTabViews = new TextView[2];
+    private final TextView[] convTabViews = new TextView[3];
     private final ImageView conversationToggle;
     private final TextView[] tabViews = new TextView[4];
     private final View tabIndicator;
@@ -406,7 +406,7 @@ final class VideoAiPanel extends LinearLayout {
     private final Map<String, List<TimelineRowView>> timelinePreviewWaiters = new HashMap<>();
     private Snapshot snap;
     private final int[] scrollY = {0, 0, 0, 0};
-    private final int[] convScrollY = {0, 0};
+    private final int[] convScrollY = {0, 0, 0};
     private int convTab = 0;
     private final Set<String> convExpandedKeys = new HashSet<>();
 
@@ -475,8 +475,8 @@ final class VideoAiPanel extends LinearLayout {
         this.convTabsWrap.setGravity(Gravity.CENTER_VERTICAL);
         this.convTabsWrap.setPadding(dp(6), 0, dp(6), 0);
         this.convTabsWrap.setVisibility(GONE);
-        String[] convLabels = {"简介", "分析"};
-        for (int i = 0; i < 2; i += 1) {
+        String[] convLabels = {"简介", "分析", "提问"};
+        for (int i = 0; i < 3; i += 1) {
             final int convIndex = i;
             TextView cv = new TextView(context);
             cv.setText(convLabels[i]);
@@ -714,7 +714,7 @@ final class VideoAiPanel extends LinearLayout {
         convSkLp.topMargin = dp(2);
         this.conversationContent.addView(this.conversationSkeleton, convSkLp);
         this.conversationEmpty = buildEmptyState("还没有对话内容",
-            "简介和分析两路对话会分别实时显示在这里。");
+            "简介、分析和提问对话会分别实时显示在这里。");
         this.conversationEmpty.root.setVisibility(GONE);
         this.conversationContent.addView(this.conversationEmpty.root, new LinearLayout.LayoutParams(-1, -2));
         this.conversationScroll.addView(this.conversationContent, new ScrollView.LayoutParams(-1, -2));
@@ -893,6 +893,7 @@ final class VideoAiPanel extends LinearLayout {
         this.timelinePreviewWaiters.clear();
         this.convScrollY[0] = 0;
         this.convScrollY[1] = 0;
+        this.convScrollY[2] = 0;
         this.convTab = 0;
         this.convExpandedKeys.clear();
         for (int i = 0; i < 4; i += 1) scrollY[i] = 0;
@@ -1016,7 +1017,7 @@ final class VideoAiPanel extends LinearLayout {
     }
 
     private void styleConvTabs() {
-        for (int i = 0; i < 2; i += 1) {
+        for (int i = 0; i < 3; i += 1) {
             TextView v = convTabViews[i];
             if (v == null) continue;
             boolean on = i == convTab;
@@ -1025,12 +1026,12 @@ final class VideoAiPanel extends LinearLayout {
             GradientDrawable bg = NativeTheme.rounded(on ? NativeTheme.tabPill(context) : 0, dp(10));
             if (on) bg.setStroke(Math.max(1, dp(0.6f)), dark() ? 0x55FB7299 : 0x33FB7299);
             v.setBackground(bg);
-            v.setContentDescription(i == 0 ? "简介对话" : "分析对话");
+            v.setContentDescription(i == 0 ? "简介对话" : (i == 1 ? "分析对话" : "提问对话"));
         }
     }
 
     private void switchConversationTab(int index) {
-        if (index < 0 || index > 1 || index == convTab) return;
+        if (index < 0 || index > 2 || index == convTab) return;
         convScrollY[convTab] = conversationScroll.getScrollY();
         convTab = index;
         styleConvTabs();
@@ -2209,6 +2210,7 @@ final class VideoAiPanel extends LinearLayout {
 
     private void renderConversationTab(boolean animate) {
         boolean quickTab = convTab == 0;
+        boolean askTab = convTab == 2;
         List<ProcessRowData> rows = new ArrayList<>();
         AgentModels.Step reply = null;
         if (snap != null && snap.chat != null && snap.chat.steps != null) {
@@ -2217,6 +2219,17 @@ final class VideoAiPanel extends LinearLayout {
                 if (step == null) continue;
                 String kind = safe(step.kind);
                 String id = safe(step.id);
+                if (askTab) {
+                    if ("user".equals(kind) && id.startsWith("side-user-")) {
+                        rows.add(new ProcessRowData("u:" + id, stepHash(step) + ":user", step));
+                    } else if ("assistant".equals(kind) && id.startsWith("side-reply-")) {
+                        rows.add(new ProcessRowData("a:" + id, stepHash(step) + ":reply", step));
+                    } else if (isProcessKind(kind) && id.startsWith("side-follow-")) {
+                        String key = id.isEmpty() ? "follow-" + rows.size() : id;
+                        rows.add(new ProcessRowData(key, stepHash(step) + ":" + kind, step));
+                    }
+                    continue;
+                }
                 if ("assistant".equals(kind)) {
                     if ((quickTab && "side-draft".equals(id)) || (!quickTab && "side-overview".equals(id))) {
                         reply = step;
@@ -2231,14 +2244,24 @@ final class VideoAiPanel extends LinearLayout {
                 rows.add(new ProcessRowData(key, stepHash(step) + ":" + kind, step));
             }
         }
-        if (reply != null) {
+        if (!askTab && reply != null) {
             rows.add(new ProcessRowData("reply:" + safe(reply.id), stepHash(reply) + ":reply", reply));
         }
         conversationList.render(rows, animate, processBinder);
-        boolean running = starting || loading || (snap != null && (quickTab ? snap.quickActive : snap.analysisActive));
         boolean empty = rows.isEmpty();
-        boolean showSkeleton = running && reply == null;
-        conversationSkeleton.setMode(empty ? VideoAiSkeletonView.MODE_ANALYSIS : VideoAiSkeletonView.MODE_LITE);
+        boolean running;
+        boolean showSkeleton;
+        if (askTab) {
+            boolean trailingUser = !rows.isEmpty() && "user".equals(rows.get(rows.size() - 1).step.kind);
+            boolean pending = starting || loading || sending || trailingUser || (snap != null && snap.askActive);
+            running = pending;
+            showSkeleton = pending;
+            conversationSkeleton.setMode(empty ? VideoAiSkeletonView.MODE_ASK : VideoAiSkeletonView.MODE_LITE);
+        } else {
+            running = starting || loading || (snap != null && (quickTab ? snap.quickActive : snap.analysisActive));
+            showSkeleton = running && reply == null;
+            conversationSkeleton.setMode(empty ? VideoAiSkeletonView.MODE_ANALYSIS : VideoAiSkeletonView.MODE_LITE);
+        }
         setVisible(conversationSkeleton, showSkeleton);
         setVisible(conversationEmpty.root, empty && !running);
     }
@@ -2256,7 +2279,13 @@ final class VideoAiPanel extends LinearLayout {
 
         @Override
         public View createView(ProcessRowData item) {
-            if (item.step != null && "assistant".equals(item.step.kind)) {
+            String kind = item.step == null ? "" : safe(item.step.kind);
+            if ("user".equals(kind)) {
+                AskUserView view = new AskUserView();
+                bindAskUser(view, item.step);
+                return view;
+            }
+            if ("assistant".equals(kind)) {
                 ConvReplyView view = new ConvReplyView();
                 view.bind(item.step);
                 return view;
@@ -2268,7 +2297,9 @@ final class VideoAiPanel extends LinearLayout {
 
         @Override
         public void bindView(View view, ProcessRowData item) {
-            if (view instanceof ConvReplyView) {
+            if (view instanceof AskUserView) {
+                bindAskUser((AskUserView) view, item.step);
+            } else if (view instanceof ConvReplyView) {
                 ((ConvReplyView) view).bind(item.step);
             } else {
                 ((ProcessCardView) view).bind(item.step, item.key);
@@ -2430,7 +2461,15 @@ final class VideoAiPanel extends LinearLayout {
             if (step == null) return;
             String text = nonEmpty(step.thinking, step.detail).trim();
             String id = safe(step.id);
-            label.setText("side-draft".equals(id) ? "✦ 简介回复" : "✦ 分析回复");
+            if ("side-draft".equals(id)) {
+                label.setText("✦ 简介回复");
+            } else if ("side-overview".equals(id)) {
+                label.setText("✦ 分析回复");
+            } else if (id.startsWith("side-reply-")) {
+                label.setText("✦ 提问回复");
+            } else {
+                label.setText("✦ 回复");
+            }
             card.setText(formatMarkdown(text));
         }
     }

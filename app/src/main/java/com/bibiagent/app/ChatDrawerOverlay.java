@@ -1029,9 +1029,10 @@ class ChatDrawerOverlay extends FrameLayout {
         panel.setOrientation(LinearLayout.VERTICAL);
 
         panel.addView(buildHistoryShortcutRow(), new LinearLayout.LayoutParams(-1, -2));
+        panel.addView(hairline(), new LinearLayout.LayoutParams(-1, 1));
 
         this.historyTabWrap = new FrameLayout(context);
-        this.historyTabWrap.setPadding(dp(13), dp(4), dp(13), dp(8));
+        this.historyTabWrap.setPadding(dp(13), dp(13), dp(13), dp(13));
         this.historyTabIndicator = new View(context);
         GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context, isDark()), dp(10));
         this.historyTabIndicator.setBackground(indicatorBg);
@@ -1239,10 +1240,7 @@ class ChatDrawerOverlay extends FrameLayout {
                 @Override
                 public void onClick(View v) {
                     Haptics.tap(v);
-                    if (historyNewInput == null) return;
-                    historyNewInput.setText(prompt);
-                    historyNewInput.setSelection(prompt.length());
-                    historyNewInput.requestFocus();
+                    submitNewQuestion(prompt);
                 }
             });
             LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-1, -2);
@@ -1306,7 +1304,7 @@ class ChatDrawerOverlay extends FrameLayout {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(10), dp(10), dp(6));
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
         String[] ids = {"watch_later", "history", "search", "settings"};
         String[] labels = {"稍后再看", "播放历史", "搜索", "设置"};
         int[] icons = {R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history,
@@ -1818,7 +1816,11 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void styleHistoryCategoryTab(TextView tab, boolean selected) {
         if (tab == null) return;
-        tab.setBackground(null);
+        if (selected) {
+            tab.setBackground(null);
+        } else {
+            tab.setBackground(NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0A111827, dp(14)));
+        }
         tab.setTextColor(selected ? NativeTheme.tabSelected(context) : drawerMuted());
         tab.setTypeface(selected ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
     }
@@ -1867,15 +1869,15 @@ class ChatDrawerOverlay extends FrameLayout {
             historyTabAnimator = null;
         }
         if (historyTabVideo != null) {
-            historyTabVideo.setBackground(null);
+            historyTabVideo.setBackground(videoOn ? null : NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0A111827, dp(14)));
             historyTabVideo.setTypeface(videoOn ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
         }
         if (historyTabNew != null) {
-            historyTabNew.setBackground(null);
+            historyTabNew.setBackground(newOn ? null : NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0A111827, dp(14)));
             historyTabNew.setTypeface(newOn ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
         }
         if (historyTabChat != null) {
-            historyTabChat.setBackground(null);
+            historyTabChat.setBackground(chatOn ? null : NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0A111827, dp(14)));
             historyTabChat.setTypeface(chatOn ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
         }
         historyIndicatorIndex = historyTabOrder(nextCategory);
