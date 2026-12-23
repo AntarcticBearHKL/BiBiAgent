@@ -105,12 +105,8 @@ final class VideoRowView extends LinearLayout {
         this.owner.setVisibility(this.owner.getText().length() == 0 ? 8 : 0);
         this.duration.setText(video.duration);
         this.play.setTextColor(NativeTheme.playColor(getContext(), video.play));
-        if (video.play > 0) {
-            this.play.setText(NativeTheme.count(video.play) + "播放");
-            this.play.setVisibility(0);
-        } else {
-            this.play.setVisibility(8);
-        }
+        this.play.setText(NativeTheme.count(Math.max(0L, video.play)) + "播放");
+        this.play.setVisibility(0);
         this.fresh.setText(NativeTheme.freshness(video.pubdate));
         this.fresh.setTextColor(NativeTheme.freshnessColor(video.pubdate));
         this.fresh.setVisibility(this.fresh.getText().length() == 0 ? 8 : 0);

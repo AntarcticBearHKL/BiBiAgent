@@ -62,6 +62,15 @@ final class BiliExtras {
             return thread;
         }
     });
+    private static final ExecutorService historyMetaPool = Executors.newFixedThreadPool(6, new ThreadFactory() {
+        @Override // java.util.concurrent.ThreadFactory
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "bibiagent-history-meta");
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
+    private static final TtlCache<String, JSONObject> historyMetaCache = new TtlCache<>(300_000L, 128);
     private static final String DM_DEVICE_ID = UUID.randomUUID().toString().toUpperCase(Locale.US);
     private final Map<Long, JSONObject> dmCardCache = new ConcurrentHashMap<>();
     private final Map<String, Object> dynamicFlights = new HashMap<>();
@@ -229,6 +238,7 @@ final class BiliExtras {
             JSONObject data = fetch(url).optJSONObject("data");
             JSONArray list = data == null ? null : data.optJSONArray("list");
             JSONArray items = new JSONArray();
+            List<JSONObject> pendingRows = new ArrayList<>();
             if (list != null) {
                 for (int i = 0; i < list.length(); i += 1) {
                     JSONObject item = list.optJSONObject(i);
@@ -253,12 +263,16 @@ final class BiliExtras {
                     row.put("progress", progress);
                     row.put("play", 0);
                     row.put("playText", "");
-                    row.put("pubdate", item.optLong("view_at", 0L));
+                    row.put("pubdate", 0L);
                     row.put("meta", owner + (durationSec > 0
                         ? " · 看到 " + duration(progress) + " / " + duration(durationSec)
                         : ""));
-                    items.put(row);
+                    pendingRows.add(row);
                 }
+            }
+            if (!pendingRows.isEmpty()) enrichHistoryMeta(pendingRows);
+            for (int i = 0; i < pendingRows.size(); i += 1) {
+                items.put(pendingRows.get(i));
             }
             String next = "";
             JSONObject cursorObj = data == null ? null : data.optJSONObject("cursor");
@@ -278,6 +292,71 @@ final class BiliExtras {
             out = error(error);
         }
         return out;
+    }
+
+    /** Fetch public play count + publish time for history rows (the cursor API omits both). */
+    private void enrichHistoryMeta(List<JSONObject> rows) {
+        if (rows == null || rows.isEmpty()) return;
+        List<FutureTask<JSONObject>> tasks = new ArrayList<>(rows.size());
+        for (int i = 0; i < rows.size(); i += 1) {
+            final JSONObject row = rows.get(i);
+            final String bvid = row == null ? "" : row.optString("bvid", "").trim();
+            if (bvid.isEmpty()) {
+                tasks.add(null);
+                continue;
+            }
+            JSONObject cached = historyMetaCache.get(bvid);
+            if (cached != null) {
+                applyHistoryMeta(row, cached);
+                tasks.add(null);
+                continue;
+            }
+            FutureTask<JSONObject> task = new FutureTask<>(new Callable<JSONObject>() {
+                @Override // java.util.concurrent.Callable
+                public JSONObject call() {
+                    try {
+                        JSONObject data = fetch("https://api.bilibili.com/x/web-interface/view?bvid="
+                            + URLEncoder.encode(bvid, "UTF-8")).optJSONObject("data");
+                        if (data == null) return null;
+                        JSONObject stat = data.optJSONObject("stat");
+                        long play = stat == null ? 0L : stat.optLong("view", 0L);
+                        long pubdate = data.optLong("pubdate", 0L);
+                        JSONObject meta = new JSONObject();
+                        meta.put("play", play);
+                        meta.put("pubdate", pubdate);
+                        if (play > 0 || pubdate > 0) historyMetaCache.put(bvid, meta);
+                        return meta;
+                    } catch (Throwable ignored) {
+                        return null;
+                    }
+                }
+            });
+            historyMetaPool.execute(task);
+            tasks.add(task);
+        }
+        for (int i = 0; i < rows.size(); i += 1) {
+            FutureTask<JSONObject> task = tasks.get(i);
+            if (task == null) continue;
+            try {
+                JSONObject meta = task.get(4000L, TimeUnit.MILLISECONDS);
+                if (meta != null) applyHistoryMeta(rows.get(i), meta);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void applyHistoryMeta(JSONObject row, JSONObject meta) {
+        if (row == null || meta == null) return;
+        try {
+            long play = meta.optLong("play", 0L);
+            long pubdate = meta.optLong("pubdate", 0L);
+            if (play > 0) {
+                row.put("play", play);
+                row.put("playText", count(play));
+            }
+            if (pubdate > 0) row.put("pubdate", pubdate);
+        } catch (Throwable ignored) {
+        }
     }
 
     JSONObject watchLater(int page) {
@@ -319,6 +398,7 @@ final class BiliExtras {
                     row.put("progress", progress);
                     row.put("play", stats == null ? 0 : stats.optLong("view", 0));
                     row.put("playText", "");
+                    row.put("pubdate", item.optLong("pubdate", item.optLong("ctime", 0L)));
                     row.put("meta", meta);
                     items.put(row);
                 }
@@ -2467,6 +2547,7 @@ final class BiliExtras {
             out.put("durationSec", media.optInt("duration", 0));
             out.put("play", play);
             out.put("playText", count(play));
+            out.put("pubdate", media.optLong("pubtime", media.optLong("ctime", 0L)));
             out.put("desc", strip(media.optString("intro", "")));
             out.put("meta", name + " · " + count(play) + " 播放");
         } catch (Throwable ignored) {}
