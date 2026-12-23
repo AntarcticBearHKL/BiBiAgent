@@ -2222,10 +2222,7 @@ final class ImmersiveFeedView extends FrameLayout {
             String cached = this.api.cachedShareContent(aid, title);
             String text = (cached == null || cached.trim().isEmpty()) ? fallback : cached.trim();
             ShareLink.noteOwnShareCopy(text);
-            ClipboardManager manager = (ClipboardManager) getContext().getSystemService("clipboard");
-            if (manager != null) {
-                manager.setPrimaryClip(ClipData.newPlainText("video", text));
-            }
+            ShareLink.copyShareText(getContext(), "video", text);
             if (this.shareLabel != null) {
                 this.shareLabel.setText("已复制");
                 this.main.removeCallbacks(this.shareResetRunnable);

@@ -306,7 +306,7 @@ final class CommentsPanelView extends FrameLayout {
         this.list.setRecycledViewPool(recyclePool);
         this.adapter.setHasStableIds(true);
         this.list.setClipToPadding(false);
-        this.list.setPadding(0, NativeTheme.dp(context, 58.0f), 0, NativeTheme.dp(context, 96.0f));
+        this.list.setPadding(0, NativeTheme.dp(context, 58.0f), 0, NativeTheme.dp(context, 184.0f));
         this.list.setAdapter(this.adapter);
         this.list.addOnScrollListener(new RecyclerView.OnScrollListener() {
         final CommentsPanelView f$0 = CommentsPanelView.this; // from class: com.bibiagent.app.CommentsPanelView.1

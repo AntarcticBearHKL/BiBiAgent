@@ -482,7 +482,7 @@ final class FishView extends FrameLayout {
         drawerScrim.setVisibility(GONE);
 
         this.drawerSheet = new FrameLayout(context);
-        GradientDrawable sheetBg = roundedTop(NativeTheme.drawerSheet(context), dp(26));
+        GradientDrawable sheetBg = roundedTop(NativeTheme.drawerSheet(context), dp(18));
         drawerSheet.setBackground(sheetBg);
         drawerSheet.setElevation(0f);
         drawerSheet.setClipChildren(true);
@@ -511,7 +511,7 @@ final class FishView extends FrameLayout {
         View grip = new View(context);
         grip.setBackground(NativeTheme.rounded(
             NativeTheme.isDark(context) ? 0x40FFFFFF : 0x2E111827, dp(2)));
-        gripWrap.addView(grip, new LinearLayout.LayoutParams(dp(38), dp(4)));
+        gripWrap.addView(grip, new LinearLayout.LayoutParams(dp(64), dp(4)));
         this.drawerGripWrap = gripWrap;
         drawerContent.addView(gripWrap, new LinearLayout.LayoutParams(-1, dp(20)));
         installDrawerGripTouch(gripWrap);

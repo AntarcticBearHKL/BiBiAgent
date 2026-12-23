@@ -571,7 +571,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         updateTabBarStyle();
         this.tabBar.setHidden(false, false);
         if (this.messagesView != null) {
-            this.tabBar.setMessagesPage(this.messagesView.currentTab() == MessagesView.TAB_NOTICE);
+            this.tabBar.leaveMessagesPage("messages");
         } else {
             this.tabBar.leaveMessagesPage(this.overlay == null ? this.currentEntryId : null);
         }
@@ -828,9 +828,6 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.messagesView == null) return;
         int target = tab == MessagesView.TAB_NOTICE ? MessagesView.TAB_NOTICE : MessagesView.TAB_DM;
         this.messagesView.showTab(target);
-        if (this.tabBar != null) {
-            this.tabBar.setMessagesPage(target == MessagesView.TAB_NOTICE);
-        }
     }
 
     /* JADX INFO: Access modifiers changed from: private */

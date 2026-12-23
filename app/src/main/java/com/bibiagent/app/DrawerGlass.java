@@ -16,7 +16,7 @@ final class DrawerGlass {
     static GradientDrawable clipBackground(Context context) {
         GradientDrawable background = new GradientDrawable();
         background.setColor(NativeTheme.drawerSheet(context));
-        float radius = NativeTheme.dp(context, 26.0f);
+        float radius = NativeTheme.dp(context, 18.0f);
         background.setCornerRadii(new float[]{radius, radius, radius, radius, 0.0f, 0.0f, 0.0f, 0.0f});
         return background;
     }

@@ -70,7 +70,6 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     private OnCycle onCycle;
     private Runnable onExpand;
     private String selectedId = "recommend";
-    private boolean messagesMode = false;
     private boolean hidden;
     private boolean playerPeekActive;
     private FrameLayout row;
@@ -103,9 +102,6 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     }
 
     private String[] compactIds() {
-        if (this.messagesMode) {
-            return new String[]{"messages_dm", "messages_notice"};
-        }
         return new String[]{"recommend", "dynamic", "favorites", "messages"};
     }
 
@@ -470,19 +466,9 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         if (notify && onSelect != null) onSelect.select(id);
     }
 
-    /** While the Messages page is open the drawer offers only 私信 / 通知. */
-    void setMessagesPage(boolean noticeTab) {
-        String id = noticeTab ? "messages_notice" : "messages_dm";
-        boolean changed = !this.messagesMode || !id.equals(this.selectedId);
-        this.messagesMode = true;
-        this.selectedId = id;
-        if (changed) rebuild();
-    }
-
     /** Restore the regular home drawer tabs after leaving the Messages page. */
     void leaveMessagesPage(String homeSelectedId) {
-        boolean changed = this.messagesMode;
-        this.messagesMode = false;
+        boolean changed = false;
         if (homeSelectedId != null && indexOf(homeSelectedId) >= 0 && !homeSelectedId.equals(this.selectedId)) {
             this.selectedId = homeSelectedId;
             changed = true;

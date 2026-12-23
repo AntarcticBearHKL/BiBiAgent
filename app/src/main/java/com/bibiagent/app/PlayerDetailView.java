@@ -1766,9 +1766,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         String cached = this.api.cachedShareContent(aid, title);
         String text = (cached == null || cached.trim().isEmpty()) ? fallback : cached.trim();
         ShareLink.noteOwnShareCopy(text);
-        ClipboardManager manager = (ClipboardManager) this.context.getSystemService("clipboard");
-        if (manager != null) {
-            manager.setPrimaryClip(ClipData.newPlainText(MimeTypes.BASE_TYPE_VIDEO, text));
+        if (ShareLink.copyShareText(this.context, "video", text)) {
             Haptics.tap(this);
         }
         if (this.shareLabel != null) {

@@ -1,6 +1,10 @@
 package com.bibiagent.app;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.net.Uri;
+import android.os.PersistableBundle;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -68,6 +72,26 @@ final class ShareLink {
 
     static void noteOwnShareCopy(String text) {
         ownClipboardCopy = text == null ? "" : text.trim();
+    }
+
+    /** Copy text silently: mark the clip sensitive so Android 13+ skips the preview popup. */
+    static boolean copyShareText(Context context, String label, String text) {
+        if (context == null) return false;
+        ClipboardManager manager = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (manager == null) return false;
+        try {
+            ClipData clip = ClipData.newPlainText(label == null ? "video" : label, text == null ? "" : text);
+            try {
+                PersistableBundle extras = new PersistableBundle();
+                extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                clip.getDescription().setExtras(extras);
+            } catch (Throwable ignored) {
+            }
+            manager.setPrimaryClip(clip);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     static boolean isOwnShareCopy(String text) {

@@ -396,7 +396,7 @@ class ChatDrawerOverlay extends FrameLayout {
         GradientDrawable sheetBg = new GradientDrawable();
         this.sheetBgDrawable = sheetBg;
         sheetBg.setColor(NativeTheme.drawerSheet(context, isDark()));
-        float radius = NativeTheme.dp(context, 26.0f);
+        float radius = NativeTheme.dp(context, 18.0f);
         sheetBg.setCornerRadii(new float[]{radius, radius, radius, radius, 0f, 0f, 0f, 0f});
         this.sheet.setBackground(sheetBg);
         this.sheet.setElevation(0f);
@@ -420,7 +420,7 @@ class ChatDrawerOverlay extends FrameLayout {
         View grip = new View(context);
         this.gripBarView = grip;
         grip.setBackground(NativeTheme.rounded(isDark() ? 0x40FFFFFF : 0x2E111827, NativeTheme.dp(context, 2.0f)));
-        FrameLayout.LayoutParams gripLp = new FrameLayout.LayoutParams(NativeTheme.dp(context, 40.0f), NativeTheme.dp(context, 4.5f), Gravity.CENTER);
+        FrameLayout.LayoutParams gripLp = new FrameLayout.LayoutParams(NativeTheme.dp(context, 64.0f), NativeTheme.dp(context, 4.5f), Gravity.CENTER);
         gripWrap.addView(grip, gripLp);
         this.sheetContent.addView(gripWrap, new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 28.0f)));
 
@@ -1282,9 +1282,6 @@ class ChatDrawerOverlay extends FrameLayout {
         String[] labels = {"稍后再看", "播放历史", "搜索", "设置"};
         int[] icons = {R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history,
             R.drawable.ic_nav_search, R.drawable.ic_nav_settings};
-        shortcutItems.clear();
-        shortcutIcons.clear();
-        shortcutLabels.clear();
         for (int i = 0; i < ids.length; i += 1) {
             final String id = ids[i];
             LinearLayout item = new LinearLayout(context);
@@ -1333,23 +1330,31 @@ class ChatDrawerOverlay extends FrameLayout {
     /** Drawer panel shown while the home shell is on the Favorites page. */
     private FrameLayout buildFavoritesPanel() {
         FrameLayout panel = new FrameLayout(context);
+        LinearLayout column = new LinearLayout(context);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.addView(buildHistoryShortcutRow(), new LinearLayout.LayoutParams(-1, -2));
+        column.addView(hairline(), new LinearLayout.LayoutParams(-1, 1));
+
+        FrameLayout listHost = new FrameLayout(context);
         this.favoritesList = new RecyclerView(context);
         this.favoritesList.setLayoutManager(new LinearLayoutManager(context));
         this.favoritesList.setItemAnimator(null);
         this.favoritesList.setVerticalScrollBarEnabled(false);
         this.favoritesList.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
         this.favoritesList.setClipToPadding(false);
-        this.favoritesList.setPadding(dp(4), dp(8), dp(4), dp(12));
+        this.favoritesList.setPadding(dp(10), dp(6), dp(10), dp(12));
         this.favoritesAdapter = new FavoritesAdapter();
         this.favoritesList.setAdapter(this.favoritesAdapter);
-        panel.addView(this.favoritesList, new FrameLayout.LayoutParams(-1, -1));
+        listHost.addView(this.favoritesList, new FrameLayout.LayoutParams(-1, -1));
         this.favoritesStatus = new TextView(context);
         this.favoritesStatus.setTextColor(NativeTheme.secondary(context, isDark()));
         this.favoritesStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         this.favoritesStatus.setGravity(Gravity.CENTER);
         this.favoritesStatus.setPadding(dp(24), dp(24), dp(24), dp(24));
         this.favoritesStatus.setVisibility(GONE);
-        panel.addView(this.favoritesStatus, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        listHost.addView(this.favoritesStatus, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        column.addView(listHost, new LinearLayout.LayoutParams(-1, 0, 1f));
+        panel.addView(column, new FrameLayout.LayoutParams(-1, -1));
         return panel;
     }
 
