@@ -544,7 +544,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private View drawerBackdropSource() {
-        if (this.overlay != null) return this.overlay;
+        if (this.overlay != null) {
+            View playerSource = this.overlay.drawerBackdropSourceView();
+            return playerSource != null ? playerSource : this.overlay;
+        }
         if (this.settingsView != null) return this.settingsView;
         if (this.messagesView != null) return this.messagesView;
         if (this.moduleView != null && this.moduleView.getVisibility() == View.VISIBLE) return this.moduleView;

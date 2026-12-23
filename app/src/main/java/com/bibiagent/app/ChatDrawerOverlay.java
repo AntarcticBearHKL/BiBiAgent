@@ -2255,6 +2255,9 @@ class ChatDrawerOverlay extends FrameLayout {
                     panelHost.setAlpha(1f);
                     panelHost.setTranslationY(0f);
                 }
+                if (isExpandedMode(mode)) {
+                    applySheetHeight(Math.max(1, targetHeightFor(mode)));
+                }
             }
 
             @Override
@@ -5310,6 +5313,10 @@ class ChatDrawerOverlay extends FrameLayout {
                 sheetAnimator = null;
             }
             if (type == DRAG_DISMISS) {
+                int targetHeight = isExpandedMode(mode) ? targetHeightFor(mode) : 0;
+                if (targetHeight > 0 && Math.abs(sheetHeight() - targetHeight) > 1) {
+                    applySheetHeight(targetHeight);
+                }
                 dragStartY = sheet.getTranslationY();
                 dragStartScrim = scrimAlpha;
                 if (sheet.getWidth() > 0 && sheetHeight() > 0) {
@@ -5393,6 +5400,8 @@ class ChatDrawerOverlay extends FrameLayout {
                                     scrimAlpha = 1f;
                                     scrim.setAlpha(1f);
                                     scrim.setVisibility(VISIBLE);
+                                    applyModePanels(mode);
+                                    applySheetHeight(Math.max(1, targetHeightFor(mode)));
                                     sheet.setTranslationY(0f);
                                     sheet.setAlpha(1f);
                                     updateShadowForSheet();

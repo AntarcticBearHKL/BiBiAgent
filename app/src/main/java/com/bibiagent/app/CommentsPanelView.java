@@ -287,7 +287,7 @@ final class CommentsPanelView extends FrameLayout {
         });
         this.status = new TextView(context);
         this.status.setTextColor(NativeTheme.secondary(context));
-        this.status.setTextSize(2, 12.0f);
+        this.status.setTextSize(2, 14.0f);
         this.status.setGravity(17);
         this.status.setVisibility(8);
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(-1, -2);
@@ -594,8 +594,8 @@ final class CommentsPanelView extends FrameLayout {
         this.page++;
         this.hasMore = value.optBoolean("hasMore", rows.size() >= 20);
         if (this.adapter.getItemCount() == 0) {
-            this.status.setText("还没有评论…");
-            this.status.setVisibility(0);
+            this.status.setText("");
+            this.status.setVisibility(8);
         } else {
             this.status.setVisibility(8);
         }
@@ -2252,7 +2252,8 @@ final class CommentsPanelView extends FrameLayout {
                 return;
             }
             setVisibility(0);
-            this.tileHeight = NativeTheme.dp(getContext(), compact ? 92.0f : 136.0f);
+            int tileSize = NativeTheme.dp(getContext(), 112.0f);
+            this.tileHeight = tileSize;
             for (int i2 = 0; i2 < this.urls.size(); i2++) {
                 ImageView image;
                 if (i2 < this.tiles.size()) {
@@ -2260,7 +2261,7 @@ final class CommentsPanelView extends FrameLayout {
                 } else {
                     image = new ImageView(getContext());
                     image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                    image.setBackground(NativeTheme.rounded(-1118482, NativeTheme.dp(getContext(), 9.0f)));
+                    image.setBackground(NativeTheme.rounded(0xFF000000, NativeTheme.dp(getContext(), 9.0f)));
                     image.setClipToOutline(true);
                     final int index = i2;
                     image.setOnClickListener(new View.OnClickListener() {
@@ -2280,7 +2281,8 @@ final class CommentsPanelView extends FrameLayout {
                     image.setTag(url);
                     Glide.with(this)
                             .load(url)
-                            .override(540, 540)
+                            .override(tileSize, tileSize)
+                            .fitCenter()
                             .format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)
                             .dontAnimate()
                             .into(image);
@@ -2314,20 +2316,20 @@ final class CommentsPanelView extends FrameLayout {
             this.childX = new int[count];
             this.childY = new int[count];
             this.childW = new int[count];
+            int size = Math.max(1, this.tileHeight);
             int x = 0;
             int y = 0;
             for (int i = 0; i < count; i++) {
-                int w = tileWidth(i, Math.max(1, width));
-                if (x > 0 && this.gap + x + w > width) {
+                if (x > 0 && this.gap + x + size > width) {
                     x = 0;
-                    y += this.tileHeight + this.gap;
+                    y += size + this.gap;
                 }
                 this.childX[i] = x;
                 this.childY[i] = y;
-                this.childW[i] = w;
-                x += this.gap + w;
+                this.childW[i] = size;
+                x += this.gap + size;
             }
-            this.plannedHeight = count == 0 ? 0 : this.tileHeight + y;
+            this.plannedHeight = count == 0 ? 0 : y + size;
         }
 
         @Override // android.view.View
@@ -2363,7 +2365,7 @@ final class CommentsPanelView extends FrameLayout {
             setOrientation(1);
             setPadding(NativeTheme.dp(context, 14.0f), 0, NativeTheme.dp(context, 14.0f), 0);
             this.button = new TextView(context);
-            this.button.setTextSize(2, 14.0f);
+            this.button.setTextSize(2, 15.0f);
             this.button.setTypeface(NativeTheme.titleTypeface());
             this.button.setGravity(17);
             addView(this.button, new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 48.0f)));

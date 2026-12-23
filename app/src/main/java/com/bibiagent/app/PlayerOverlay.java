@@ -755,7 +755,7 @@ final class PlayerOverlay extends FrameLayout {
             button.addView(icon, new LinearLayout.LayoutParams(NativeTheme.dp(context, 21.0f), NativeTheme.dp(context, 21.0f)));
             TextView label = new TextView(context);
             label.setText(tabTitles[i]);
-            label.setTextSize(2, 11.8f);
+            label.setTextSize(2, 12.8f);
             label.setTypeface(tabTypeface);
             label.setIncludeFontPadding(false);
             label.setSingleLine(true);
@@ -1232,6 +1232,7 @@ final class PlayerOverlay extends FrameLayout {
                 shared.setEngine(this.agentEngine);
                 shared.setHost(drawerHost);
                 shared.attachPlayerPeek(this.tabDock);
+                updateDockBlurSource();
                 updateDrawerStage();
                 return;
             }
@@ -4266,7 +4267,16 @@ final class PlayerOverlay extends FrameLayout {
         View current = tabView(this.selectedTab);
         if (current != null) {
             this.dockBlur.setSource(current);
+            if (this.chatDrawer != null) {
+                this.chatDrawer.setDrawerBackdropSource(current);
+            }
         }
+    }
+
+    /** Current content page behind the shared drawer; software-drawable for live blur sampling. */
+    View drawerBackdropSourceView() {
+        View current = tabView(this.selectedTab);
+        return current != null && current.getVisibility() == VISIBLE ? current : null;
     }
 
     private void cancelTabSwitch() {
@@ -4329,9 +4339,7 @@ final class PlayerOverlay extends FrameLayout {
                 view.setTranslationX(0.0f);
             }
         }
-        if (this.dockBlur != null) {
-            this.dockBlur.setSource(incoming);
-        }
+        updateDockBlurSource();
         updateTabStyles();
         if (this.detailView != null) {
             this.detailView.setPlaybackState(this.qualityQn, this.danmakuOn, this.loopOn);
