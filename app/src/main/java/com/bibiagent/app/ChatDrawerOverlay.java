@@ -1713,12 +1713,18 @@ class ChatDrawerOverlay extends FrameLayout {
                 this.historyList.setAlpha(1f);
                 this.historyList.setTranslationX(0f);
             } else {
+                this.historyList.animate().cancel();
                 this.historyList.setVisibility(VISIBLE);
+                this.historyList.setAlpha(1f);
+                this.historyList.setTranslationX(0f);
             }
         }
         if (this.historyNewWrap != null) {
             if (plus) {
+                this.historyNewWrap.animate().cancel();
                 this.historyNewWrap.setVisibility(VISIBLE);
+                this.historyNewWrap.setAlpha(1f);
+                this.historyNewWrap.setTranslationX(0f);
                 refreshNewQuestionContext();
             } else {
                 this.historyNewWrap.animate().cancel();
@@ -1736,6 +1742,36 @@ class ChatDrawerOverlay extends FrameLayout {
                 this.historyHint.setVisibility(VISIBLE);
                 this.historyHint.setAlpha(1f);
                 this.historyHint.setText(historyHintTextFor(historyCategory));
+            }
+        }
+    }
+
+    private void ensureHistoryContentVisibleForMode() {
+        if (this.historyNewWrap == null && this.historyList == null) return;
+        if (historyCategory == HISTORY_CATEGORY_NEW) {
+            if (this.historyList != null) {
+                this.historyList.animate().cancel();
+                this.historyList.setVisibility(GONE);
+            }
+            if (this.historyNewWrap != null) {
+                this.historyNewWrap.setVisibility(VISIBLE);
+                if (this.historyNewWrap.getAlpha() < 0.99f) this.historyNewWrap.setAlpha(1f);
+                this.historyNewWrap.setTranslationX(0f);
+            }
+            if (this.historyHint != null) this.historyHint.setVisibility(GONE);
+        } else {
+            if (this.historyNewWrap != null) {
+                this.historyNewWrap.animate().cancel();
+                this.historyNewWrap.setVisibility(GONE);
+            }
+            if (this.historyList != null) {
+                this.historyList.setVisibility(VISIBLE);
+                if (this.historyList.getAlpha() < 0.99f) this.historyList.setAlpha(1f);
+                this.historyList.setTranslationX(0f);
+            }
+            if (this.historyHint != null && this.historyHint.getVisibility() != VISIBLE) {
+                this.historyHint.setVisibility(VISIBLE);
+                this.historyHint.setAlpha(1f);
             }
         }
     }
@@ -1920,52 +1956,28 @@ class ChatDrawerOverlay extends FrameLayout {
             if (prev == HISTORY_CATEGORY_NEW) historyHint.setAlpha(0f);
         }
         if (historyList == null) {
-            refreshHistory(true);
-            return;
-        }
-        if (prev == HISTORY_CATEGORY_NEW) {
-            historyCategoryLoading = true;
-            if (historyChats != null) historyChats.clear();
-            if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
-            historyList.animate().cancel();
-            historyList.setVisibility(VISIBLE);
-            historyList.setTranslationX(-exitShift);
-            historyList.setAlpha(0f);
-            if (mode == MODE_HISTORY) {
-                refreshHistory(true);
-            } else {
-                historyCategoryLoading = false;
-                historyList.setAlpha(1f);
-                historyList.setTranslationX(0f);
-            }
+            if (mode == MODE_HISTORY) refreshHistory(true);
             return;
         }
         historyCategoryLoading = true;
-        historyList.setVisibility(VISIBLE);
+        historySignature = "";
+        historyLoading = false;
+        historyLoadQueued = false;
+        historyHasMore = false;
+        historyNextOffset = 0;
+        main.removeCallbacks(historyRefreshRunnable);
+        historyRefreshPosted = false;
+        if (historyChats != null) historyChats.clear();
+        if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
         historyList.animate().cancel();
-        historyList.animate()
-            .alpha(0f)
-            .translationX(exitShift)
-            .setDuration(130L)
-            .setInterpolator(new DecelerateInterpolator(1.6f))
-            .withEndAction(new Runnable() {
-                @Override
-                public void run() {
-                    if (killed || historyCategory != next || historyGeneration != expectedGeneration) return;
-                    if (historyChats != null) historyChats.clear();
-                    if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
-                    if (historyList == null) return;
-                    historyList.setTranslationX(-exitShift);
-                    historyList.setAlpha(0f);
-                    if (mode == MODE_HISTORY) {
-                        refreshHistory(true);
-                    } else {
-                        historyCategoryLoading = false;
-                        historyList.setAlpha(1f);
-                        historyList.setTranslationX(0f);
-                    }
-                }
-            }).start();
+        historyList.setVisibility(VISIBLE);
+        historyList.setAlpha(1f);
+        historyList.setTranslationX(0f);
+        if (mode == MODE_HISTORY) {
+            refreshHistory(true);
+        } else {
+            historyCategoryLoading = false;
+        }
     }
 
     private void resetHistoryForCategory() {
@@ -2216,6 +2228,8 @@ class ChatDrawerOverlay extends FrameLayout {
                 restorePeekSlotLayout();
                 peekSlot.setAlpha(1f);
                 peekSlot.setTranslationY(0f);
+                resetPanelAlphas();
+                if (targetView != null) targetView.setAlpha(1f);
                 if (panelHost != null) {
                     panelHost.setAlpha(1f);
                     panelHost.setTranslationY(0f);
@@ -2636,6 +2650,16 @@ class ChatDrawerOverlay extends FrameLayout {
             @Override
             public void onAnimationCancel(Animator animation) {
                 cancelled = true;
+                next.setAlpha(1f);
+                next.setTranslationY(0f);
+                if (fadingOut != null) {
+                    fadingOut.setAlpha(1f);
+                    fadingOut.setTranslationY(0f);
+                }
+                if (fromPeek) {
+                    peekSlot.setAlpha(1f);
+                    peekSlot.setTranslationY(0f);
+                }
             }
 
             @Override
@@ -2756,6 +2780,9 @@ class ChatDrawerOverlay extends FrameLayout {
         cancelPanelAnimator();
         cancelPeekSwap();
         mode = nextMode;
+        if (nextMode == MODE_HISTORY) {
+            ensureHistoryContentVisibleForMode();
+        }
         boolean expanded = isExpandedMode(nextMode);
         if (expanded) {
             ViewParent p = getParent();
@@ -2923,6 +2950,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void activateMode(int nextMode, boolean resetChatPanel) {
         if (nextMode == MODE_HISTORY) {
+            ensureHistoryContentVisibleForMode();
             main.removeCallbacks(historyRefreshRunnable);
             refreshHistory(false);
         }
@@ -3237,21 +3265,22 @@ class ChatDrawerOverlay extends FrameLayout {
                                 public void run() {
                                     if (killed || generation != historyGeneration) return;
                                     historySignature = nextSig;
-                                    historyCategoryLoading = false;
-                                    historyChats.clear();
-                                    for (int i = 0; i < rows.size(); i += 1) {
-                                        AgentModels.Chat chat = rows.get(i);
-                                        if (chat != null && chat.id != null && !chat.id.isEmpty()) historyChats.add(chat);
-                                    }
-                                    historyNextOffset = rows.size();
-                                    historyHasMore = rows.size() >= HISTORY_PAGE_SIZE && rows.size() < totalCount;
-                                    historyLoadQueued = false;
-                                    if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
-                                    if (historyList != null) {
-                                        historyList.animate().cancel();
-                                        historyList.animate().alpha(1f).translationX(0f)
-                                            .setDuration(190L).setInterpolator(DrawerMotion.easeOut()).start();
-                                    }
+                                        historyCategoryLoading = false;
+                                        historyChats.clear();
+                                        for (int i = 0; i < rows.size(); i += 1) {
+                                            AgentModels.Chat chat = rows.get(i);
+                                            if (chat != null && chat.id != null && !chat.id.isEmpty()) historyChats.add(chat);
+                                        }
+                                        historyNextOffset = rows.size();
+                                        historyHasMore = rows.size() >= HISTORY_PAGE_SIZE && rows.size() < totalCount;
+                                        historyLoadQueued = false;
+                                        if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+                                        if (historyList != null && historyCategory != HISTORY_CATEGORY_NEW) {
+                                            historyList.setVisibility(VISIBLE);
+                                            historyList.animate().cancel();
+                                            historyList.animate().alpha(1f).translationX(0f)
+                                                .setDuration(190L).setInterpolator(DrawerMotion.easeOut()).start();
+                                        }
                                     scheduleHistoryRefresh();
                                 }
                             };
@@ -3271,14 +3300,20 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private void finishHistoryLoading() {
-        if (!historyCategoryLoading) return;
         historyCategoryLoading = false;
-        if (historyList != null) {
-            historyList.animate().cancel();
-            historyList.animate().alpha(1f).translationX(0f)
-                .setDuration(170L).setInterpolator(DrawerMotion.easeOut()).start();
+        if (this.historyList != null && historyCategory != HISTORY_CATEGORY_NEW) {
+            this.historyList.setVisibility(VISIBLE);
+            if (Math.abs(this.historyList.getAlpha() - 1f) > 0.001f
+                || Math.abs(this.historyList.getTranslationX()) > 0.5f) {
+                this.historyList.animate().cancel();
+                this.historyList.animate().alpha(1f).translationX(0f)
+                    .setDuration(170L).setInterpolator(DrawerMotion.easeOut()).start();
+            } else {
+                this.historyList.setAlpha(1f);
+                this.historyList.setTranslationX(0f);
+            }
         }
-        if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+        if (this.historyAdapter != null) this.historyAdapter.notifyDataSetChanged();
     }
 
     private void scheduleHistoryPage() {
