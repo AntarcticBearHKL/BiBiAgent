@@ -125,7 +125,8 @@ final class FishView extends FrameLayout {
     private final LinearLayout emptyContent;
     private final FrameLayout emptyComposerSlot;
     private final TextView emptyKeyHint;
-    private final LinearLayout drawerSheet;
+    private final FrameLayout drawerSheet;
+    private final LinearLayout drawerContent;
     private final FrameLayout drawerComposerSlot;
     private final LinearLayout drawerHistory;
     private final RecyclerView drawerHistoryRecycler;
@@ -480,10 +481,8 @@ final class FishView extends FrameLayout {
         addView(drawerScrim, new FrameLayout.LayoutParams(-1, -1));
         drawerScrim.setVisibility(GONE);
 
-        this.drawerSheet = new LinearLayout(context);
-        drawerSheet.setOrientation(LinearLayout.VERTICAL);
+        this.drawerSheet = new FrameLayout(context);
         GradientDrawable sheetBg = roundedTop(NativeTheme.drawerSheet(context), dp(26));
-        sheetBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.drawerOutline(context));
         drawerSheet.setBackground(sheetBg);
         drawerSheet.setElevation(0f);
         drawerSheet.setClipChildren(true);
@@ -492,6 +491,15 @@ final class FishView extends FrameLayout {
         FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, drawerExpandedHeight());
         sheetParams.gravity = Gravity.BOTTOM;
         addView(drawerSheet, sheetParams);
+        FrostedBackdropView drawerBlur = new FrostedBackdropView(context);
+        drawerBlur.setBlurRadiusDp(30.0f);
+        drawerBlur.setGpuBlurEnabled(false);
+        drawerBlur.setTint(NativeTheme.drawerTint(context, NativeTheme.isDark(context)));
+        drawerBlur.setSource(threadScroll);
+        drawerSheet.addView(drawerBlur, new FrameLayout.LayoutParams(-1, -1));
+        this.drawerContent = new LinearLayout(context);
+        drawerContent.setOrientation(LinearLayout.VERTICAL);
+        drawerSheet.addView(drawerContent, new FrameLayout.LayoutParams(-1, -1));
         drawerSheet.setVisibility(GONE);
 
         LinearLayout gripWrap = new LinearLayout(context);
@@ -505,7 +513,7 @@ final class FishView extends FrameLayout {
             NativeTheme.isDark(context) ? 0x40FFFFFF : 0x2E111827, dp(2)));
         gripWrap.addView(grip, new LinearLayout.LayoutParams(dp(38), dp(4)));
         this.drawerGripWrap = gripWrap;
-        drawerSheet.addView(gripWrap, new LinearLayout.LayoutParams(-1, dp(20)));
+        drawerContent.addView(gripWrap, new LinearLayout.LayoutParams(-1, dp(20)));
         installDrawerGripTouch(gripWrap);
 
         // The body stacks history behind the composer tray. The whole sheet keeps
@@ -550,7 +558,7 @@ final class FishView extends FrameLayout {
         drawerComposerSlot.setPadding(dp(14), dp(2), dp(14), dp(14) + navBarHeight);
         drawerComposerSlot.setBackgroundColor(0);
         drawerBody.addView(drawerComposerSlot, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
-        drawerSheet.addView(drawerBody, new LinearLayout.LayoutParams(-1, 0, 1f));
+        drawerContent.addView(drawerBody, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // ---- status bar gradient blur + floating settings ----
         this.topBlur = new FrostedBackdropView(context);
@@ -864,11 +872,8 @@ final class FishView extends FrameLayout {
 
     private void setDrawerBackdropPaused(boolean paused) {
         if (topBlur != null) topBlur.setCapturePaused(paused);
-        if (drawerGlobalBlurPaused != paused) {
-            drawerGlobalBlurPaused = paused;
-            if (paused) FrostedBackdropView.beginGlobalPause();
-            else FrostedBackdropView.endGlobalPause();
-        }
+        // Keep FrostedBackdropView global pause off so the drawer blur can sample.
+        drawerGlobalBlurPaused = paused;
     }
 
     private void setDrawerLayerEnabled(boolean enabled) {
@@ -4930,7 +4935,6 @@ final class FishView extends FrameLayout {
         }
         if (drawerGlobalBlurPaused) {
             drawerGlobalBlurPaused = false;
-            FrostedBackdropView.endGlobalPause();
         }
         dbSteps.clear();
         dbOrder.clear();

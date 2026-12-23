@@ -34,15 +34,12 @@ final class DrawerDragRoot extends FrameLayout {
     private boolean blurPauseHeld;
 
     private void acquireBlurPause() {
-        if (blurPauseHeld) return;
+        // Keep live blur sampling active for the frosted dialog drawer.
         blurPauseHeld = true;
-        FrostedBackdropView.beginGlobalPause();
     }
 
     private void releaseBlurPause() {
-        if (!blurPauseHeld) return;
         blurPauseHeld = false;
-        FrostedBackdropView.endGlobalPause();
     }
 
     @Override

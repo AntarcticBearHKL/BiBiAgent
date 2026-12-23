@@ -1825,6 +1825,19 @@ final class BiliExtras {
         return out;
     }
 
+    String bvidForAid(long aid) {
+        if (aid <= 0) return "";
+        try {
+            String raw = cookies.request("https://api.bilibili.com/x/web-interface/view?aid=" + aid, null, null);
+            JSONObject json = new JSONObject(raw);
+            if (json.optInt("code", -1) != 0) return "";
+            JSONObject data = json.optJSONObject("data");
+            return data == null ? "" : data.optString("bvid", "");
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     JSONObject videoInfo(String bvid) {
         String key = bvid == null ? "" : bvid.trim();
         if (key.isEmpty()) {

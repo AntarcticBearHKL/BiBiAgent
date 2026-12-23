@@ -2218,9 +2218,10 @@ final class ImmersiveFeedView extends FrameLayout {
             String link = bvid.isEmpty()
                     ? (aid > 0 ? "https://www.bilibili.com/video/av" + aid : "")
                     : "https://www.bilibili.com/video/" + bvid;
-            String fallback = link.isEmpty() ? "【" + title + "】" : "【" + title + "】" + link;
+            String fallback = title.isEmpty() ? link : (link.isEmpty() ? "《" + title + "》" : "《" + title + "》 " + link);
             String cached = this.api.cachedShareContent(aid, title);
             String text = (cached == null || cached.trim().isEmpty()) ? fallback : cached.trim();
+            ShareLink.noteOwnShareCopy(text);
             ClipboardManager manager = (ClipboardManager) getContext().getSystemService("clipboard");
             if (manager != null) {
                 manager.setPrimaryClip(ClipData.newPlainText("video", text));
@@ -2228,7 +2229,7 @@ final class ImmersiveFeedView extends FrameLayout {
             if (this.shareLabel != null) {
                 this.shareLabel.setText("已复制");
                 this.main.removeCallbacks(this.shareResetRunnable);
-                this.main.postDelayed(this.shareResetRunnable, 1600L);
+                this.main.postDelayed(this.shareResetRunnable, 1200L);
             }
             if (cached == null || cached.trim().isEmpty()) {
                 this.api.prefetchShareContent(aid, title);

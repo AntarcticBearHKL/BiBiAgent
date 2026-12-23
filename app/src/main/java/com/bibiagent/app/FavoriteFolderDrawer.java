@@ -110,19 +110,13 @@ final class FavoriteFolderDrawer {
         sheet.setOrientation(1);
         sheet.setClickable(true);
         sheet.setPadding(dp(12.0f), dp(12.0f), dp(12.0f), dp(12.0f) + navigationBar());
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(NativeTheme.drawerSheet(this.context));
-        float radius = dp(26.0f);
-        background.setCornerRadii(new float[]{radius, radius, radius, radius, 0.0f, 0.0f, 0.0f, 0.0f});
-        background.setStroke(Math.max(1, dp(0.8f)), NativeTheme.drawerOutline(this.context));
-        sheet.setBackground(background);
-        sheet.setClipChildren(true);
-        sheet.setClipToOutline(true);
+        sheet.setBackground(null);
         sheet.addView(this.scroll, new LinearLayout.LayoutParams(-1, -2));
+        final FrameLayout sheetFrame = DrawerGlass.wrapSheet(this.context, sheet);
         Context context = this.context;
         ScrollView scrollView = this.scroll;
         Objects.requireNonNull(sideLyingDialog);
-        final DrawerDragRoot root = new DrawerDragRoot(context, sheet, scrollView, new Runnable() {
+        final DrawerDragRoot root = new DrawerDragRoot(context, sheetFrame, scrollView, new Runnable() {
             @Override // java.lang.Runnable
             public final void run() {
                 sideLyingDialog.dismiss();
@@ -136,8 +130,8 @@ final class FavoriteFolderDrawer {
         });
         FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, -2);
         sheetParams.gravity = 80;
-        root.addView(sheet, sheetParams);
-        sheet.setTranslationY(this.context.getResources().getDisplayMetrics().heightPixels);
+        root.addView(sheetFrame, sheetParams);
+        sheetFrame.setTranslationY(this.context.getResources().getDisplayMetrics().heightPixels);
         sideLyingDialog.setContentView(root);
         Window window = sideLyingDialog.getWindow();
         if (window != null) {

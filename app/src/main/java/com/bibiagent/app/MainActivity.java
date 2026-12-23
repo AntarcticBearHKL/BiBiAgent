@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.PictureInPictureParams;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -43,6 +45,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /* JADX INFO: loaded from: classes3.dex */
@@ -83,6 +86,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private BroadcastReceiver screenReceiver;
     private FrameLayout root;
     private boolean searchVisible;
+    private final Handler clipboardHandler = new Handler(Looper.getMainLooper());
+    private String lastClipboardShareText = "";
+    private boolean clipboardShareBusy = false;
+    private boolean clipboardCheckPending = false;
     private ImageButton settingsButton;
     private MultiFingerGesture sideLyingGesture;
     private GlassTabBarView tabBar;
@@ -224,6 +231,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }, 600L);
         this.currentEntryId = "recommend";
         showTab(0);
+        if (this.clipboardCheckPending) {
+            scheduleClipboardShareCheck(350L);
+        }
         if (this.homeSkeleton != null) {
             this.content.removeView(this.homeSkeleton);
             this.homeSkeleton = null;
@@ -527,14 +537,33 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private boolean shouldKeepDrawerHidden() {
-        return this.overlay == null && hasFullscreenPage();
+        if (this.overlay != null) return false;
+        if (hasFullscreenPage()) return true;
+        if (this.searchVisible) return true;
+        return this.feed != null && this.feed.isSearchOpen();
     }
 
-    /** The bottom drawer stays resident except on fullscreen pages (history, watch later, settings). */
+    private View drawerBackdropSource() {
+        if (this.overlay != null) return this.overlay;
+        if (this.settingsView != null) return this.settingsView;
+        if (this.messagesView != null) return this.messagesView;
+        if (this.moduleView != null && this.moduleView.getVisibility() == View.VISIBLE) return this.moduleView;
+        if (this.profileView != null && this.profileView.getVisibility() == View.VISIBLE) return this.profileView;
+        if (this.currentView != null) return this.currentView;
+        return this.content;
+    }
+
+    private void updateDrawerBackdropSource() {
+        if (this.tabBar == null) return;
+        this.tabBar.setBackdropSource(drawerBackdropSource());
+    }
+
+    /** The bottom drawer stays resident except on fullscreen pages and Search. */
     private void showPersistentDrawer() {
         if (this.tabBar == null || this.root == null) {
             return;
         }
+        updateDrawerBackdropSource();
         if (shouldKeepDrawerHidden()) {
             this.tabBar.setHidden(true, false);
             return;
@@ -671,6 +700,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         this.currentEntryId = entryId;
         this.currentTabIndex = index;
+        updateDrawerBackdropSource();
         updateTabBarStyle();
         refreshSystemEdgeGestures();
         this.tabBar.selectId(entryId, false);
@@ -1161,6 +1191,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             } else {
                 this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
             }
+            updateDrawerBackdropSource();
             if (this.fish != null) {
                 this.fish.setHostActive(false);
             }
@@ -1223,6 +1254,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         view.releaseSharedDrawer(allowHandback);
         this.root.removeView(view);
+        updateDrawerBackdropSource();
         if (this.fish != null) {
             this.fish.setHostActive(true);
         }
@@ -3072,6 +3104,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (hasFocus && this.loginGateView != null) {
             showLoginSystemBars();
         }
+        if (hasFocus && this.clipboardCheckPending) {
+            checkClipboardShare();
+        }
     }
 
     @Override // android.app.Activity
@@ -3098,6 +3133,150 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (!isInPictureInPictureMode()) {
             refreshPageOrientation();
         }
+        this.clipboardCheckPending = true;
+        scheduleClipboardShareCheck(320L);
+    }
+
+    private void scheduleClipboardShareCheck(long delayMs) {
+        this.clipboardHandler.removeCallbacks(this.clipboardShareRunnable);
+        this.clipboardHandler.postDelayed(this.clipboardShareRunnable, Math.max(0L, delayMs));
+    }
+
+    private final Runnable clipboardShareRunnable = new Runnable() {
+        @Override
+        public void run() {
+            checkClipboardShare();
+        }
+    };
+
+    private void checkClipboardShare() {
+        if (isFinishing() || isDestroyed()) return;
+        if (this.loginGateView != null || this.root == null || this.cookies == null || !this.cookies.loggedIn()) {
+            return;
+        }
+        if (this.extras == null) {
+            this.clipboardCheckPending = true;
+            return;
+        }
+        if (this.clipboardShareBusy) {
+            this.clipboardCheckPending = true;
+            return;
+        }
+        this.clipboardCheckPending = false;
+        String text = "";
+        try {
+            ClipboardManager manager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (manager != null && manager.hasPrimaryClip()) {
+                ClipData clip = manager.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) {
+                    CharSequence value = clip.getItemAt(0).coerceToText(this);
+                    if (value != null) text = value.toString().trim();
+                }
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (text.isEmpty() || !ShareLink.hasShareCandidate(text)) {
+            this.lastClipboardShareText = "";
+            ShareLink.clearOwnShareCopyIfChanged(text);
+            return;
+        }
+        if (ShareLink.isOwnShareCopy(text)) {
+            return;
+        }
+        if (text.equals(this.lastClipboardShareText)) {
+            return;
+        }
+        this.lastClipboardShareText = text;
+        this.clipboardShareBusy = true;
+        final String shareText = text;
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                ShareLink.Target target = ShareLink.resolve(shareText);
+                VideoItem item = target == null ? null : resolveShareVideo(target);
+                final VideoItem video = item;
+                clipboardHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        clipboardShareBusy = false;
+                        if (isFinishing() || isDestroyed() || loginGateView != null || root == null) {
+                            return;
+                        }
+                        if (video != null && video.bvid != null && !video.bvid.isEmpty()) {
+                            Toast.makeText(MainActivity.this, "已打开分享视频", Toast.LENGTH_SHORT).show();
+                            openPlayer(video, null, null);
+                        } else if (target == null || video == null) {
+                            Toast.makeText(MainActivity.this, "打开分享视频失败", Toast.LENGTH_SHORT).show();
+                        }
+                        if (clipboardCheckPending) {
+                            clipboardCheckPending = false;
+                            scheduleClipboardShareCheck(120L);
+                        }
+                    }
+                });
+            }
+        }, "bibiagent-share-open");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private VideoItem resolveShareVideo(ShareLink.Target target) {
+        if (target == null) return null;
+        String bvid = target.bvid == null ? "" : target.bvid.trim();
+        if (bvid.isEmpty() && target.aid > 0 && this.extras != null) {
+            bvid = this.extras.bvidForAid(target.aid);
+        }
+        if (bvid.isEmpty() || this.extras == null) return null;
+        JSONObject info = this.extras.videoInfo(bvid);
+        if (info == null || !info.optBoolean("ok", false)) return null;
+        VideoItem item = new VideoItem();
+        item.bvid = info.optString("bvid", bvid);
+        item.aid = info.optLong("aid", target.aid);
+        item.title = info.optString("title", "??");
+        item.pic = info.optString("pic", "");
+        item.owner = info.optString("owner", "UP ?");
+        item.ownerFace = info.optString("ownerFace", "");
+        item.mid = info.optLong("mid", 0L);
+        item.pubdate = info.optLong("pubdate", 0L);
+        item.desc = info.optString("desc", "");
+        item.cid = info.optLong("cid", 0L);
+        item.durationSec = info.optInt("durationSec", 0);
+        item.duration = info.optString("duration", "00:00");
+        JSONObject stat = info.optJSONObject("stat");
+        if (stat != null) {
+            item.play = stat.optLong("view", 0L);
+            item.like = stat.optLong("like", 0L);
+            item.coin = stat.optLong("coin", 0L);
+            item.favorite = stat.optLong("favorite", 0L);
+            item.reply = stat.optLong("reply", 0L);
+        }
+        item.playText = NativeTheme.count(Math.max(0L, item.play));
+        JSONArray pages = info.optJSONArray("pages");
+        int part = Math.max(1, target.part);
+        if (pages != null && part > 1 && part <= pages.length()) {
+            JSONObject page = pages.optJSONObject(part - 1);
+            if (page != null) {
+                item.cid = page.optLong("cid", item.cid);
+                int pageDuration = page.optInt("duration", 0);
+                if (pageDuration > 0) {
+                    item.durationSec = pageDuration;
+                    item.duration = formatShareDuration(pageDuration);
+                }
+            }
+        }
+        item.startMs = Math.max(0L, target.startMs);
+        item.progressSec = (int) Math.min(Integer.MAX_VALUE, item.startMs / 1000L);
+        return item;
+    }
+
+    private static String formatShareDuration(int seconds) {
+        int s = Math.max(0, seconds);
+        int h = s / 3600;
+        int m = (s % 3600) / 60;
+        int r = s % 60;
+        if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, r);
+        return String.format(Locale.US, "%02d:%02d", m, r);
     }
 
     private boolean gestureNavigation() {
@@ -3350,6 +3529,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     @Override // android.app.Activity
     protected void onDestroy() {
+        if (this.clipboardHandler != null) {
+            this.clipboardHandler.removeCallbacksAndMessages(null);
+        }
         releaseBackgroundPrepared();
         if (this.screenReceiver != null) {
             try {

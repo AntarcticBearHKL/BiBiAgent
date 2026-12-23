@@ -99,6 +99,7 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
     private ContentScrollListener scrollListener;
     private final TextView shareLabel;
     private ImageView shareIcon;
+    private final Runnable shareResetRunnable;
     private final LinearLayout stack;
     private float swipeDownX;
     private float swipeDownY;
@@ -429,6 +430,14 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         this.shareLabel.setText("分享");
         this.shareLabel.setTextSize(2, 11.0f);
         this.shareLabel.setTypeface(NativeTheme.titleTypeface());
+        this.shareResetRunnable = new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                if (PlayerDetailView.this.shareLabel != null) {
+                    PlayerDetailView.this.shareLabel.setText("分享");
+                }
+            }
+        };
         this.likeValue.setText("点赞");
         this.coinValue.setText("投币");
         this.favValue.setText("收藏");
@@ -1753,19 +1762,23 @@ final class PlayerDetailView extends FrameLayout implements FollowStore.Listener
         }
         String title = this.item.title == null ? "" : this.item.title.trim();
         String link = (bvid.isEmpty() ? new StringBuilder().append("https://www.bilibili.com/video/av").append(aid) : new StringBuilder().append("https://www.bilibili.com/video/").append(bvid)).toString();
-        String fallback = title.isEmpty() ? link : "【" + title + "】" + link;
+        String fallback = title.isEmpty() ? link : "《" + title + "》 " + link;
         String cached = this.api.cachedShareContent(aid, title);
         String text = (cached == null || cached.trim().isEmpty()) ? fallback : cached.trim();
+        ShareLink.noteOwnShareCopy(text);
         ClipboardManager manager = (ClipboardManager) this.context.getSystemService("clipboard");
         if (manager != null) {
             manager.setPrimaryClip(ClipData.newPlainText(MimeTypes.BASE_TYPE_VIDEO, text));
-            Toast.makeText(this.context, "已复制", 0).show();
             Haptics.tap(this);
+        }
+        if (this.shareLabel != null) {
+            this.shareLabel.setText("已复制");
+            this.main.removeCallbacks(this.shareResetRunnable);
+            this.main.postDelayed(this.shareResetRunnable, 1200L);
         }
         if (cached == null || cached.trim().isEmpty()) {
             this.api.prefetchShareContent(aid, title);
         }
-        this.shareLabel.setText("分享");
     }
 
     @Override // com.bibiagent.app.FollowStore.Listener

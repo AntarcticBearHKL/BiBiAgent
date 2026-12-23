@@ -27,6 +27,7 @@ final class VideoItem {
     String desc = "";
     long epId = 0;
     int progressSec = 0;
+    long startMs = -1L;
     float aspect = 0.0f;
     String trackId = "";
     String fromSpmid = "";
@@ -66,6 +67,7 @@ final class VideoItem {
         item.pubdate = json.optLong("pubdate", 0L);
         item.desc = json.optString("desc", "");
         item.progressSec = json.optInt(NotificationCompat.CATEGORY_PROGRESS, 0);
+        item.startMs = json.optLong("startMs", -1L);
         item.aspect = (float) json.optDouble("aspect", 0.0d);
         item.trackId = json.optString("track_id", json.optString("trackId", ""));
         item.fromSpmid = json.optString("from_spmid", "");

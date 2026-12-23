@@ -1363,22 +1363,16 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         linearLayout.setOrientation(1);
         linearLayout.setClickable(true);
         linearLayout.setPadding(dp(12.0f), dp(12.0f), dp(12.0f), dp(12.0f) + navigationBar());
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(NativeTheme.drawerSheet(this.context));
-        float radius = dp(26.0f);
+        linearLayout.setBackground(null);
+        final FrameLayout sheetFrame = DrawerGlass.wrapSheet(this.context, linearLayout);
         int i3 = 0;
         int i4 = 2;
-        background.setCornerRadii(new float[]{radius, radius, radius, radius, 0.0f, 0.0f, 0.0f, 0.0f});
-        background.setStroke(Math.max(1, dp(0.8f)), NativeTheme.drawerOutline(this.context));
-        linearLayout.setBackground(background);
-        linearLayout.setClipChildren(true);
-        linearLayout.setClipToOutline(true);
         final boolean[] closed = {false};
         final Runnable close = new Runnable() {
         final SettingsHomeView f$0 = SettingsHomeView.this; // from class: com.bibiagent.app.SettingsHomeView$$ExternalSyntheticLambda14
             @Override // java.lang.Runnable
             public final void run() {
-                this.f$0.lambda$showDrawer$23(closed, linearLayout, sideLyingDialog);
+                this.f$0.lambda$showDrawer$23(closed, sheetFrame, sideLyingDialog);
             }
         };
         sideLyingDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
@@ -1387,7 +1381,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 if (SettingsHomeView.this.drawer == sideLyingDialog) {
                     SettingsHomeView.this.drawer = null;
                 }
-                SettingsHomeView.lambda$showDrawer$24(closed, linearLayout, dialogInterface);
+                SettingsHomeView.lambda$showDrawer$24(closed, sheetFrame, dialogInterface);
             }
         });
         int i5 = 0;
@@ -1428,12 +1422,11 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
             params.bottomMargin = dp(6.0f);
             linearLayout.addView(button, params);
             i5++;
-            background = background;
             i2 = 1;
             i3 = 0;
             i4 = 2;
         }
-        final DrawerDragRoot drawerRoot = new DrawerDragRoot(this.context, linearLayout, null, new Runnable() {
+        final DrawerDragRoot drawerRoot = new DrawerDragRoot(this.context, sheetFrame, null, new Runnable() {
             @Override
             public void run() {
                 sideLyingDialog.dismiss();
@@ -1447,8 +1440,8 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         });
         FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, -2);
         sheetParams.gravity = 80;
-        drawerRoot.addView(linearLayout, sheetParams);
-        linearLayout.setTranslationY(getResources().getDisplayMetrics().heightPixels);
+        drawerRoot.addView(sheetFrame, sheetParams);
+        sheetFrame.setTranslationY(getResources().getDisplayMetrics().heightPixels);
         sideLyingDialog.setContentView(drawerRoot);
         Window window = sideLyingDialog.getWindow();
         if (window == null) {
@@ -1478,7 +1471,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$showDrawer$23(boolean[] closed, LinearLayout sheet, final SideLyingDialog dialog) {
+    public /* synthetic */ void lambda$showDrawer$23(boolean[] closed, View sheet, final SideLyingDialog dialog) {
         if (closed[0]) {
             return;
         }
@@ -1500,7 +1493,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         }).start();
     }
 
-    static /* synthetic */ void lambda$showDrawer$24(boolean[] closed, LinearLayout sheet, DialogInterface d) {
+    static /* synthetic */ void lambda$showDrawer$24(boolean[] closed, View sheet, DialogInterface d) {
         if (closed[0]) {
             return;
         }
@@ -1516,7 +1509,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         picker.onPick(index);
     }
 
-    static /* synthetic */ void lambda$showDrawer$27(LinearLayout sheet) {
+    static /* synthetic */ void lambda$showDrawer$27(View sheet) {
         sheet.performHapticFeedback(1);
         sheet.animate().translationY(0.0f).setDuration(220L).start();
     }

@@ -427,7 +427,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     }
 
     void setBackdropSource(View view) {
-        // The drawer supplies its own elevated surface + top shadow.
+        setDrawerBackdropSource(view);
     }
 
     void setForcedDark(boolean value) {

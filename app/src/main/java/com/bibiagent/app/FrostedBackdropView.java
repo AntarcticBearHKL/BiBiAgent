@@ -343,8 +343,8 @@ final class FrostedBackdropView extends View {
                 }
                 Canvas canvas = new Canvas(this.captureBitmap);
                 canvas.drawColor(0, PorterDuff.Mode.CLEAR);
-                float scaleX = sampleWidth / (this.capRight - this.capLeft);
-                float scaleY = sampleHeight / (this.capBottom - this.capTop);
+                float scaleX = (float) sampleWidth / (float) (this.capRight - this.capLeft);
+                float scaleY = (float) sampleHeight / (float) (this.capBottom - this.capTop);
                 canvas.save();
                 canvas.scale(scaleX, scaleY);
                 canvas.translate(-this.capLeft, -this.capTop);
@@ -520,8 +520,8 @@ final class FrostedBackdropView extends View {
             if (capWidth <= 0 || capHeight <= 0) {
                 return;
             }
-            float scaleX = this.blurred.getWidth() / capWidth;
-            float scaleY = this.blurred.getHeight() / capHeight;
+            float scaleX = (float) this.blurred.getWidth() / (float) capWidth;
+            float scaleY = (float) this.blurred.getHeight() / (float) capHeight;
             Rect src = new Rect(Math.round((this.viewLeft - this.capLeft) * scaleX), Math.round((this.viewTop - this.capTop) * scaleY), Math.round(((this.viewLeft - this.capLeft) + getWidth()) * scaleX), Math.round(((this.viewTop - this.capTop) + getHeight()) * scaleY));
             src.left = Math.max(0, Math.min(this.blurred.getWidth() - 1, src.left));
             src.top = Math.max(0, Math.min(this.blurred.getHeight() - 1, src.top));

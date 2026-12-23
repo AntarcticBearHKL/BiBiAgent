@@ -301,6 +301,11 @@ final class NativeTheme {
         return dark ? 0xFF141416 : 0xFFF7F7FA;
     }
 
+    /** Tint layered over the live blurred content sampled behind frosted drawers. */
+    static int drawerTint(Context context, boolean dark) {
+        return dark ? 0xB8141416 : 0xB8F7F7FA;
+    }
+
     static int drawerOutline(Context context) {
         return drawerOutline(context, isDark(context));
     }

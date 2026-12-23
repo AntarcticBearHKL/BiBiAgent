@@ -32,8 +32,24 @@ import java.util.regex.Pattern;
  * raw Markdown syntax into a single TextView.
  */
 final class MarkdownRenderer {
+    interface VideoCardCallback {
+        void onResult(VideoItem item);
+    }
+
     interface Listener {
         void onVideo(String bvid);
+
+        default void onVideoItem(VideoItem item) {
+            if (item != null) onVideo(item.bvid);
+        }
+
+        default VideoItem cachedVideo(String bvid) {
+            return null;
+        }
+
+        default void requestVideo(String bvid, VideoCardCallback callback) {
+            if (callback != null) callback.onResult(null);
+        }
     }
 
     private static final Pattern INLINE_MARKDOWN = Pattern.compile(
@@ -185,7 +201,7 @@ final class MarkdownRenderer {
         return column;
     }
 
-    // ---- ```video blocks -> tappable video links ----
+    // ---- ```video blocks -> search-style video rows ----
 
     private static boolean isVideoFenceLanguage(String info) {
         if (info == null) return false;
@@ -210,64 +226,57 @@ final class MarkdownRenderer {
             return;
         }
         for (final String bvid : bvids) {
-            LinearLayout row = new LinearLayout(context);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(2), dp(7), dp(2), dp(7));
-            row.setClickable(true);
-            row.setFocusable(true);
+            final VideoRowView row = new VideoRowView(context);
             row.setContentDescription("视频 " + bvid);
-
-            TextView play = new TextView(context);
-            play.setText("\u25B6");
-            play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-            play.setTextColor(NativeTheme.TAB_PINK);
-            play.setGravity(Gravity.CENTER);
-            play.setBackground(NativeTheme.circle(NativeTheme.tabPill(context)));
-            row.addView(play, new LinearLayout.LayoutParams(dp(24), dp(24)));
-
-            LinearLayout copy = new LinearLayout(context);
-            copy.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, -2, 1f);
-            copyLp.leftMargin = dp(9);
-            row.addView(copy, copyLp);
-
-            TextView title = new TextView(context);
-            title.setText("视频 " + bvid);
-            title.setTextColor(NativeTheme.foreground(context));
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
-            title.setTypeface(NativeTheme.titleTypeface());
-            title.setSingleLine(true);
-            title.setEllipsize(TextUtils.TruncateAt.END);
-            copy.addView(title, new LinearLayout.LayoutParams(-1, -2));
-
-            TextView sub = new TextView(context);
-            sub.setText("点击打开视频 AI");
-            sub.setTextColor(NativeTheme.TAB_PINK);
-            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            sub.setTypeface(NativeTheme.bodyTypeface());
-            sub.setSingleLine(true);
-            copy.addView(sub, new LinearLayout.LayoutParams(-1, -2));
-
-            TextView arrow = new TextView(context);
-            arrow.setText("\u203A");
-            arrow.setTextColor(NativeTheme.tertiary(context));
-            arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
-            arrow.setGravity(Gravity.CENTER);
-            row.addView(arrow, new LinearLayout.LayoutParams(dp(18), dp(28)));
-
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    Haptics.tap(v);
-                    if (listener != null) listener.onVideo(bvid);
+            VideoItem cached = listener == null ? null : listener.cachedVideo(bvid);
+            if (cached != null) {
+                bindVideoRow(row, cached, false);
+            } else {
+                bindVideoRow(row, placeholderVideo(bvid, true), true);
+                if (listener != null) {
+                    listener.requestVideo(bvid, new VideoCardCallback() {
+                        @Override
+                        public void onResult(final VideoItem item) {
+                            if (item != null) {
+                                bindVideoRow(row, item, false);
+                            } else {
+                                bindVideoRow(row, placeholderVideo(bvid, false), true);
+                            }
+                        }
+                    });
                 }
-            });
+            }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = dp(3);
-            lp.bottomMargin = dp(3);
+            lp.topMargin = dp(6);
+            lp.bottomMargin = dp(2);
             column.addView(row, lp);
         }
+    }
+
+    private void bindVideoRow(final VideoRowView row, final VideoItem item, final boolean placeholder) {
+        row.setItem(item, new Runnable() {
+            @Override
+            public void run() {
+                Haptics.tap(row);
+                if (listener == null || item == null) return;
+                if (placeholder) {
+                    listener.onVideo(item.bvid == null ? "" : item.bvid);
+                } else {
+                    listener.onVideoItem(item);
+                }
+            }
+        });
+    }
+
+    private static VideoItem placeholderVideo(String bvid, boolean loading) {
+        VideoItem item = new VideoItem();
+        item.bvid = bvid;
+        item.title = loading ? "正在加载视频…" : "视频 " + bvid;
+        item.owner = loading ? "" : "点击打开";
+        item.duration = "00:00";
+        item.play = 0L;
+        item.pubdate = 0L;
+        return item;
     }
 
     // ---- block rendering ----

@@ -1215,6 +1215,13 @@ final class PlayerOverlay extends FrameLayout {
                 if (PlayerOverlay.this.videoBottomPx > 0) return PlayerOverlay.this.videoBottomPx;
                 return PlayerOverlay.this.statusInset + PlayerOverlay.this.baseVideoHeight();
             }
+
+            @Override
+            public boolean onOpenVideo(VideoItem item) {
+                if (item == null) return false;
+                PlayerOverlay.this.openRelated(item);
+                return true;
+            }
         };
         Context context = getContext();
         if (context instanceof MainActivity) {
@@ -1703,6 +1710,9 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private static long initialStart(Context context, VideoItem item) {
+        if (item.startMs >= 0L) {
+            return item.startMs;
+        }
         long seconds = Math.max(WatchStore.position(item.bvid, item.cid), Math.max(0, item.progressSec));
         if (seconds < 5) {
             return 0L;
