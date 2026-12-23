@@ -45,10 +45,12 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -230,18 +232,36 @@ class ChatDrawerOverlay extends FrameLayout {
     private TextView chatSend;
     private final Map<String, View> chatRowViews = new LinkedHashMap<>();
     private final Map<String, String> chatRowSignatures = new LinkedHashMap<>();
-    private final Map<String, ProcessRow> chatProcessRows = new LinkedHashMap<>();
+    private final Set<String> chatExpanded = new HashSet<>();
     private String chatRenderedChatId = "";
 
-    private static final class ProcessRow {
-        final LinearLayout root;
-        final TextView header;
-        final TextView body;
+    private static final class ChatItem {
+        String kind = "";
+        String key = "";
+        String sig = "";
+        AgentModels.Step step;
+        final List<AgentModels.Step> steps = new ArrayList<>();
+    }
 
-        ProcessRow(LinearLayout root, TextView header, TextView body) {
-            this.root = root;
-            this.header = header;
+    private static final class FoldBody {
+        final View body;
+        final TextView arrow;
+        final View collapsedExtra;
+        final View expandedExtra;
+
+        FoldBody(View body, TextView arrow, View collapsedExtra, View expandedExtra) {
             this.body = body;
+            this.arrow = arrow;
+            this.collapsedExtra = collapsedExtra;
+            this.expandedExtra = expandedExtra;
+        }
+
+        void setOpen(boolean open) {
+            body.setVisibility(open ? VISIBLE : GONE);
+            if (collapsedExtra != null) collapsedExtra.setVisibility(open ? GONE : VISIBLE);
+            if (expandedExtra != null) expandedExtra.setVisibility(open ? VISIBLE : GONE);
+            arrow.animate().cancel();
+            arrow.setRotation(open ? 90f : 0f);
         }
     }
     private final Map<String, AgentModels.Step> dbSteps = new LinkedHashMap<>();
@@ -2713,7 +2733,7 @@ class ChatDrawerOverlay extends FrameLayout {
         chatRenderPending = false;
         chatRowViews.clear();
         chatRowSignatures.clear();
-        chatProcessRows.clear();
+        chatExpanded.clear();
         chatRenderedChatId = "";
         chatTitle.setText("对话");
         chatBadge.setVisibility(GONE);
@@ -3985,7 +4005,7 @@ class ChatDrawerOverlay extends FrameLayout {
             chatRenderedChatId = dbChatId;
             chatRowViews.clear();
             chatRowSignatures.clear();
-            chatProcessRows.clear();
+            chatExpanded.clear();
             chatStack.removeAllViews();
         }
         JSONObject meta = dbMeta;
@@ -4042,36 +4062,19 @@ class ChatDrawerOverlay extends FrameLayout {
                 day = label;
                 changed = true;
             }
-            for (int i = 0; i < visible.size(); i += 1) {
-                AgentModels.Step step = visible.get(i);
-                String key = step.id == null || step.id.isEmpty() ? "step-" + i : step.id;
-                String sig = step.toJson().toString();
-                desiredKeys.add(key);
-                if (isProcessKind(step.kind)) {
-                    ProcessRow holder = chatProcessRows.get(key);
-                    if (holder == null) {
-                        holder = buildProcessRow(step);
-                        chatProcessRows.put(key, holder);
-                        chatRowViews.put(key, holder.root);
-                        chatRowSignatures.put(key, sig);
-                        changed = true;
-                    } else {
-                        String oldSig = chatRowSignatures.get(key);
-                        bindProcessRow(holder, step);
-                        if (!sig.equals(oldSig)) {
-                            chatRowSignatures.put(key, sig);
-                            changed = true;
-                        }
-                    }
-                    continue;
-                }
-                View row = chatRowViews.get(key);
-                String oldSig = chatRowSignatures.get(key);
-                if (row == null || !sig.equals(oldSig)) {
-                    View built = "user".equals(step.kind) ? buildUserMessage(step) : buildAssistantMessage(step);
-                    chatRowViews.put(key, built);
-                    chatRowSignatures.put(key, sig);
-                    row = built;
+            List<ChatItem> items = buildChatItems(visible);
+            for (int i = 0; i < items.size(); i += 1) {
+                ChatItem item = items.get(i);
+                desiredKeys.add(item.key);
+                View row = chatRowViews.get(item.key);
+                String oldSig = chatRowSignatures.get(item.key);
+                if (row == null || !item.sig.equals(oldSig)) {
+                    View built;
+                    if ("user".equals(item.kind)) built = buildUserMessage(item.step);
+                    else if ("trace".equals(item.kind)) built = buildTraceGroup(item);
+                    else built = buildAssistantMessage(item.step, item.key);
+                    chatRowViews.put(item.key, built);
+                    chatRowSignatures.put(item.key, item.sig);
                     changed = true;
                 }
             }
@@ -4084,7 +4087,6 @@ class ChatDrawerOverlay extends FrameLayout {
         for (String key : stale) {
             View old = chatRowViews.remove(key);
             chatRowSignatures.remove(key);
-            chatProcessRows.remove(key);
             if (old != null && old.getParent() == chatStack) chatStack.removeView(old);
             changed = true;
         }
@@ -4104,7 +4106,7 @@ class ChatDrawerOverlay extends FrameLayout {
         updateChatHeader();
         boolean ready = isVideoAnalysisReady(sidebarBvid(dbChatId, meta));
         chatPending.setVisibility(sidebar && !ready ? VISIBLE : GONE);
-        chatPending.setText(ready ? "" : "视频进阶分析进行中 · 完成后自动回答");
+        chatPending.setText(ready ? "" : "视频进阶分析进行中 · 完成后自动回复");
         if (changed) {
             chatScroll.post(new Runnable() {
                 @Override
@@ -4113,6 +4115,51 @@ class ChatDrawerOverlay extends FrameLayout {
                 }
             });
         }
+    }
+
+    private List<ChatItem> buildChatItems(List<AgentModels.Step> visible) {
+        List<ChatItem> items = new ArrayList<>();
+        List<AgentModels.Step> pending = new ArrayList<>();
+        int traceOrdinal = 0;
+        for (int i = 0; i < visible.size(); i += 1) {
+            AgentModels.Step step = visible.get(i);
+            if (step == null) continue;
+            String kind = step.kind == null ? "" : step.kind;
+            if (isProcessKind(kind)) {
+                pending.add(step);
+                continue;
+            }
+            traceOrdinal = flushTraceItem(items, pending, traceOrdinal);
+            ChatItem item = new ChatItem();
+            item.kind = "user".equals(kind) ? "user" : "reply";
+            String sid = step.id == null || step.id.isEmpty() ? "idx-" + i : step.id;
+            item.key = item.kind + ":" + sid;
+            item.step = step;
+            item.sig = step.toJson().toString();
+            items.add(item);
+        }
+        flushTraceItem(items, pending, traceOrdinal);
+        return items;
+    }
+
+    private int flushTraceItem(List<ChatItem> items, List<AgentModels.Step> pending, int ordinal) {
+        if (pending == null || pending.isEmpty()) return ordinal;
+        String firstId = pending.get(0).id == null || pending.get(0).id.isEmpty()
+            ? "trace-" + ordinal : pending.get(0).id;
+        ChatItem item = new ChatItem();
+        item.kind = "trace";
+        item.key = "trace:" + firstId + ":" + ordinal;
+        StringBuilder sig = new StringBuilder();
+        for (int i = 0; i < pending.size(); i += 1) {
+            AgentModels.Step step = pending.get(i);
+            if (step == null) continue;
+            item.steps.add(step);
+            sig.append(step.toJson().toString()).append('\n');
+        }
+        item.sig = sig.toString();
+        pending.clear();
+        if (!item.steps.isEmpty()) items.add(item);
+        return ordinal + 1;
     }
 
     private boolean isVisibleStep(AgentModels.Step step, boolean sidebar) {
@@ -4140,86 +4187,250 @@ class ChatDrawerOverlay extends FrameLayout {
             || "tool_result".equals(kind) || "error".equals(kind);
     }
 
-    private ProcessRow buildProcessRow(AgentModels.Step step) {
-        LinearLayout wrapper = new LinearLayout(context);
-        wrapper.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0B111827, dp(12));
-        bg.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context, isDark()));
-        wrapper.setBackground(bg);
-        wrapper.setPadding(dp(10), dp(7), dp(10), dp(7));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(7);
-        wrapper.setLayoutParams(lp);
-        TextView header = new TextView(context);
-        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        header.setTypeface(NativeTheme.titleTypeface());
-        header.setSingleLine(true);
-        header.setEllipsize(TextUtils.TruncateAt.END);
-        wrapper.addView(header, new LinearLayout.LayoutParams(-1, -2));
-        TextView body = new TextView(context);
-        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
-        body.setLineSpacing(dp(1.2f), 1.25f);
-        body.setTextColor(NativeTheme.secondary(context, isDark()));
-        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
-        bodyLp.topMargin = dp(2);
-        wrapper.addView(body, bodyLp);
-        ProcessRow holder = new ProcessRow(wrapper, header, body);
-        bindProcessRow(holder, step);
-        return holder;
+    private View buildTraceGroup(final ChatItem item) {
+        LinearLayout wrap = new LinearLayout(context);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(-1, -2);
+        wrapLp.bottomMargin = dp(4);
+        wrap.setLayoutParams(wrapLp);
+
+        long totalMs = 0;
+        boolean running = false;
+        boolean failed = false;
+        for (int i = 0; i < item.steps.size(); i += 1) {
+            AgentModels.Step step = item.steps.get(i);
+            if (step == null) continue;
+            if (step.ms > 0) totalMs += step.ms;
+            if ("running".equals(step.state)) running = true;
+            if ("failed".equals(step.state) || "error".equals(step.state) || "error".equals(step.kind)) failed = true;
+        }
+        final String foldKey = "g:" + item.key;
+        final boolean open = chatExpanded.contains(foldKey);
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setMinimumHeight(dp(40));
+        header.setPadding(dp(4), dp(7), dp(4), dp(7));
+        header.setClickable(true);
+        header.setFocusable(true);
+        header.setContentDescription("思考与工具调用");
+
+        View dot = new View(context);
+        dot.setBackground(NativeTheme.circle(failed ? DANGER : (running ? accent() : NativeTheme.tertiary(context, isDark()))));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
+        dotLp.rightMargin = dp(8);
+        header.addView(dot, dotLp);
+
+        TextView title = new TextView(context);
+        title.setText("思考与工具调用");
+        title.setTextColor(NativeTheme.foreground(context, isDark()));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.4f);
+        title.setTypeface(NativeTheme.titleTypeface());
+        title.setSingleLine(true);
+        header.addView(title, new LinearLayout.LayoutParams(-2, -2));
+
+        StringBuilder metaText = new StringBuilder();
+        metaText.append(item.steps.size()).append(" 步");
+        if (totalMs > 0) metaText.append(" · ").append(AgentModels.formatMs(totalMs));
+        if (running) metaText.append(" · 进行中");
+        else if (failed) metaText.append(" · 有失败");
+        TextView meta = new TextView(context);
+        meta.setText(metaText.toString());
+        meta.setTextColor(running ? accent() : NativeTheme.tertiary(context, isDark()));
+        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
+        meta.setTypeface(NativeTheme.bodyTypeface());
+        meta.setSingleLine(true);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(-2, -2);
+        metaLp.leftMargin = dp(7);
+        header.addView(meta, metaLp);
+
+        header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView arrow = foldChevron(open);
+        header.addView(arrow, new LinearLayout.LayoutParams(dp(20), dp(24)));
+        wrap.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        final LinearLayout body = new LinearLayout(context);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(14), dp(0), dp(2), dp(4));
+        body.setVisibility(open ? VISIBLE : GONE);
+        for (int i = 0; i < item.steps.size(); i += 1) {
+            AgentModels.Step step = item.steps.get(i);
+            if (step == null) continue;
+            body.addView(buildTraceStepRow(step, i, item.key), new LinearLayout.LayoutParams(-1, -2));
+        }
+        wrap.addView(body, new LinearLayout.LayoutParams(-1, -2));
+
+        final FoldBody fold = new FoldBody(body, arrow, null, null);
+        header.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                boolean next = !chatExpanded.contains(foldKey);
+                if (next) chatExpanded.add(foldKey); else chatExpanded.remove(foldKey);
+                fold.setOpen(next);
+            }
+        });
+        return wrap;
     }
 
-    private void bindProcessRow(ProcessRow holder, AgentModels.Step step) {
-        if (holder == null || step == null) return;
+    private View buildTraceStepRow(final AgentModels.Step step, int index, String groupKey) {
+        LinearLayout wrap = new LinearLayout(context);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        if (step == null) return wrap;
         String kind = step.kind == null ? "" : step.kind;
+        boolean thinking = "thinking".equals(kind);
+        boolean call = "tool_call".equals(kind);
+        boolean result = "tool_result".equals(kind);
+        boolean error = "error".equals(kind);
         boolean running = "running".equals(step.state);
-        boolean failed = "failed".equals(step.state);
-        String title = step.title == null ? "" : step.title.trim();
-        if (title.isEmpty()) {
-            if ("prompt".equals(kind)) title = "提示词";
-            else if ("thinking".equals(kind)) title = "思考";
-            else if ("tool_call".equals(kind) || "tool_result".equals(kind)) title = step.tool == null || step.tool.isEmpty() ? "工具" : step.tool;
-            else title = "过程";
+        boolean failed = "failed".equals(step.state) || "error".equals(step.state) || error;
+        String sid = step.id == null || step.id.isEmpty() ? "i" + index : step.id;
+        final String foldKey = "s:" + groupKey + ":" + sid;
+        final boolean open = chatExpanded.contains(foldKey);
+
+        String label = step.title == null ? "" : step.title.trim();
+        if (label.isEmpty()) {
+            if (thinking) label = "思考";
+            else if ("prompt".equals(kind)) label = "提示词";
+            else if (call || result) label = step.tool == null || step.tool.isEmpty() ? "工具" : step.tool;
+            else label = "过程";
         }
-        StringBuilder head = new StringBuilder(title);
-        String meta = step.meta == null ? "" : step.meta.trim();
-        if (!meta.isEmpty() && !meta.equals(title)) head.append(" · ").append(meta);
-        if (running) head.append(" · 进行中");
-        else if (failed) head.append(" · 失败");
-        if (step.ms > 0 && !running) head.append(" · ").append(step.ms).append("ms");
-        if (step.tokens > 0 && !running) head.append(" · ").append(step.tokens).append(" tok");
-        holder.header.setText(head.toString());
-        int headerColor = failed ? DANGER : (running ? accent() : NativeTheme.secondary(context, isDark()));
-        holder.header.setTextColor(headerColor);
-        String bodyText;
-        if ("prompt".equals(kind)) {
-            bodyText = !isEmpty(step.thinking) ? step.thinking : step.detail;
-            bodyText = clipText(bodyText, 2600);
-        } else if ("tool_call".equals(kind)) {
-            bodyText = !isEmpty(step.arguments) ? step.arguments : step.detail;
-            bodyText = clipText(bodyText, 1600);
-        } else if ("tool_result".equals(kind)) {
-            bodyText = !isEmpty(step.output) ? step.output : step.detail;
-            if (isEmpty(bodyText)) bodyText = step.thinking;
-            bodyText = clipText(bodyText, 1600);
+        String titleText;
+        if (error) titleText = label;
+        else if (thinking) titleText = "思考".equals(label) ? label : "思考 · " + label;
+        else if (call) titleText = "工具调用 · " + label;
+        else if (result) titleText = "工具结果 · " + label;
+        else if ("prompt".equals(kind)) titleText = "提示词";
+        else titleText = label;
+
+        String preview = traceStepPreview(step);
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setMinimumHeight(dp(34));
+        header.setPadding(dp(4), dp(5), dp(4), dp(5));
+        header.setClickable(true);
+        header.setFocusable(true);
+
+        View dot = new View(context);
+        int dotColor = failed ? DANGER : (running ? accent() : (call ? 0xFFC08A3E : (thinking ? 0xFFB09A84 : NativeTheme.tertiary(context, isDark()))));
+        dot.setBackground(NativeTheme.circle(dotColor));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(5), dp(5));
+        dotLp.rightMargin = dp(7);
+        header.addView(dot, dotLp);
+
+        TextView title = new TextView(context);
+        title.setText(titleText);
+        title.setTextColor(failed ? DANGER : NativeTheme.foreground(context, isDark()));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.6f);
+        title.setTypeface(NativeTheme.titleTypeface());
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setMaxWidth(dp(160));
+        header.addView(title, new LinearLayout.LayoutParams(-2, -2));
+
+        if (running || failed) {
+            TextView badge = new TextView(context);
+            badge.setText(running ? "进行中" : "失败");
+            badge.setTextColor(running ? accent() : DANGER);
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            badge.setTypeface(NativeTheme.bodyTypeface());
+            badge.setSingleLine(true);
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
+            badgeLp.leftMargin = dp(6);
+            header.addView(badge, badgeLp);
+        }
+        if (step.ms > 0 && !running) {
+            TextView time = new TextView(context);
+            time.setText(AgentModels.formatMs(step.ms));
+            time.setTextColor(NativeTheme.tertiary(context, isDark()));
+            time.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            time.setTypeface(NativeTheme.bodyTypeface());
+            time.setSingleLine(true);
+            LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(-2, -2);
+            timeLp.leftMargin = dp(6);
+            header.addView(time, timeLp);
+        }
+        if (!preview.isEmpty()) {
+            TextView previewView = new TextView(context);
+            previewView.setText(preview);
+            previewView.setTextColor(NativeTheme.tertiary(context, isDark()));
+            previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
+            previewView.setTypeface(NativeTheme.bodyTypeface());
+            previewView.setSingleLine(true);
+            previewView.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            pvLp.leftMargin = dp(7);
+            header.addView(previewView, pvLp);
         } else {
-            bodyText = !isEmpty(step.thinking) ? step.thinking : step.detail;
-            if (isEmpty(bodyText)) bodyText = step.output;
-            bodyText = clipText(bodyText, running ? 2600 : 1800);
+            header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
         }
-        if (isEmpty(bodyText)) {
-            holder.body.setVisibility(GONE);
-        } else {
-            holder.body.setVisibility(VISIBLE);
-            holder.body.setText(bodyText);
-            holder.body.setTextColor(failed ? DANGER : (running ? NativeTheme.foreground(context, isDark()) : NativeTheme.secondary(context, isDark())));
-        }
+        TextView arrow = foldChevron(open);
+        LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(dp(18), dp(22));
+        arrowLp.leftMargin = dp(4);
+        header.addView(arrow, arrowLp);
+        wrap.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        final LinearLayout body = new LinearLayout(context);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(0), dp(2), dp(8));
+        body.setVisibility(open ? VISIBLE : GONE);
+        addTraceStepBody(body, step, running, failed);
+        wrap.addView(body, new LinearLayout.LayoutParams(-1, -2));
+
+        final FoldBody fold = new FoldBody(body, arrow, null, null);
+        header.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                boolean next = !chatExpanded.contains(foldKey);
+                if (next) chatExpanded.add(foldKey); else chatExpanded.remove(foldKey);
+                fold.setOpen(next);
+            }
+        });
+        return wrap;
     }
 
-    private static String clipText(String text, int max) {
-        if (text == null) return "";
-        String value = text.trim();
-        if (value.length() <= max) return value;
-        return value.substring(0, max) + "…";
+    private void addTraceStepBody(LinearLayout parent, AgentModels.Step step, boolean running, boolean failed) {
+        String kind = step.kind == null ? "" : step.kind;
+        if ("thinking".equals(kind) || "prompt".equals(kind)) {
+            String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
+            if (isEmpty(text)) {
+                parent.addView(buildChatMuted(running ? "正在思考…" : "（这一轮没有思考文本）"));
+            } else {
+                parent.addView(renderMarkdownBlock(text), new LinearLayout.LayoutParams(-1, -2));
+                if (running) parent.addView(buildChatCursor());
+            }
+        } else if ("tool_call".equals(kind)) {
+            String args = !isEmpty(step.arguments) ? step.arguments : step.detail;
+            if (isEmpty(args)) parent.addView(buildChatMuted("没有调用参数"));
+            else parent.addView(buildChatCode(clipText(args, 2000)), new LinearLayout.LayoutParams(-1, -2));
+        } else if ("tool_result".equals(kind)) {
+            if (running && isEmpty(step.output)) {
+                parent.addView(buildChatMuted(isEmpty(step.detail) ? "等待工具返回…" : step.detail));
+            } else {
+                String out = !isEmpty(step.output) ? step.output
+                    : (!isEmpty(step.detail) ? step.detail : step.thinking);
+                if (isEmpty(out)) {
+                    parent.addView(buildChatMuted("工具没有返回内容"));
+                } else {
+                    String err = jsonError(out);
+                    if (!err.isEmpty()) parent.addView(buildChatError(err), new LinearLayout.LayoutParams(-1, -2));
+                    else parent.addView(buildChatCode(clipText(out, 2400)), new LinearLayout.LayoutParams(-1, -2));
+                }
+            }
+        } else if ("error".equals(kind)) {
+            String msg = !isEmpty(step.thinking) ? step.thinking
+                : (!isEmpty(step.detail) ? step.detail : step.output);
+            if (isEmpty(msg)) parent.addView(buildChatMuted("运行出错"));
+            else parent.addView(buildChatError(msg), new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            String content = !isEmpty(step.thinking) ? step.thinking : step.detail;
+            if (isEmpty(content)) parent.addView(buildChatMuted("（没有内容）"));
+            else parent.addView(renderMarkdownBlock(content), new LinearLayout.LayoutParams(-1, -2));
+            if (running) parent.addView(buildChatCursor());
+        }
     }
 
     private View buildUserMessage(AgentModels.Step step) {
@@ -4266,25 +4477,34 @@ class ChatDrawerOverlay extends FrameLayout {
         return wrap;
     }
 
-    private View buildAssistantMessage(AgentModels.Step step) {
+    private View buildAssistantMessage(final AgentModels.Step step, String rowKey) {
         LinearLayout wrap = new LinearLayout(context);
         wrap.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(-1, -2);
-        wrapLp.bottomMargin = dp(12);
+        wrapLp.bottomMargin = dp(6);
         wrap.setLayoutParams(wrapLp);
+        String rawText = !isEmpty(step.thinking) ? step.thinking : step.detail;
+        String trimmed = rawText == null ? "" : rawText.trim();
+        boolean running = "running".equals(step.state);
+        final String foldKey = "r:" + rowKey;
+        final boolean open = chatExpanded.contains(foldKey);
 
-        LinearLayout labelRow = new LinearLayout(context);
-        labelRow.setOrientation(LinearLayout.HORIZONTAL);
-        labelRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label = new TextView(context);
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setMinimumHeight(dp(40));
+        header.setPadding(dp(4), dp(8), dp(4), dp(8));
+        header.setClickable(true);
+        header.setFocusable(true);
+        header.setContentDescription("AI 回复");
+
+        String labelText = isSidebarChat(dbChatId) ? "AI 陪看" : "AI 回复";
         String id = step.id == null ? "" : step.id;
-        String labelText = isSidebarChat(dbChatId) ? "✦ AI 陪看" : "✦ AI";
         if ("side-draft".equals(id)) {
-            labelText = "✦ 初始对话 · 初稿";
+            labelText = "初始对话 · 初稿";
         } else if ("side-overview".equals(id)) {
-            labelText = "✦ 进阶主线 · 定稿";
+            labelText = "进阶主线 · 定稿";
         } else if (id.startsWith("side-reply-")) {
-            // follow-up answer with an image question can be labeled as a frame answer
             boolean hasImage = false;
             for (int i = 0; i < dbOrder.size(); i += 1) {
                 AgentModels.Step s = dbSteps.get(dbOrder.get(i));
@@ -4292,29 +4512,193 @@ class ChatDrawerOverlay extends FrameLayout {
                     hasImage = true;
                 }
             }
-            if (hasImage) labelText = "✦ 画面解读";
+            if (hasImage) labelText = "画面解读";
         }
+        TextView label = new TextView(context);
         label.setText(labelText);
         label.setTextColor(accent());
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
         label.setTypeface(NativeTheme.titleTypeface());
-        labelRow.addView(label, new LinearLayout.LayoutParams(-2, -2));
-        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-1, -2);
-        labelLp.bottomMargin = dp(5);
-        wrap.addView(labelRow, labelLp);
+        label.setSingleLine(true);
+        header.addView(label, new LinearLayout.LayoutParams(-2, -2));
 
-        TextView card = new TextView(context);
-        GradientDrawable cardBg = NativeTheme.rounded(NativeTheme.card(context, isDark()), dp(16));
-        cardBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context, isDark()));
-        card.setBackground(cardBg);
-        card.setPadding(dp(12), dp(11), dp(12), dp(11));
-        card.setTextColor(isDark() ? 0xFFC8CEDB : 0xFF4B5563);
-        card.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        card.setLineSpacing(dp(2.2f), 1.25f);
-        String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
-        card.setText(formatMarkdown(text));
-        wrap.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        if (running) {
+            TextView state = new TextView(context);
+            state.setText("正在生成");
+            state.setTextColor(accent());
+            state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            state.setTypeface(NativeTheme.bodyTypeface());
+            state.setSingleLine(true);
+            LinearLayout.LayoutParams stateLp = new LinearLayout.LayoutParams(-2, -2);
+            stateLp.leftMargin = dp(6);
+            header.addView(state, stateLp);
+        }
+        String preview = plainPreview(trimmed, 54);
+        if (!preview.isEmpty()) {
+            TextView previewView = new TextView(context);
+            previewView.setText(preview);
+            previewView.setTextColor(NativeTheme.tertiary(context, isDark()));
+            previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            previewView.setTypeface(NativeTheme.bodyTypeface());
+            previewView.setSingleLine(true);
+            previewView.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            pvLp.leftMargin = dp(8);
+            header.addView(previewView, pvLp);
+        } else {
+            header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
+        }
+        TextView arrow = foldChevron(open);
+        LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(dp(20), dp(24));
+        arrowLp.leftMargin = dp(4);
+        header.addView(arrow, arrowLp);
+        wrap.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        final LinearLayout body = new LinearLayout(context);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(4), dp(0), dp(2), dp(8));
+        body.setVisibility(open ? VISIBLE : GONE);
+        if (trimmed.isEmpty()) {
+            body.addView(buildChatMuted(running ? "正在生成回复…" : "（空回复）"));
+        } else {
+            body.addView(renderMarkdownBlock(trimmed), new LinearLayout.LayoutParams(-1, -2));
+            if (running) body.addView(buildChatCursor());
+        }
+        wrap.addView(body, new LinearLayout.LayoutParams(-1, -2));
+
+        final FoldBody fold = new FoldBody(body, arrow, null, null);
+        header.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                boolean next = !chatExpanded.contains(foldKey);
+                if (next) chatExpanded.add(foldKey); else chatExpanded.remove(foldKey);
+                fold.setOpen(next);
+            }
+        });
         return wrap;
+    }
+
+    private View renderMarkdownBlock(String text) {
+        MarkdownRenderer renderer = new MarkdownRenderer(context, new MarkdownRenderer.Listener() {
+            @Override
+            public void onVideo(String bvid) {
+                if (killed || bvid == null || bvid.isEmpty()) return;
+                openVideo(bvid, "", "", -1);
+            }
+        });
+        return renderer.render(text);
+    }
+
+    private TextView buildChatMuted(String text) {
+        TextView view = new TextView(context);
+        view.setText(text == null ? "" : text);
+        view.setTextColor(NativeTheme.tertiary(context, isDark()));
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
+        view.setTypeface(NativeTheme.bodyTypeface());
+        view.setLineSpacing(dp(1.5f), 1.3f);
+        view.setPadding(dp(2), dp(4), dp(2), dp(4));
+        return view;
+    }
+
+    private TextView buildChatError(String text) {
+        TextView view = new TextView(context);
+        view.setText(text == null ? "" : text);
+        view.setTextColor(DANGER);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        view.setTypeface(NativeTheme.bodyTypeface());
+        view.setLineSpacing(dp(2), 1.3f);
+        view.setPadding(dp(4), dp(4), dp(4), dp(4));
+        view.setTextIsSelectable(true);
+        return view;
+    }
+
+    private TextView buildChatCode(String text) {
+        TextView view = new TextView(context);
+        view.setText(text == null ? "" : text);
+        view.setTextColor(NativeTheme.secondary(context, isDark()));
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        view.setTypeface(Typeface.MONOSPACE);
+        view.setLineSpacing(dp(1.6f), 1.32f);
+        view.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable bg = NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0A000000, dp(8));
+        view.setBackground(bg);
+        view.setTextIsSelectable(true);
+        view.setHorizontallyScrolling(false);
+        return view;
+    }
+
+    private static String clipText(String text, int max) {
+        if (text == null) return "";
+        String value = text.trim();
+        if (value.length() <= max) return value;
+        return value.substring(0, max) + "…";
+    }
+
+    private View buildChatCursor() {
+        View cursor = new View(context);
+        cursor.setBackground(NativeTheme.rounded(accent(), dp(1.5f)));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(7), dp(14));
+        params.topMargin = dp(2);
+        cursor.setLayoutParams(params);
+        return cursor;
+    }
+
+    private static String jsonError(String output) {
+        if (output == null || output.trim().isEmpty()) return "";
+        try {
+            JSONObject parsed = new JSONObject(output);
+            if (parsed.has("error") && !parsed.isNull("error")) {
+                return parsed.optString("error", "");
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private String traceStepPreview(AgentModels.Step step) {
+        if (step == null) return "";
+        String kind = step.kind == null ? "" : step.kind;
+        String source;
+        if ("thinking".equals(kind) || "prompt".equals(kind)) {
+            source = !isEmpty(step.thinking) ? step.thinking : step.detail;
+        } else if ("tool_call".equals(kind)) {
+            source = !isEmpty(step.detail) ? step.detail : step.arguments;
+        } else if ("tool_result".equals(kind)) {
+            source = !isEmpty(step.detail) ? step.detail : (!isEmpty(step.output) ? step.output : step.thinking);
+        } else if ("error".equals(kind)) {
+            source = !isEmpty(step.detail) ? step.detail : (!isEmpty(step.thinking) ? step.thinking : step.output);
+        } else {
+            source = !isEmpty(step.thinking) ? step.thinking : step.detail;
+        }
+        return plainPreview(source, 64);
+    }
+
+    private String plainPreview(String raw, int max) {
+        if (raw == null) return "";
+        String text = raw.replace("\r\n", "\n").replace('\r', '\n');
+        text = text.replaceAll("(?s)```.*?```", " ");
+        text = text.replaceAll("```[\\s\\S]*", " ");
+        text = text.replaceAll("(?m)^\\s{0,3}#{1,6}\\s*", "");
+        text = text.replaceAll("(?m)^\\s*>\\s?", "");
+        text = text.replaceAll("(?m)^\\s*[-*+\\u2022]\\s+", "");
+        text = text.replaceAll("(?m)^\\s*\\d+[.)]\\s+", "");
+        text = text.replace("**", "").replace("__", "").replace("~~", "").replace("`", "");
+        text = text.replaceAll("\\[([^\\]\\n]*)\\]\\([^)]*\\)", "$1");
+        text = text.replaceAll("\\s+", " ").trim();
+        if (max > 0 && text.length() > max) text = text.substring(0, max) + "…";
+        return text;
+    }
+
+    private TextView foldChevron(boolean open) {
+        TextView arrow = new TextView(context);
+        arrow.setText("\u203A");
+        arrow.setTextColor(NativeTheme.tertiary(context, isDark()));
+        arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setIncludeFontPadding(false);
+        arrow.setRotation(open ? 90f : 0f);
+        return arrow;
     }
 
     private void updateChatHeader() {
