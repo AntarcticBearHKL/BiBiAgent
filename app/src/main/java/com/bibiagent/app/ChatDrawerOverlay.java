@@ -3436,7 +3436,7 @@ class ChatDrawerOverlay extends FrameLayout {
             HistoryHolder h = (HistoryHolder) holder;
             final AgentModels.Chat chat = historyChats.get(position);
             String currentVideo = host == null ? "" : host.currentVideoBvid();
-            boolean isCurrentVideo = !currentVideo.isEmpty()
+            boolean isCurrentVideo = isSidebarChat(chat.id) && !currentVideo.isEmpty()
                 && (currentVideo.equals(chat.openedBvid) || SidebarAiService.chatIdFor(currentVideo).equals(chat.id));
             boolean active = isCurrentVideo || chat.id.equals(dbChatId == null ? "" : dbChatId);
             GradientDrawable bg = NativeTheme.rounded(active
@@ -3745,13 +3745,28 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private String conversationTitle(AgentModels.Chat chat) {
         if (chat == null) return "新对话";
-        String title = chat.openedTitle == null ? "" : chat.openedTitle.trim();
-        if (title.isEmpty() && chat.title != null) {
-            title = chat.title.trim();
+        String title = "";
+        if (isSidebarChat(chat.id)) {
+            title = chat.openedTitle == null ? "" : chat.openedTitle.trim();
+            if (title.isEmpty() && chat.title != null) title = chat.title.trim();
             if (title.startsWith("生成-")) title = title.substring(3);
-        }
-        if (title.isEmpty() && chat.openedBvid != null && !chat.openedBvid.trim().isEmpty()) {
-            title = "视频 " + chat.openedBvid.trim();
+            if (title.isEmpty() && chat.openedBvid != null && !chat.openedBvid.trim().isEmpty()) {
+                title = "视频 " + chat.openedBvid.trim();
+            }
+        } else {
+            title = chat.title == null ? "" : chat.title.trim();
+            if (title.startsWith("生成-")) title = title.substring(3);
+            if (title.isEmpty() && chat.steps != null) {
+                for (int i = 0; i < chat.steps.size(); i += 1) {
+                    AgentModels.Step step = chat.steps.get(i);
+                    if (step == null || !"user".equals(step.kind)) continue;
+                    String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
+                    if (!isEmpty(text)) {
+                        title = AgentModels.clip(AgentModels.collapseWs(text), 24);
+                        break;
+                    }
+                }
+            }
         }
         if (title.isEmpty()) title = "新对话";
         return title;
@@ -3759,6 +3774,22 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private String chatPreview(AgentModels.Chat chat) {
         if (chat == null || chat.steps == null) return "开始新的对话";
+        if (!isSidebarChat(chat.id)) {
+            String lastUser = "";
+            for (int i = chat.steps.size() - 1; i >= 0; i -= 1) {
+                AgentModels.Step step = chat.steps.get(i);
+                if (step == null) continue;
+                if ("assistant".equals(step.kind)) {
+                    String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
+                    if (!isEmpty(text)) return "AI · " + AgentModels.clip(AgentModels.collapseWs(text), 30);
+                } else if ("user".equals(step.kind) && lastUser.isEmpty()) {
+                    String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
+                    if (!isEmpty(text)) lastUser = AgentModels.clip(AgentModels.collapseWs(text), 34);
+                }
+            }
+            if (!lastUser.isEmpty()) return lastUser;
+            return !isEmpty(chat.note) ? AgentModels.clip(AgentModels.collapseWs(chat.note), 34) : "开始新的对话";
+        }
         for (int i = chat.steps.size() - 1; i >= 0; i -= 1) {
             AgentModels.Step step = chat.steps.get(i);
             if (step == null) continue;
@@ -3986,13 +4017,22 @@ class ChatDrawerOverlay extends FrameLayout {
             chatStack.removeAllViews();
         }
         JSONObject meta = dbMeta;
-        String title = meta == null ? "" : meta.optString("opened_title", "");
-        if (title == null || title.trim().isEmpty()) {
-            title = meta == null ? "" : meta.optString("title", "");
-            if (title.startsWith("生成-")) title = title.substring(3);
-        }
-        chatTitle.setText(title.isEmpty() ? "对话" : title);
         boolean sidebar = isSidebarChat(dbChatId);
+        String title = "";
+        if (meta != null) {
+            if (sidebar) {
+                title = meta.optString("opened_title", "");
+                if (title == null || title.trim().isEmpty()) title = meta.optString("title", "");
+            } else {
+                // Ordinary home chats only use the conversation topic; opened_title is the
+                // last video opened by a tool and must never replace the chat title.
+                title = meta.optString("title", "");
+            }
+        }
+        if (title == null) title = "";
+        title = title.trim();
+        if (title.startsWith("生成-")) title = title.substring(3);
+        chatTitle.setText(title.isEmpty() ? "对话" : title);
         chatBadge.setVisibility(sidebar ? VISIBLE : GONE);
 
         List<AgentModels.Step> visible = new ArrayList<>();
@@ -4039,7 +4079,7 @@ class ChatDrawerOverlay extends FrameLayout {
                 day = label;
                 changed = true;
             }
-            List<ChatItem> items = buildChatItems(visible);
+            List<ChatItem> items = buildChatItems(visible, sidebar);
             for (int i = 0; i < items.size(); i += 1) {
                 ChatItem item = items.get(i);
                 desiredKeys.add(item.key);
@@ -4094,7 +4134,8 @@ class ChatDrawerOverlay extends FrameLayout {
         }
     }
 
-    private List<ChatItem> buildChatItems(List<AgentModels.Step> visible) {
+    private List<ChatItem> buildChatItems(List<AgentModels.Step> visible, boolean sidebar) {
+        if (!sidebar) return buildTurnChatItems(visible);
         List<ChatItem> items = new ArrayList<>();
         List<AgentModels.Step> pending = new ArrayList<>();
         int traceOrdinal = 0;
@@ -4117,6 +4158,83 @@ class ChatDrawerOverlay extends FrameLayout {
         }
         flushTraceItem(items, pending, traceOrdinal);
         return items;
+    }
+
+    /**
+     * Normal Agent chats are a sequence of user turns. Each turn has exactly one
+     * final assistant reply; every other row (reasoning, pre-tool commentary,
+     * tool calls and tool results) belongs to that turn's single collapsed trace.
+     */
+    private List<ChatItem> buildTurnChatItems(List<AgentModels.Step> visible) {
+        List<ChatItem> items = new ArrayList<>();
+        List<AgentModels.Step> turn = new ArrayList<>();
+        String anchor = "";
+        int ordinal = 0;
+        for (int i = 0; i < visible.size(); i += 1) {
+            AgentModels.Step step = visible.get(i);
+            if (step == null) continue;
+            String kind = step.kind == null ? "" : step.kind;
+            if ("user".equals(kind)) {
+                flushNormalTurn(items, anchor, turn, ordinal);
+                ordinal += 1;
+                anchor = step.id == null || step.id.isEmpty() ? "user-" + i : step.id;
+                ChatItem user = new ChatItem();
+                user.kind = "user";
+                user.key = "user:" + anchor;
+                user.step = step;
+                user.sig = step.toJson().toString();
+                items.add(user);
+            } else {
+                if (anchor.isEmpty()) anchor = "start-" + ordinal;
+                turn.add(step);
+            }
+        }
+        flushNormalTurn(items, anchor, turn, ordinal);
+        return items;
+    }
+
+    private void flushNormalTurn(List<ChatItem> items, String anchor, List<AgentModels.Step> turn, int ordinal) {
+        if (turn == null || turn.isEmpty()) return;
+        int finalIndex = -1;
+        for (int i = turn.size() - 1; i >= 0; i -= 1) {
+            AgentModels.Step step = turn.get(i);
+            if (step == null || !"assistant".equals(step.kind)) continue;
+            String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
+            if (!isEmpty(text)) {
+                finalIndex = i;
+                break;
+            }
+        }
+        String keyBase = anchor == null || anchor.isEmpty() ? "start-" + ordinal : anchor;
+        List<AgentModels.Step> traceSteps = new ArrayList<>();
+        for (int i = 0; i < turn.size(); i += 1) {
+            if (i == finalIndex) continue;
+            AgentModels.Step step = turn.get(i);
+            if (step != null) traceSteps.add(step);
+        }
+        if (!traceSteps.isEmpty()) {
+            ChatItem trace = new ChatItem();
+            trace.kind = "trace";
+            trace.key = "trace:" + keyBase;
+            StringBuilder sig = new StringBuilder();
+            for (int i = 0; i < traceSteps.size(); i += 1) {
+                AgentModels.Step step = traceSteps.get(i);
+                trace.steps.add(step);
+                sig.append(step.toJson().toString()).append('\n');
+            }
+            trace.sig = sig.toString();
+            items.add(trace);
+        }
+        if (finalIndex >= 0) {
+            AgentModels.Step replyStep = turn.get(finalIndex);
+            ChatItem reply = new ChatItem();
+            reply.kind = "reply";
+            reply.key = "reply:" + keyBase;
+            reply.step = replyStep;
+            reply.sig = replyStep.toJson().toString();
+            items.add(reply);
+        }
+        turn.clear();
     }
 
     private int flushTraceItem(List<ChatItem> items, List<AgentModels.Step> pending, int ordinal) {
@@ -4191,7 +4309,7 @@ class ChatDrawerOverlay extends FrameLayout {
         header.setPadding(dp(4), dp(7), dp(4), dp(7));
         header.setClickable(true);
         header.setFocusable(true);
-        header.setContentDescription("思考与工具调用");
+        header.setContentDescription("思考过程");
 
         View dot = new View(context);
         dot.setBackground(NativeTheme.circle(failed ? DANGER : (running ? accent() : NativeTheme.tertiary(context, isDark()))));
@@ -4200,7 +4318,7 @@ class ChatDrawerOverlay extends FrameLayout {
         header.addView(dot, dotLp);
 
         TextView title = new TextView(context);
-        title.setText("思考与工具调用");
+        title.setText("思考过程");
         title.setTextColor(NativeTheme.foreground(context, isDark()));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.4f);
         title.setTypeface(NativeTheme.titleTypeface());
@@ -4208,12 +4326,17 @@ class ChatDrawerOverlay extends FrameLayout {
         header.addView(title, new LinearLayout.LayoutParams(-2, -2));
 
         StringBuilder metaText = new StringBuilder();
-        metaText.append(item.steps.size()).append(" 步");
-        if (totalMs > 0) metaText.append(" · ").append(AgentModels.formatMs(totalMs));
-        if (running) metaText.append(" · 进行中");
-        else if (failed) metaText.append(" · 有失败");
+        if (totalMs > 0) metaText.append(AgentModels.formatMs(totalMs));
+        if (running) {
+            if (metaText.length() > 0) metaText.append(" · ");
+            metaText.append("进行中");
+        } else if (failed) {
+            if (metaText.length() > 0) metaText.append(" · ");
+            metaText.append("有失败");
+        }
         TextView meta = new TextView(context);
         meta.setText(metaText.toString());
+        meta.setVisibility(metaText.length() == 0 ? GONE : VISIBLE);
         meta.setTextColor(running ? accent() : NativeTheme.tertiary(context, isDark()));
         meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
         meta.setTypeface(NativeTheme.bodyTypeface());
@@ -4279,6 +4402,7 @@ class ChatDrawerOverlay extends FrameLayout {
         else if (call) titleText = "工具调用 · " + label;
         else if (result) titleText = "工具结果 · " + label;
         else if ("prompt".equals(kind)) titleText = "提示词";
+        else if ("assistant".equals(kind)) titleText = "回复草稿";
         else titleText = label;
 
         String preview = traceStepPreview(step);
