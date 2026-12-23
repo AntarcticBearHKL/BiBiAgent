@@ -89,18 +89,6 @@ final class CommentsView {
         title.setTextSize(2, 16.0f);
         title.setTypeface(NativeTheme.titleTypeface());
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        ImageButton close = new ImageButton(context);
-        close.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
-        close.setBackgroundColor(0);
-        close.setColorFilter(NativeTheme.secondary(context));
-        close.setOnClickListener(new View.OnClickListener() {
-        final CommentsView f$0 = CommentsView.this; // from class: com.bibiagent.app.CommentsView$$ExternalSyntheticLambda2
-            @Override // android.view.View.OnClickListener
-            public final void onClick(View view) {
-                this.f$0.lambda$new$0(view);
-            }
-        });
-        header.addView(close, new LinearLayout.LayoutParams(NativeTheme.dp(context, 40.0f), NativeTheme.dp(context, 40.0f)));
         this.status = new TextView(context);
         this.status.setTextColor(NativeTheme.secondary(context));
         this.status.setTextSize(2, 12.0f);

@@ -327,9 +327,7 @@ final class ModuleView extends FrameLayout {
         chip.setTextColor(active ? NativeTheme.tabSelected(this.context) : NativeTheme.tabUnselected(this.context));
         chip.setTypeface(active ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
         if (active) {
-            GradientDrawable bg = NativeTheme.rounded(NativeTheme.tabPill(this.context), NativeTheme.dp(this.context, 18.0f));
-            bg.setStroke(Math.max(1, NativeTheme.dp(this.context, 0.7f)),
-                NativeTheme.tabPillStroke(this.context));
+            GradientDrawable bg = NativeTheme.rounded(NativeTheme.tabPill(this.context), NativeTheme.dp(this.context, 10.0f));
             chip.setBackground(bg);
         } else {
             chip.setBackground(null);

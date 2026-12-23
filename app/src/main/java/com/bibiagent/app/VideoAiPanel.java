@@ -115,11 +115,6 @@ final class VideoAiPanel extends LinearLayout {
 
     // header + tabs
     private final LinearLayout topBar;
-    private final ImageView coverView;
-    private final TextView coverFallback;
-    private final TextView titleView;
-    private final TextView subView;
-    private final TextView closeBtn;
     private final TextView[] tabViews = new TextView[4];
     private FrameLayout tabRowWrap;
     private View tabIndicator;
@@ -159,10 +154,6 @@ final class VideoAiPanel extends LinearLayout {
     private Snapshot snap;
     private final String[] renderedSigs = {"", "", "", ""};
     private final int[] scrollY = {0, 0, 0, 0};
-    private String shownCoverUrl = "";
-    private String shownTitle = "";
-    private String shownSub = "";
-    private int shownSubColor = 0;
 
     private final Runnable pollRunnable = new Runnable() {
         @Override
@@ -179,80 +170,18 @@ final class VideoAiPanel extends LinearLayout {
         setBackgroundColor(0);
         setClickable(true);
 
-        // ----- header + tabs (also the drag-to-dismiss titlebar)
+        // ----- drawer switcher only (no title header / close button)
         this.topBar = new LinearLayout(context);
         this.topBar.setOrientation(VERTICAL);
         this.topBar.setBackgroundColor(0);
 
-        LinearLayout header = new LinearLayout(context);
-        header.setOrientation(HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(16), dp(2), dp(10), dp(6));
-
-        FrameLayout coverWrap = new FrameLayout(context);
-        GradientDrawable coverBg = NativeTheme.rounded(dark() ? 0xFF24262D : 0xFFEDE8DF, dp(9));
-        coverWrap.setBackground(coverBg);
-        coverWrap.setClipToOutline(true);
-        this.coverView = new ImageView(context);
-        this.coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        coverWrap.addView(this.coverView, new FrameLayout.LayoutParams(-1, -1));
-        this.coverFallback = new TextView(context);
-        this.coverFallback.setText("AI");
-        this.coverFallback.setTextColor(dim());
-        this.coverFallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        this.coverFallback.setTypeface(NativeTheme.titleTypeface());
-        this.coverFallback.setGravity(Gravity.CENTER);
-        coverWrap.addView(this.coverFallback, new FrameLayout.LayoutParams(-1, -1));
-        header.addView(coverWrap, new LinearLayout.LayoutParams(dp(58), dp(34)));
-
-        LinearLayout titles = new LinearLayout(context);
-        titles.setOrientation(VERTICAL);
-        LinearLayout.LayoutParams titlesLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        titlesLp.leftMargin = dp(10);
-        header.addView(titles, titlesLp);
-        this.titleView = new TextView(context);
-        this.titleView.setTextColor(NativeTheme.foreground(context));
-        this.titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        this.titleView.setTypeface(NativeTheme.titleTypeface());
-        this.titleView.setSingleLine(true);
-        this.titleView.setEllipsize(TextUtils.TruncateAt.END);
-        titles.addView(this.titleView, new LinearLayout.LayoutParams(-1, -2));
-        this.subView = new TextView(context);
-        this.subView.setTextColor(NativeTheme.secondary(context));
-        this.subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.3f);
-        this.subView.setSingleLine(true);
-        this.subView.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
-        subLp.topMargin = dp(3);
-        titles.addView(this.subView, subLp);
-
-        this.closeBtn = new TextView(context);
-        this.closeBtn.setText("×");
-        this.closeBtn.setTextColor(dim());
-        this.closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
-        this.closeBtn.setGravity(Gravity.CENTER);
-        this.closeBtn.setBackground(NativeTheme.circle(dark() ? 0x14FFFFFF : 0x0D111827));
-        this.closeBtn.setContentDescription("关闭");
-        this.closeBtn.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Haptics.tap(v);
-                if (callbacks != null) callbacks.onCloseRequested();
-            }
-        });
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        closeLp.leftMargin = dp(8);
-        header.addView(this.closeBtn, closeLp);
-        this.topBar.addView(header, new LinearLayout.LayoutParams(-1, -2));
-
         this.tabRowWrap = new FrameLayout(context);
-        this.tabRowWrap.setPadding(dp(13), dp(2), dp(13), dp(8));
+        this.tabRowWrap.setPadding(dp(13), dp(8), dp(13), dp(8));
         this.tabIndicator = new View(context);
-        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), dp(15));
-        indicatorBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.tabPillStroke(context));
+        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), dp(10));
         this.tabIndicator.setBackground(indicatorBg);
         this.tabRowWrap.addView(this.tabIndicator,
-            new FrameLayout.LayoutParams(0, dp(34), Gravity.TOP | Gravity.START));
+            new FrameLayout.LayoutParams(0, dp(42), Gravity.TOP | Gravity.START));
         LinearLayout tabRow = new LinearLayout(context);
         tabRow.setOrientation(HORIZONTAL);
         for (int i = 0; i < 4; i += 1) {
@@ -261,7 +190,7 @@ final class VideoAiPanel extends LinearLayout {
             tabView.setText(TAB_LABELS[i]);
             tabView.setGravity(Gravity.CENTER);
             tabView.setSingleLine(true);
-            tabView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.4f);
+            tabView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.0f);
             tabView.setContentDescription(TAB_LABELS[i]);
             tabView.setOnClickListener(new OnClickListener() {
                 @Override
@@ -270,13 +199,13 @@ final class VideoAiPanel extends LinearLayout {
                     switchTab(index, true);
                 }
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
             lp.leftMargin = dp(2);
             lp.rightMargin = dp(2);
             tabRow.addView(tabView, lp);
             this.tabViews[i] = tabView;
         }
-        this.tabRowWrap.addView(tabRow, new FrameLayout.LayoutParams(-1, dp(34)));
+        this.tabRowWrap.addView(tabRow, new FrameLayout.LayoutParams(-1, dp(42)));
         this.tabRowWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
@@ -464,9 +393,6 @@ final class VideoAiPanel extends LinearLayout {
             renderedSigs[i] = "";
             scrollY[i] = 0;
         }
-        shownCoverUrl = "";
-        shownTitle = "";
-        shownSub = "";
         styleTabs();
         applyTabVisibility();
         renderHeader();
@@ -854,51 +780,7 @@ final class VideoAiPanel extends LinearLayout {
     // ---------------------------------------------------------------- header
 
     private void renderHeader() {
-        String title = snap != null ? safe(snap.title) : "";
-        if (title.trim().isEmpty()) title = safe(fallbackTitle).trim();
-        if (title.isEmpty()) title = bvid;
-        if (!title.equals(shownTitle)) {
-            shownTitle = title;
-            titleView.setText(title);
-        }
-        String cover = snap != null ? safe(snap.cover) : "";
-        if (cover.trim().isEmpty()) cover = safe(fallbackCover).trim();
-        if (!cover.equals(shownCoverUrl)) {
-            shownCoverUrl = cover;
-            if (cover.isEmpty()) {
-                Glide.with(context).clear(coverView);
-                coverView.setVisibility(GONE);
-                coverFallback.setVisibility(VISIBLE);
-            } else {
-                coverView.setVisibility(VISIBLE);
-                coverFallback.setVisibility(GONE);
-                Glide.with(context).load(cover).centerCrop().into(coverView);
-            }
-        }
-        boolean busy = starting || (snap != null && snap.analyzing);
-        String sub = "";
-        if (snap != null) {
-            if (!safe(snap.upName).trim().isEmpty()) sub = snap.upName.trim();
-            if (snap.durationS > 0.5) {
-                String d = fmt(snap.durationS);
-                sub = sub.isEmpty() ? d : sub + " · " + d;
-            }
-            String status;
-            if (snap.bundle != null) status = busy ? "AI 分析中…" : "AI 分析完成";
-            else if (busy) status = "AI 分析中…";
-            else if (snap.chat != null) status = "还没有 AI 记录";
-            else status = loading ? "正在加载 AI 记录…" : "还没有 AI 记录";
-            sub = sub.isEmpty() ? status : sub + " · " + status;
-        } else {
-            sub = loading ? "正在加载 AI 记录…" : "还没有 AI 记录";
-        }
-        int subColor = busy ? accent() : NativeTheme.secondary(context);
-        if (!sub.equals(shownSub) || subColor != shownSubColor) {
-            shownSub = sub;
-            shownSubColor = subColor;
-            subView.setText(sub);
-            subView.setTextColor(subColor);
-        }
+        // The drawer switcher sits directly at the top; the old title/meta/close header is intentionally omitted.
     }
 
     // ---------------------------------------------------------------- tab 0: overview

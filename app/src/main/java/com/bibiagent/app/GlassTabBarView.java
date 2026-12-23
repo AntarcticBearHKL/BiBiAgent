@@ -269,7 +269,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             item.setFocusable(true);
             item.setContentDescription(titles[idx]);
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(18));
+            bg.setCornerRadius(dp(10));
             bg.setColor(on ? NativeTheme.tabPill(context) : 0);
             item.setBackground(bg);
             LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(0, dp(62), 1f);

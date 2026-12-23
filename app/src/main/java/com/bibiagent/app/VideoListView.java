@@ -327,11 +327,10 @@ final class VideoListView extends FrameLayout {
         this.sortTabsWrap.setPadding(NativeTheme.dp(context, 16.0f), NativeTheme.dp(context, 3.0f),
             NativeTheme.dp(context, 16.0f), NativeTheme.dp(context, 3.0f));
         this.sortIndicator = new View(context);
-        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), NativeTheme.dp(context, 19.0f));
-        indicatorBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.7f)), NativeTheme.tabPillStroke(context));
+        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), NativeTheme.dp(context, 10.0f));
         this.sortIndicator.setBackground(indicatorBg);
         this.sortTabsWrap.addView(this.sortIndicator,
-            new FrameLayout.LayoutParams(0, NativeTheme.dp(context, 38.0f), Gravity.TOP | Gravity.START));
+            new FrameLayout.LayoutParams(0, NativeTheme.dp(context, 42.0f), Gravity.TOP | Gravity.START));
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -351,15 +350,15 @@ final class VideoListView extends FrameLayout {
                 setOrder("click");
             }
         });
-        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 38.0f), 1.0f);
+        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 42.0f), 1.0f);
         first.leftMargin = NativeTheme.dp(context, 3.0f);
         first.rightMargin = NativeTheme.dp(context, 3.0f);
-        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 38.0f), 1.0f);
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 42.0f), 1.0f);
         second.leftMargin = NativeTheme.dp(context, 3.0f);
         second.rightMargin = NativeTheme.dp(context, 3.0f);
         row.addView(this.latestSort, first);
         row.addView(this.playSort, second);
-        this.sortTabsWrap.addView(row, new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 38.0f)));
+        this.sortTabsWrap.addView(row, new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 42.0f)));
         this.sortTabsWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
@@ -367,7 +366,7 @@ final class VideoListView extends FrameLayout {
                 if ((right - left) != (oldRight - oldLeft)) positionSortIndicator(false);
             }
         });
-        FrameLayout.LayoutParams wrapParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 44.0f));
+        FrameLayout.LayoutParams wrapParams = new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 48.0f));
         wrapParams.topMargin = statusBar(context) + NativeTheme.dp(context, 120.0f);
         addView(this.sortTabsWrap, wrapParams);
         updateSortButtons(false);

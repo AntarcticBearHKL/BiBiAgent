@@ -442,11 +442,7 @@ final class CommentsPanelView extends FrameLayout {
             }
             this.sortTextColor[i] = fg;
             GradientDrawable targetBg = NativeTheme.rounded(on ? NativeTheme.tabPill(context) : 0,
-                NativeTheme.dp(context, 15.0f));
-            if (on) {
-                targetBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.7f)),
-                    NativeTheme.tabPillStroke(context));
-            }
+                NativeTheme.dp(context, 10.0f));
             if (this.sortPillBg[i] == null) {
                 button.setBackground(targetBg);
                 this.sortPillOn[i] = on;

@@ -241,11 +241,10 @@ final class MessagesView extends FrameLayout {
         Context c = this.context;
         this.tabWrap = new FrameLayout(c);
         this.tabIndicator = new View(c);
-        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(c), NativeTheme.dp(c, 18.0f));
-        indicatorBg.setStroke(Math.max(1, NativeTheme.dp(c, 0.7f)), NativeTheme.tabPillStroke(c));
+        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(c), NativeTheme.dp(c, 10.0f));
         this.tabIndicator.setBackground(indicatorBg);
         this.tabWrap.addView(this.tabIndicator,
-            new FrameLayout.LayoutParams(0, NativeTheme.dp(c, 38.0f), Gravity.TOP | Gravity.START));
+            new FrameLayout.LayoutParams(0, NativeTheme.dp(c, 42.0f), Gravity.TOP | Gravity.START));
         LinearLayout dockRow = new LinearLayout(c);
         dockRow.setOrientation(0);
         dockRow.setGravity(17);
@@ -266,15 +265,15 @@ final class MessagesView extends FrameLayout {
                 MessagesView.this.selectTab(TAB_NOTICE);
             }
         });
-        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 38.0f), 1.0f);
+        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 42.0f), 1.0f);
         first.leftMargin = NativeTheme.dp(c, 3.0f);
         first.rightMargin = NativeTheme.dp(c, 3.0f);
-        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 38.0f), 1.0f);
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, NativeTheme.dp(c, 42.0f), 1.0f);
         second.leftMargin = NativeTheme.dp(c, 3.0f);
         second.rightMargin = NativeTheme.dp(c, 3.0f);
         dockRow.addView(this.dmTab, first);
         dockRow.addView(this.noticeTab, second);
-        this.tabWrap.addView(dockRow, new FrameLayout.LayoutParams(-1, NativeTheme.dp(c, 38.0f)));
+        this.tabWrap.addView(dockRow, new FrameLayout.LayoutParams(-1, NativeTheme.dp(c, 42.0f)));
         this.tabWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int left, int top, int right, int bottom,

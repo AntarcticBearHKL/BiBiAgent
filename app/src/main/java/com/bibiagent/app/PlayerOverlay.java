@@ -4417,11 +4417,7 @@ final class PlayerOverlay extends FrameLayout {
                     }
                     this.tabTextColor[i] = fg;
                     int activeBackground = NativeTheme.tabPill(getContext());
-                    GradientDrawable targetBg = NativeTheme.rounded(on ? activeBackground : 0, NativeTheme.dp(getContext(), 18.0f));
-                    if (on) {
-                        targetBg.setStroke(Math.max(1, NativeTheme.dp(getContext(), 0.7f)),
-                            NativeTheme.tabPillStroke(getContext()));
-                    }
+                    GradientDrawable targetBg = NativeTheme.rounded(on ? activeBackground : 0, NativeTheme.dp(getContext(), 10.0f));
                     if (this.tabPillBg[i] == null) {
                         this.tabButtons[i].setBackground(targetBg);
                         this.tabPillOn[i] = on;

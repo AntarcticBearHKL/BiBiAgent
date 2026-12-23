@@ -862,24 +862,23 @@ class ChatDrawerOverlay extends FrameLayout {
         this.historyTabWrap = new FrameLayout(context);
         this.historyTabWrap.setPadding(dp(13), dp(4), dp(13), dp(8));
         this.historyTabIndicator = new View(context);
-        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), dp(16));
-        indicatorBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.tabPillStroke(context));
+        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), dp(10));
         this.historyTabIndicator.setBackground(indicatorBg);
         this.historyTabWrap.addView(this.historyTabIndicator,
-            new FrameLayout.LayoutParams(0, dp(34), Gravity.TOP | Gravity.START));
+            new FrameLayout.LayoutParams(0, dp(42), Gravity.TOP | Gravity.START));
         LinearLayout categoryTabs = new LinearLayout(context);
         categoryTabs.setOrientation(LinearLayout.HORIZONTAL);
         this.historyTabVideo = historyCategoryTab("视频", HISTORY_CATEGORY_VIDEO);
         this.historyTabChat = historyCategoryTab("对话", HISTORY_CATEGORY_CHAT);
-        LinearLayout.LayoutParams videoTabLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        LinearLayout.LayoutParams videoTabLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
         videoTabLp.leftMargin = dp(3);
         videoTabLp.rightMargin = dp(3);
         categoryTabs.addView(this.historyTabVideo, videoTabLp);
-        LinearLayout.LayoutParams chatTabLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        LinearLayout.LayoutParams chatTabLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
         chatTabLp.leftMargin = dp(3);
         chatTabLp.rightMargin = dp(3);
         categoryTabs.addView(this.historyTabChat, chatTabLp);
-        this.historyTabWrap.addView(categoryTabs, new FrameLayout.LayoutParams(-1, dp(34)));
+        this.historyTabWrap.addView(categoryTabs, new FrameLayout.LayoutParams(-1, dp(42)));
         this.historyTabWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
