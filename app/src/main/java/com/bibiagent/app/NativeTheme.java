@@ -306,6 +306,11 @@ final class NativeTheme {
         return dark ? 0x9E141416 : 0x99F7F7FA;
     }
 
+    /** Light frosted tint for the player's bottom tab dock so blurred content stays visible. */
+    static int dockGlassTint(Context context) {
+        return isDark(context) ? 0x30000000 : 0x30F7F7FA;
+    }
+
     static int drawerOutline(Context context) {
         return drawerOutline(context, isDark(context));
     }

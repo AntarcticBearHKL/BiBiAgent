@@ -250,6 +250,7 @@ final class PlayerOverlay extends FrameLayout {
     private boolean started;
     private final int statusInset;
     private final LinearLayout[] tabButtons;
+    private final ImageView[] tabIcons;
     private final int[] tabTextColor = new int[TAB_COUNT];
     private final ValueAnimator[] tabColorAnimators = new ValueAnimator[TAB_COUNT];
     private final FrameLayout tabDock;
@@ -325,6 +326,7 @@ final class PlayerOverlay extends FrameLayout {
         this.danmakuLogStartedAt = 0L;
         this.danmakuLogHidden = false;
         this.tabButtons = new LinearLayout[TAB_COUNT];
+        this.tabIcons = new ImageView[TAB_COUNT];
         this.tabLabels = new TextView[TAB_COUNT];
         this.progressTicking = false;
         this.lastRenderedProgress = -1L;
@@ -690,15 +692,19 @@ final class PlayerOverlay extends FrameLayout {
         this.tabDock.setMinimumHeight(NativeTheme.dp(context, 68.0f));
         this.tabDock.setBackground(null);
         this.tabDock.setElevation(0.0f);
-        int dockWidth = Math.min(NativeTheme.dp(context, 304.0f), context.getResources().getDisplayMetrics().widthPixels - NativeTheme.dp(context, 24.0f));
-        FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(dockWidth, NativeTheme.dp(context, 66.0f));
+        this.tabDock.setClipChildren(true);
         this.dockBlur = new FrostedBackdropView(context);
         this.dockBlur.setClickable(false);
+        this.dockBlur.setBlurRadiusDp(24.0f);
+        this.dockBlur.setGpuBlurEnabled(false);
+        this.dockBlur.setTint(NativeTheme.dockGlassTint(context));
+        this.tabDock.addView(this.dockBlur, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout dockRow = new LinearLayout(context);
         this.tabDockRow = dockRow;
         dockRow.setOrientation(0);
-        dockRow.setGravity(17);
-        dockRow.setPadding(NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 4.0f), NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 8.0f));
+        dockRow.setGravity(Gravity.CENTER);
+        dockRow.setPadding(NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 2.0f),
+            NativeTheme.dp(context, 6.0f), NativeTheme.dp(context, 4.0f));
         this.tabPill = new View(context);
         this.tabPillDrawable = NativeTheme.rounded(NativeTheme.tabPill(context), NativeTheme.dp(context, 10.0f));
         this.tabPill.setBackground(this.tabPillDrawable);
@@ -713,19 +719,15 @@ final class PlayerOverlay extends FrameLayout {
             }
         });
         String[] tabTitles = {"详情", "评论", "分集", "推荐"};
+        int[] tabIconRes = {R.drawable.ic_player_tab_detail, R.drawable.ic_player_tab_comments,
+            R.drawable.ic_player_tab_episodes, R.drawable.ic_player_tab_related};
         int gap = NativeTheme.dp(context, 3.0f);
         Typeface tabTypeface = NativeTheme.titleTypeface();
-        int i = 0;
-        while (true) {
-            int dockWidth2 = dockWidth;
-            if (i >= TAB_COUNT) {
-                break;
-            }
+        for (int i = 0; i < TAB_COUNT; i += 1) {
             final int index = i;
             LinearLayout button = new LinearLayout(context);
-            FrameLayout.LayoutParams playParams2 = playParams;
-            button.setOrientation(0);
-            button.setGravity(17);
+            button.setOrientation(LinearLayout.VERTICAL);
+            button.setGravity(Gravity.CENTER);
             button.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                 @Override
                 public void onLayoutChange(View v, int left, int top, int right, int bottom,
@@ -735,46 +737,44 @@ final class PlayerOverlay extends FrameLayout {
                     }
                 }
             });
-            int n2 = n;
-            button.setPadding(NativeTheme.dp(context, 2.0f), 0, NativeTheme.dp(context, 2.0f), 0);
+            button.setPadding(NativeTheme.dp(context, 2.0f), NativeTheme.dp(context, 3.0f),
+                NativeTheme.dp(context, 2.0f), NativeTheme.dp(context, 3.0f));
             button.setClickable(true);
             button.setFocusable(true);
             button.setBackground(null);
             button.setOnClickListener(new View.OnClickListener() {
-        final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.bibiagent.app.PlayerOverlay$$ExternalSyntheticLambda42
-                @Override // android.view.View.OnClickListener
-                public final void onClick(View view) {
-                    this.f$0.lambda$new$8(index, view);
+                @Override
+                public void onClick(View view) {
+                    PlayerOverlay.this.lambda$new$8(index, view);
                 }
             });
+            ImageView icon = new ImageView(context);
+            icon.setImageResource(tabIconRes[i]);
+            icon.setColorFilter(NativeTheme.tabUnselected(context));
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            button.addView(icon, new LinearLayout.LayoutParams(NativeTheme.dp(context, 21.0f), NativeTheme.dp(context, 21.0f)));
             TextView label = new TextView(context);
             label.setText(tabTitles[i]);
-            label.setTextSize(2, 14.5f);
+            label.setTextSize(2, 11.8f);
             label.setTypeface(tabTypeface);
             label.setIncludeFontPadding(false);
             label.setSingleLine(true);
-            label.setGravity(17);
-            button.addView(label, new LinearLayout.LayoutParams(-2, -2));
+            label.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-2, -2);
+            labelLp.topMargin = NativeTheme.dp(context, 3.0f);
+            button.addView(label, labelLp);
             button.setContentDescription(tabTitles[i]);
-            Typeface tabTypeface2 = tabTypeface;
-            FrameLayout.LayoutParams dockParams2 = dockParams;
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, NativeTheme.dp(context, 54.0f), 1.0f);
-            if (i > 0) {
-                params.leftMargin = gap;
-            }
-            params.gravity = 16;
+            params.leftMargin = gap;
+            params.rightMargin = gap;
+            params.gravity = Gravity.CENTER;
             dockRow.addView(button, params);
             this.tabButtons[i] = button;
+            this.tabIcons[i] = icon;
             this.tabLabels[i] = label;
             if (i == TAB_EPISODES) {
                 button.setVisibility(8);
             }
-            i++;
-            dockParams = dockParams2;
-            dockWidth = dockWidth2;
-            playParams = playParams2;
-            n = n2;
-            tabTypeface = tabTypeface2;
         }
         this.tabDock.addView(dockRow, new FrameLayout.LayoutParams(-1, -1));
         this.tabDock.post(new Runnable() {
@@ -1637,13 +1637,7 @@ final class PlayerOverlay extends FrameLayout {
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ boolean lambda$new$14() {
-        final PlayerOverlay f$0 = PlayerOverlay.this;
-        if (this.dockBlur != null && this.tabDock != null) {
-            this.dockBlur.setVisibility(this.tabDock.getVisibility());
-            this.dockBlur.setAlpha(this.tabDock.getAlpha());
-            this.dockBlur.setTranslationY(this.tabDock.getTranslationY());
-            return true;
-        }
+        // dockBlur is a child of tabDock now, so it follows dock visibility/translation automatically.
         return true;
     }
 
@@ -2278,6 +2272,7 @@ final class PlayerOverlay extends FrameLayout {
 
     void start() {
         this.started = true;
+        updateDockBlurSource();
         PlaybackSession.attach(getContext(), this.engine.player(), this.item);
         requestDanmakuFrameRate();
         setAlpha(1.0f);
@@ -4226,29 +4221,15 @@ final class PlayerOverlay extends FrameLayout {
         this.tabDock.setEnabled(!hidden);
         float distance = Math.max(this.tabDock.getHeight(), NativeTheme.dp(getContext(), 66.0f)) + NativeTheme.dp(getContext(), 28.0f) + this.navInset + NativeTheme.dp(getContext(), 8.0f);
         this.tabDock.animate().cancel();
-        if (this.dockBlur != null) {
-            this.dockBlur.animate().cancel();
-        }
         if (!animate) {
             this.tabDock.setTranslationY(hidden ? distance : 0.0f);
             this.tabDock.setVisibility(hidden ? 4 : 0);
-            if (this.dockBlur != null) {
-                this.dockBlur.setTranslationY(hidden ? distance : 0.0f);
-                this.dockBlur.setVisibility(this.tabDock.getVisibility());
-                return;
-            }
             return;
         }
         if (!hidden) {
             this.tabDock.setVisibility(0);
-            if (this.dockBlur != null) {
-                this.dockBlur.setVisibility(0);
-            }
         }
         this.tabDock.animate().translationY(hidden ? distance : 0.0f).setDuration(500L).setInterpolator(new DecelerateInterpolator()).start();
-        if (this.dockBlur != null) {
-            this.dockBlur.animate().translationY(hidden ? distance : 0.0f).setDuration(500L).setInterpolator(new DecelerateInterpolator()).start();
-        }
         if (hidden) {
             this.tabDock.postDelayed(new Runnable() {
         final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.bibiagent.app.PlayerOverlay$$ExternalSyntheticLambda53
@@ -4264,9 +4245,6 @@ final class PlayerOverlay extends FrameLayout {
     public /* synthetic */ void lambda$setDockHidden$32() {
         if (this.dockHidden) {
             this.tabDock.setVisibility(4);
-            if (this.dockBlur != null) {
-                this.dockBlur.setVisibility(4);
-            }
         }
     }
 
@@ -4281,6 +4259,14 @@ final class PlayerOverlay extends FrameLayout {
             return this.episodesView;
         }
         return this.relatedView;
+    }
+
+    private void updateDockBlurSource() {
+        if (this.dockBlur == null) return;
+        View current = tabView(this.selectedTab);
+        if (current != null) {
+            this.dockBlur.setSource(current);
+        }
     }
 
     private void cancelTabSwitch() {
@@ -4367,10 +4353,6 @@ final class PlayerOverlay extends FrameLayout {
         outgoing.setVisibility(0);
         outgoing.setTranslationX(0.0f);
         this.contentHost.bringChildToFront(incoming);
-        if (this.dockBlur != null) {
-            this.contentHost.bringChildToFront(this.dockBlur);
-        }
-        this.contentHost.bringChildToFront(this.tabDock);
         ValueAnimator animator = ValueAnimator.ofFloat(0.0f, 1.0f);
         animator.setDuration(280L);
         animator.setInterpolator(new DecelerateInterpolator(1.6f));
@@ -4432,8 +4414,10 @@ final class PlayerOverlay extends FrameLayout {
                     boolean on = i == this.selectedTab;
                     int fg = on ? NativeTheme.tabSelected(getContext()) : NativeTheme.tabUnselected(getContext());
                     this.tabLabels[i].setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+                    final ImageView icon = this.tabIcons[i];
                     if (this.tabTextColor[i] == 0) {
                         this.tabLabels[i].setTextColor(fg);
+                        if (icon != null) icon.setColorFilter(fg);
                     } else if (this.tabTextColor[i] != fg) {
                         ValueAnimator old = this.tabColorAnimators[i];
                         if (old != null) {
@@ -4447,13 +4431,16 @@ final class PlayerOverlay extends FrameLayout {
                         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                             @Override
                             public void onAnimationUpdate(ValueAnimator animation) {
-                                label.setTextColor((Integer) animation.getAnimatedValue());
+                                int color = ((Integer) animation.getAnimatedValue()).intValue();
+                                label.setTextColor(color);
+                                if (icon != null) icon.setColorFilter(color);
                             }
                         });
                         animator.addListener(new AnimatorListenerAdapter() {
                             @Override
                             public void onAnimationEnd(Animator animation) {
                                 label.setTextColor(fg);
+                                if (icon != null) icon.setColorFilter(fg);
                             }
                         });
                         this.tabColorAnimators[i] = animator;
@@ -4644,6 +4631,7 @@ final class PlayerOverlay extends FrameLayout {
         });
         this.contentHost.addView(this.episodesView, 0, new FrameLayout.LayoutParams(-1, -1));
         this.episodesView.setVisibility(this.selectedTab != TAB_EPISODES ? 8 : 0);
+        if (this.selectedTab == TAB_EPISODES) updateDockBlurSource();
         return this.episodesView;
     }
 
@@ -4783,6 +4771,7 @@ final class PlayerOverlay extends FrameLayout {
         this.detailView.setPlaybackState(this.qualityQn, this.danmakuOn, this.loopOn);
         this.contentHost.addView(this.detailView, 0, new FrameLayout.LayoutParams(-1, -1));
         this.detailView.setVisibility(this.selectedTab != TAB_DETAIL ? 8 : 0);
+        if (this.selectedTab == TAB_DETAIL) updateDockBlurSource();
         return this.detailView;
     }
 
@@ -4801,6 +4790,7 @@ final class PlayerOverlay extends FrameLayout {
         this.commentsView.setOnContentScrollListener(new PlayerOverlay$$ExternalSyntheticLambda11(this));
         this.contentHost.addView(this.commentsView, 0, new FrameLayout.LayoutParams(-1, -1));
         this.commentsView.setVisibility(this.selectedTab != TAB_COMMENTS ? 8 : 0);
+        if (this.selectedTab == TAB_COMMENTS) updateDockBlurSource();
         return this.commentsView;
     }
 
@@ -4825,6 +4815,7 @@ final class PlayerOverlay extends FrameLayout {
         this.relatedView.setOnContentScrollListener(new PlayerOverlay$$ExternalSyntheticLambda11(this));
         this.contentHost.addView(this.relatedView, 0, new FrameLayout.LayoutParams(-1, -1));
         this.relatedView.setVisibility(this.selectedTab != TAB_RELATED ? 8 : 0);
+        if (this.selectedTab == TAB_RELATED) updateDockBlurSource();
         return this.relatedView;
     }
 

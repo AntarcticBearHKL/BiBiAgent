@@ -217,14 +217,8 @@ final class MessagesView extends FrameLayout {
         this.headerBar.setOrientation(1);
         this.headerBar.setBackgroundColor(NativeTheme.background(context));
         this.headerBar.setPadding(NativeTheme.dp(context, 16.0f),
-            statusBar() + NativeTheme.dp(context, 8.0f),
-            NativeTheme.dp(context, 16.0f), NativeTheme.dp(context, 6.0f));
-        TextView heading = new TextView(context);
-        heading.setText("消息");
-        heading.setTextColor(NativeTheme.foreground(context));
-        heading.setTextSize(2, 20.0f);
-        heading.setTypeface(NativeTheme.titleTypeface());
-        this.headerBar.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+            statusBar() + NativeTheme.dp(context, 6.0f),
+            NativeTheme.dp(context, 16.0f), NativeTheme.dp(context, 4.0f));
         this.root.addView(this.headerBar, new LinearLayout.LayoutParams(-1, -2));
 
         this.bodyHost = new FrameLayout(context);
@@ -300,7 +294,7 @@ final class MessagesView extends FrameLayout {
             }
         });
         LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(-1, -2);
-        wrapLp.topMargin = NativeTheme.dp(c, 10.0f);
+        wrapLp.topMargin = NativeTheme.dp(c, 2.0f);
         this.headerBar.addView(this.tabWrap, wrapLp);
     }
 
