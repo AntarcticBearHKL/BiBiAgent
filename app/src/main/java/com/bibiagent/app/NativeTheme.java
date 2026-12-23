@@ -311,6 +311,11 @@ final class NativeTheme {
         return isDark(context) ? 0x30000000 : 0x30F7F7FA;
     }
 
+    /** Frosted-backdrop tint for chat/video Q&amp;A input shells. */
+    static int inputGlassTint(Context context, boolean dark) {
+        return dark ? 0x99141416 : 0x99F7F7FA;
+    }
+
     static int drawerOutline(Context context) {
         return drawerOutline(context, isDark(context));
     }

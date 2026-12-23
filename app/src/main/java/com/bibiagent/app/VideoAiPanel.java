@@ -135,6 +135,8 @@ final class VideoAiPanel extends LinearLayout {
     private final TextView askPending;
     private final EditText askInput;
     private final TextView askSend;
+    private FrostedInputBox askInputBox;
+    private View backdropSource;
     private final ScrollView[] scrollViews = new ScrollView[4];
     private ValueAnimator tabContentAnimator;
 
@@ -285,20 +287,18 @@ final class VideoAiPanel extends LinearLayout {
         LinearLayout composer = new LinearLayout(context);
         composer.setOrientation(HORIZONTAL);
         composer.setGravity(Gravity.CENTER_VERTICAL);
-        composer.setPadding(dp(14), dp(6), dp(14), dp(12));
-        GradientDrawable inputBg = NativeTheme.rounded(dark() ? 0xFF22242B : 0xFFFFFFFF, dp(20));
-        inputBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(context));
-        LinearLayout inputWrap = new LinearLayout(context);
-        inputWrap.setOrientation(HORIZONTAL);
-        inputWrap.setGravity(Gravity.CENTER_VERTICAL);
-        inputWrap.setBackground(inputBg);
+        composer.setPadding(dp(14), dp(6), dp(14), dp(10));
+        FrostedInputBox inputBox = new FrostedInputBox(context, backdropSource, dark());
+        this.askInputBox = inputBox;
+        LinearLayout inputWrap = inputBox.row;
         inputWrap.setPadding(dp(12), 0, dp(5), 0);
         this.askInput = new EditText(context);
         this.askInput.setBackgroundColor(0);
         this.askInput.setTextColor(NativeTheme.foreground(context));
-        this.askInput.setHintTextColor(NativeTheme.tertiary(context));
+        this.askInput.setHintTextColor(faint());
         this.askInput.setHint("问这个视频的任何问题…");
         this.askInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        this.askInput.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         this.askInput.setSingleLine(true);
         this.askInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
         this.askInput.setPadding(0, 0, 0, 0);
@@ -312,7 +312,7 @@ final class VideoAiPanel extends LinearLayout {
                 return false;
             }
         });
-        inputWrap.addView(this.askInput, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        inputWrap.addView(this.askInput, new LinearLayout.LayoutParams(0, -1, 1f));
         this.askSend = new TextView(context);
         this.askSend.setText("↑");
         this.askSend.setTextColor(0xFFFFFFFF);
@@ -327,8 +327,8 @@ final class VideoAiPanel extends LinearLayout {
                 sendAskFromInput();
             }
         });
-        inputWrap.addView(this.askSend, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        composer.addView(inputWrap, new LinearLayout.LayoutParams(-1, -2));
+        inputWrap.addView(this.askSend, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        composer.addView(inputBox.frame, new LinearLayout.LayoutParams(-1, dp(FrostedInputBox.HEIGHT_DP)));
         this.askTab.addView(composer, new LinearLayout.LayoutParams(-1, -2));
         this.tabHost.addView(this.askTab, new FrameLayout.LayoutParams(-1, -1));
 
@@ -465,8 +465,8 @@ final class VideoAiPanel extends LinearLayout {
         int[] target = new int[4];
         for (int i = 0; i < 4; i += 1) {
             TextView v = tabViews[i];
-            from[i] = v == null ? NativeTheme.tabUnselected(context) : v.getCurrentTextColor();
-            target[i] = i == tab ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context);
+            from[i] = v == null ? tabMuted() : v.getCurrentTextColor();
+            target[i] = i == tab ? NativeTheme.tabSelected(context) : tabMuted();
         }
         if (tabStyleAnimator != null) {
             tabStyleAnimator.cancel();
@@ -1923,11 +1923,22 @@ final class VideoAiPanel extends LinearLayout {
     }
 
     private int dim() {
-        return NativeTheme.secondary(context);
+        return dark() ? 0xFFDCE0E8 : 0xFF2C3442;
     }
 
     private int faint() {
-        return NativeTheme.tertiary(context);
+        return dark() ? 0xFFC5CBD7 : 0xFF434D5E;
+    }
+
+    private int tabMuted() {
+        return dark() ? 0xFFDCE0E8 : 0xFF2C3442;
+    }
+
+    void setBackdropSource(View source) {
+        this.backdropSource = source;
+        if (this.askInputBox != null) {
+            this.askInputBox.setSource(source);
+        }
     }
 
     private int card2() {

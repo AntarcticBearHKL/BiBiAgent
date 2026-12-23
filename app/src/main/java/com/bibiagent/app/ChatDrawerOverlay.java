@@ -185,7 +185,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private int historyIndicatorIndex = 0;
     private ValueAnimator historyTabAnimator;
     private FrameLayout historyNewWrap;
-    private LinearLayout historyNewInputWrap;
+    private FrostedInputBox historyNewInputBox;
     private EditText historyNewInput;
     private TextView historyNewSend;
     private LinearLayout historyNewPresetsHost;
@@ -336,7 +336,8 @@ class ChatDrawerOverlay extends FrameLayout {
     private final List<LinearLayout> shortcutItems = new ArrayList<>();
     private final List<ImageView> shortcutIcons = new ArrayList<>();
     private final List<TextView> shortcutLabels = new ArrayList<>();
-    private LinearLayout chatInputWrap;
+    private FrostedInputBox chatInputBox;
+    private View drawerBackdropSource;
     private boolean peekHidden = false;
     private boolean peekAllowedByHost = true;
     private boolean peekDragPreview = false;
@@ -356,9 +357,43 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     void setDrawerBackdropSource(View view) {
+        this.drawerBackdropSource = view;
         if (this.sheetBackdrop != null) {
             this.sheetBackdrop.setSource(view);
         }
+        if (this.historyNewInputBox != null) {
+            this.historyNewInputBox.setSource(view);
+        }
+        if (this.chatInputBox != null) {
+            this.chatInputBox.setSource(view);
+        }
+        if (this.videoPanel != null) {
+            this.videoPanel.setBackdropSource(view);
+        }
+    }
+
+    private int drawerMuted() {
+        return drawerMuted(isDark());
+    }
+
+    private int drawerMuted(boolean dark) {
+        return dark ? 0xFFDCE0E8 : 0xFF2C3442;
+    }
+
+    private int drawerSubtle() {
+        return drawerSubtle(isDark());
+    }
+
+    private int drawerSubtle(boolean dark) {
+        return dark ? 0xFFC5CBD7 : 0xFF434D5E;
+    }
+
+    private int drawerHint() {
+        return drawerHint(isDark());
+    }
+
+    private int drawerHint(boolean dark) {
+        return dark ? 0xFFB6BECC : 0xFF5F6A7B;
     }
 
     ChatDrawerOverlay(Context context) {
@@ -490,7 +525,7 @@ class ChatDrawerOverlay extends FrameLayout {
         attachRow.addView(this.askThumb, new LinearLayout.LayoutParams(dp(104), dp(48)));
         this.askThumbLabel = new TextView(context);
         this.askThumbLabel.setText("截取中…");
-        this.askThumbLabel.setTextColor(NativeTheme.secondary(context, isDark()));
+        this.askThumbLabel.setTextColor(drawerMuted());
         this.askThumbLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         this.askThumbLabel.setGravity(Gravity.CENTER);
         this.askThumb.addView(this.askThumbLabel, new FrameLayout.LayoutParams(-1, -1));
@@ -508,7 +543,7 @@ class ChatDrawerOverlay extends FrameLayout {
         this.askMetaTitle.setEllipsize(TextUtils.TruncateAt.END);
         attachMeta.addView(this.askMetaTitle, new LinearLayout.LayoutParams(-1, -2));
         this.askMetaSub = new TextView(context);
-        this.askMetaSub.setTextColor(NativeTheme.secondary(context, isDark()));
+        this.askMetaSub.setTextColor(drawerMuted());
         this.askMetaSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         this.askMetaSub.setLineSpacing(dp(1f), 1.2f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
@@ -569,7 +604,7 @@ class ChatDrawerOverlay extends FrameLayout {
                 GradientDrawable bg = NativeTheme.rounded(NativeTheme.card(context, isDark()), dp(15));
                 bg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context, isDark()));
                 chip.setBackground(bg);
-                chip.setTextColor(NativeTheme.secondary(context, isDark()));
+                chip.setTextColor(drawerMuted());
             }
             chip.setOnClickListener(new OnClickListener() {
                 @Override
@@ -602,7 +637,7 @@ class ChatDrawerOverlay extends FrameLayout {
         this.askInput = new EditText(context);
         this.askInput.setBackgroundColor(0);
         this.askInput.setTextColor(NativeTheme.foreground(context, isDark()));
-        this.askInput.setHintTextColor(NativeTheme.tertiary(context, isDark()));
+        this.askInput.setHintTextColor(drawerHint());
         this.askInput.setHint("问这个画面的什么？");
         this.askInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         this.askInput.setSingleLine(true);
@@ -628,7 +663,7 @@ class ChatDrawerOverlay extends FrameLayout {
         askFoot.addView(askInputRow, new LinearLayout.LayoutParams(-1, -2));
         TextView askTip = new TextView(context);
         askTip.setText("进阶分析未完成时先排队，完成后在本视频唯一对话中自动处理");
-        askTip.setTextColor(NativeTheme.tertiary(context, isDark()));
+        askTip.setTextColor(drawerSubtle());
         askTip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f);
         askTip.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tipLp = new LinearLayout.LayoutParams(-1, -2);
@@ -1047,7 +1082,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
         this.historyHint = new TextView(context);
         this.historyHint.setText("下滑标题栏收起 · 点击任意对话直接展开");
-        this.historyHint.setTextColor(NativeTheme.tertiary(context, isDark()));
+        this.historyHint.setTextColor(drawerHint());
         this.historyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         this.historyHint.setGravity(Gravity.CENTER);
         this.historyHint.setPadding(0, dp(7), 0, dp(11));
@@ -1065,27 +1100,23 @@ class ChatDrawerOverlay extends FrameLayout {
         FrameLayout.LayoutParams presetsLp = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
         presetsLp.leftMargin = dp(22);
         presetsLp.rightMargin = dp(22);
-        presetsLp.bottomMargin = dp(92);
+        presetsLp.bottomMargin = dp(66);
         wrap.addView(this.historyNewPresetsHost, presetsLp);
 
-        LinearLayout inputWrap = new LinearLayout(context);
-        this.historyNewInputWrap = inputWrap;
-        inputWrap.setOrientation(LinearLayout.HORIZONTAL);
-        inputWrap.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable inputBg = NativeTheme.rounded(isDark() ? 0xFF22242B : 0xFFFFFFFF, dp(6));
-        inputBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(context, isDark()));
-        inputWrap.setBackground(inputBg);
-        inputWrap.setPadding(dp(14), dp(4), dp(8), dp(4));
+        FrostedInputBox inputBox = new FrostedInputBox(context, drawerBackdropSource, isDark());
+        this.historyNewInputBox = inputBox;
+        LinearLayout inputWrap = inputBox.row;
+        inputWrap.setPadding(dp(14), dp(2), dp(8), dp(2));
 
         this.historyNewInput = new EditText(context);
         this.historyNewInput.setBackgroundColor(0);
         this.historyNewInput.setTextColor(NativeTheme.foreground(context, isDark()));
-        this.historyNewInput.setHintTextColor(NativeTheme.tertiary(context, isDark()));
+        this.historyNewInput.setHintTextColor(drawerHint());
         this.historyNewInput.setHint(this.historyNewHintText);
         this.historyNewInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         this.historyNewInput.setTypeface(NativeTheme.bodyTypeface());
         this.historyNewInput.setSingleLine(false);
-        this.historyNewInput.setMaxLines(4);
+        this.historyNewInput.setMaxLines(2);
         this.historyNewInput.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         this.historyNewInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
             | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -1108,7 +1139,7 @@ class ChatDrawerOverlay extends FrameLayout {
         this.historyNewSend = new TextView(context);
         this.historyNewSend.setText("↑");
         this.historyNewSend.setTextColor(0xFFFFFFFF);
-        this.historyNewSend.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        this.historyNewSend.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         this.historyNewSend.setTypeface(NativeTheme.titleTypeface());
         this.historyNewSend.setGravity(Gravity.CENTER);
         this.historyNewSend.setBackground(NativeTheme.circle(accent()));
@@ -1119,13 +1150,13 @@ class ChatDrawerOverlay extends FrameLayout {
                 submitNewQuestion(historyNewInput.getText() == null ? "" : historyNewInput.getText().toString());
             }
         });
-        inputWrap.addView(this.historyNewSend, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        inputWrap.addView(this.historyNewSend, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
-        FrameLayout.LayoutParams inputLp = new FrameLayout.LayoutParams(-1, dp(80), Gravity.BOTTOM);
+        FrameLayout.LayoutParams inputLp = new FrameLayout.LayoutParams(-1, dp(FrostedInputBox.HEIGHT_DP), Gravity.BOTTOM);
         inputLp.leftMargin = dp(18);
         inputLp.rightMargin = dp(18);
-        inputLp.bottomMargin = dp(18);
-        wrap.addView(inputWrap, inputLp);
+        inputLp.bottomMargin = dp(14);
+        wrap.addView(inputBox.frame, inputLp);
         return wrap;
     }
 
@@ -1137,11 +1168,11 @@ class ChatDrawerOverlay extends FrameLayout {
         String[] prompts;
         if ("dynamic".equals(key)) {
             hint = "例如：总结今天关注的动态…";
-            prompts = new String[]{"总结今天关注的动态", "看看关注 UP 主的新投稿", "有没有值得点进去的动态", "帮我找几条热门视频"};
+            prompts = new String[]{"总结今天关注的动态", "看看关注 UP 主的新投稿", "有没有值得点进去的动态", "帮我筛选关注列表里的热门内容"};
         } else if ("favorites".equals(key)) {
             hint = "例如：整理一下我的收藏夹…";
             prompts = new String[]{"整理一下我的收藏夹", "从收藏夹里推荐几支视频", "找出收藏夹里没看过的视频", "帮我新建一个收藏夹"};
-        } else if ("messages_dm".equals(key)) {
+        } else if ("messages_dm".equals(key) || "messages".equals(key)) {
             hint = "例如：总结一下未读私信…";
             prompts = new String[]{"总结一下未读私信", "最近谁给我发过私信", "帮我起草一条私信回复", "查看最近的私信会话"};
         } else if ("messages_notice".equals(key)) {
@@ -1155,7 +1186,7 @@ class ChatDrawerOverlay extends FrameLayout {
             prompts = new String[]{"总结当前视频的内容", "推荐和当前视频类似的视频", "找这个 UP 主的其他视频", "解释视频里的关键词"};
         } else if ("recommend".equals(key) || "douyin".equals(key)) {
             hint = "例如：推荐几支符合我口味的视频…";
-            prompts = new String[]{"推荐几支符合我口味的视频", "找几条最近热门的科技视频", "总结我最近常看的视频类型", "帮我搜索一个感兴趣的话题"};
+            prompts = new String[]{"根据我的口味推荐几支视频", "从首页推荐里挑 3 个值得看的视频", "找几条最近热门的科技视频", "总结一下今天首页的热门内容"};
         } else {
             hint = "输入你想问的问题…";
             prompts = new String[]{"推荐几支好视频", "总结我最近看过的内容", "搜索一个感兴趣的话题", "看看我的收藏夹"};
@@ -1173,52 +1204,35 @@ class ChatDrawerOverlay extends FrameLayout {
         this.historyNewPresetsHost.removeAllViews();
         String[] prompts = this.historyNewPrompts == null ? new String[0] : this.historyNewPrompts;
         boolean dark = isDark();
-        for (int start = 0; start < prompts.length; start += 2) {
-            LinearLayout row = new LinearLayout(context);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
-            if (start > 0) rowLp.topMargin = dp(8);
-            for (int col = 0; col < 2; col += 1) {
-                int index = start + col;
-                LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(0, -2, 1f);
-                if (col == 0) {
-                    chipLp.rightMargin = dp(4);
-                } else {
-                    chipLp.leftMargin = dp(4);
+        for (int index = 0; index < prompts.length; index += 1) {
+            final String prompt = prompts[index];
+            TextView chip = new TextView(context);
+            chip.setText(prompt);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            chip.setTypeface(NativeTheme.bodyTypeface());
+            chip.setTextColor(drawerMuted());
+            chip.setMaxLines(2);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setGravity(Gravity.CENTER);
+            chip.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+            chip.setMinHeight(dp(48));
+            chip.setPadding(dp(14), dp(10), dp(14), dp(10));
+            GradientDrawable bg = NativeTheme.rounded(dark ? 0x14FFFFFF : 0x0B111827, dp(12));
+            bg.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(context, dark));
+            chip.setBackground(bg);
+            chip.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Haptics.tap(v);
+                    if (historyNewInput == null) return;
+                    historyNewInput.setText(prompt);
+                    historyNewInput.setSelection(prompt.length());
+                    historyNewInput.requestFocus();
                 }
-                if (index < prompts.length) {
-                    final String prompt = prompts[index];
-                    TextView chip = new TextView(context);
-                    chip.setText(prompt);
-                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-                    chip.setTypeface(NativeTheme.bodyTypeface());
-                    chip.setTextColor(dark ? 0xFFD7DCE6 : 0xFF3A4250);
-                    chip.setMaxLines(2);
-                    chip.setEllipsize(TextUtils.TruncateAt.END);
-                    chip.setGravity(Gravity.CENTER);
-                    chip.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
-                    chip.setMinHeight(dp(46));
-                    chip.setPadding(dp(10), dp(8), dp(10), dp(8));
-                    GradientDrawable bg = NativeTheme.rounded(dark ? 0x14FFFFFF : 0x0B111827, dp(12));
-                    bg.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(context, dark));
-                    chip.setBackground(bg);
-                    chip.setOnClickListener(new OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            Haptics.tap(v);
-                            if (historyNewInput == null) return;
-                            historyNewInput.setText(prompt);
-                            historyNewInput.setSelection(prompt.length());
-                            historyNewInput.requestFocus();
-                        }
-                    });
-                    row.addView(chip, chipLp);
-                } else {
-                    View spacer = new View(context);
-                    row.addView(spacer, chipLp);
-                }
-            }
-            this.historyNewPresetsHost.addView(row, rowLp);
+            });
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-1, -2);
+            if (index > 0) chipLp.topMargin = dp(8);
+            this.historyNewPresetsHost.addView(chip, chipLp);
         }
     }
 
@@ -1295,12 +1309,12 @@ class ChatDrawerOverlay extends FrameLayout {
             shortcutItems.add(item);
             ImageView icon = new ImageView(context);
             icon.setImageResource(icons[i]);
-            icon.setColorFilter(NativeTheme.secondary(context, isDark()));
+            icon.setColorFilter(drawerMuted());
             shortcutIcons.add(icon);
             item.addView(icon, new LinearLayout.LayoutParams(dp(21), dp(21)));
             TextView label = new TextView(context);
             label.setText(labels[i]);
-            label.setTextColor(NativeTheme.secondary(context, isDark()));
+            label.setTextColor(drawerMuted());
             shortcutLabels.add(label);
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
             label.setTypeface(NativeTheme.bodyTypeface());
@@ -1347,7 +1361,7 @@ class ChatDrawerOverlay extends FrameLayout {
         this.favoritesList.setAdapter(this.favoritesAdapter);
         listHost.addView(this.favoritesList, new FrameLayout.LayoutParams(-1, -1));
         this.favoritesStatus = new TextView(context);
-        this.favoritesStatus.setTextColor(NativeTheme.secondary(context, isDark()));
+        this.favoritesStatus.setTextColor(drawerMuted());
         this.favoritesStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         this.favoritesStatus.setGravity(Gravity.CENTER);
         this.favoritesStatus.setPadding(dp(24), dp(24), dp(24), dp(24));
@@ -1436,14 +1450,14 @@ class ChatDrawerOverlay extends FrameLayout {
             holder.row.setBackground(NativeTheme.rounded(
                 selected ? NativeTheme.tabPill(context, isDark()) : 0, dp(14)));
             holder.icon.setColorFilter(selected ? NativeTheme.tabSelected(context)
-                : NativeTheme.secondary(context, isDark()));
+                : drawerMuted());
             holder.title.setText(folder.title);
             holder.title.setTypeface(selected ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
             holder.title.setTextColor(selected ? NativeTheme.tabSelected(context)
                 : NativeTheme.foreground(context, isDark()));
             holder.count.setText(folder.count + " 个视频");
             holder.count.setTextColor(selected ? NativeTheme.tabSelected(context)
-                : NativeTheme.secondary(context, isDark()));
+                : drawerMuted());
             holder.row.setContentDescription(folder.title);
             holder.row.setOnClickListener(new OnClickListener() {
                 @Override
@@ -1588,7 +1602,7 @@ class ChatDrawerOverlay extends FrameLayout {
         titleRow.addView(this.chatBadge, badgeLp);
         titles.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
         this.chatSub = new TextView(context);
-        this.chatSub.setTextColor(NativeTheme.secondary(context, isDark()));
+        this.chatSub.setTextColor(drawerMuted());
         this.chatSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = dp(3);
@@ -1626,25 +1640,22 @@ class ChatDrawerOverlay extends FrameLayout {
         LinearLayout composer = new LinearLayout(context);
         composer.setOrientation(LinearLayout.HORIZONTAL);
         composer.setGravity(Gravity.CENTER_VERTICAL);
-        composer.setPadding(dp(14), dp(8), dp(14), dp(12));
-        GradientDrawable inputBg = NativeTheme.rounded(isDark() ? 0xFF22242B : 0xFFFFFFFF, dp(20));
-        inputBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(context, isDark()));
-        LinearLayout inputWrap = new LinearLayout(context);
-        this.chatInputWrap = inputWrap;
-        inputWrap.setOrientation(LinearLayout.HORIZONTAL);
-        inputWrap.setGravity(Gravity.CENTER_VERTICAL);
-        inputWrap.setBackground(inputBg);
+        composer.setPadding(dp(14), dp(6), dp(14), dp(10));
+        FrostedInputBox inputBox = new FrostedInputBox(context, drawerBackdropSource, isDark());
+        this.chatInputBox = inputBox;
+        LinearLayout inputWrap = inputBox.row;
         inputWrap.setPadding(dp(12), 0, dp(5), 0);
         this.chatInput = new EditText(context);
         this.chatInput.setBackgroundColor(0);
         this.chatInput.setTextColor(NativeTheme.foreground(context, isDark()));
-        this.chatInput.setHintTextColor(NativeTheme.tertiary(context, isDark()));
+        this.chatInput.setHintTextColor(drawerHint());
         this.chatInput.setHint("问这个视频的任何问题…");
         this.chatInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        this.chatInput.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         this.chatInput.setSingleLine(true);
         this.chatInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
         this.chatInput.setPadding(0, 0, 0, 0);
-        inputWrap.addView(this.chatInput, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        inputWrap.addView(this.chatInput, new LinearLayout.LayoutParams(0, -1, 1f));
         this.chatSend = new TextView(context);
         this.chatSend.setText("↑");
         this.chatSend.setTextColor(0xFFFFFFFF);
@@ -1659,8 +1670,8 @@ class ChatDrawerOverlay extends FrameLayout {
                 sendChatMessage();
             }
         });
-        inputWrap.addView(this.chatSend, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        composer.addView(inputWrap, new LinearLayout.LayoutParams(-1, -2));
+        inputWrap.addView(this.chatSend, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        composer.addView(inputBox.frame, new LinearLayout.LayoutParams(-1, dp(FrostedInputBox.HEIGHT_DP)));
         panel.addView(composer, new LinearLayout.LayoutParams(-1, -2));
         return panel;
     }
@@ -1793,7 +1804,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private void styleHistoryCategoryTab(TextView tab, boolean selected) {
         if (tab == null) return;
         tab.setBackground(null);
-        tab.setTextColor(selected ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context, isDark()));
+        tab.setTextColor(selected ? NativeTheme.tabSelected(context) : drawerMuted());
         tab.setTypeface(selected ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
     }
 
@@ -1827,15 +1838,15 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private void animateHistoryCategoryTabs(int nextCategory, String hintText) {
-        final int videoFrom = historyTabVideo == null ? NativeTheme.tabUnselected(context, isDark()) : historyTabVideo.getCurrentTextColor();
-        final int newFrom = historyTabNew == null ? NativeTheme.tabUnselected(context, isDark()) : historyTabNew.getCurrentTextColor();
-        final int chatFrom = historyTabChat == null ? NativeTheme.tabUnselected(context, isDark()) : historyTabChat.getCurrentTextColor();
+        final int videoFrom = historyTabVideo == null ? drawerMuted() : historyTabVideo.getCurrentTextColor();
+        final int newFrom = historyTabNew == null ? drawerMuted() : historyTabNew.getCurrentTextColor();
+        final int chatFrom = historyTabChat == null ? drawerMuted() : historyTabChat.getCurrentTextColor();
         final boolean videoOn = nextCategory == HISTORY_CATEGORY_VIDEO;
         final boolean newOn = nextCategory == HISTORY_CATEGORY_NEW;
         final boolean chatOn = nextCategory == HISTORY_CATEGORY_CHAT;
-        final int videoTo = videoOn ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context, isDark());
-        final int newTo = newOn ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context, isDark());
-        final int chatTo = chatOn ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context, isDark());
+        final int videoTo = videoOn ? NativeTheme.tabSelected(context) : drawerMuted();
+        final int newTo = newOn ? NativeTheme.tabSelected(context) : drawerMuted();
+        final int chatTo = chatOn ? NativeTheme.tabSelected(context) : drawerMuted();
         if (historyTabAnimator != null) {
             historyTabAnimator.cancel();
             historyTabAnimator = null;
@@ -2062,6 +2073,7 @@ class ChatDrawerOverlay extends FrameLayout {
             historyRefreshPosted = false;
             updateHistoryCategoryTabs();
         }
+        refreshNewQuestionContext();
     }
 
     /** Prepare an interactive upward drag preview from the collapsed peek. */
@@ -2763,7 +2775,7 @@ class ChatDrawerOverlay extends FrameLayout {
         chatStack.removeAllViews();
         TextView placeholder = new TextView(context);
         placeholder.setText("正在加载对话…");
-        placeholder.setTextColor(NativeTheme.secondary(context, isDark()));
+        placeholder.setTextColor(drawerMuted());
         placeholder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         placeholder.setGravity(Gravity.CENTER);
         placeholder.setPadding(0, dp(40), 0, dp(40));
@@ -3143,10 +3155,10 @@ class ChatDrawerOverlay extends FrameLayout {
         for (int i = 0; i < shortcutItems.size(); i += 1) {
             shortcutItems.get(i).setBackground(NativeTheme.rounded(dark ? 0x14FFFFFF : 0x0A111827, dp(14)));
             if (i < shortcutIcons.size()) {
-                shortcutIcons.get(i).setColorFilter(NativeTheme.secondary(context, dark));
+                shortcutIcons.get(i).setColorFilter(drawerMuted(dark));
             }
             if (i < shortcutLabels.size()) {
-                shortcutLabels.get(i).setTextColor(NativeTheme.secondary(context, dark));
+                shortcutLabels.get(i).setTextColor(drawerMuted(dark));
             }
         }
         if (historyTabIndicator != null) {
@@ -3155,39 +3167,31 @@ class ChatDrawerOverlay extends FrameLayout {
         styleHistoryCategoryTab(historyTabVideo, historyCategory == HISTORY_CATEGORY_VIDEO);
         styleHistoryCategoryTab(historyTabNew, historyCategory == HISTORY_CATEGORY_NEW);
         styleHistoryCategoryTab(historyTabChat, historyCategory == HISTORY_CATEGORY_CHAT);
-        if (historyHint != null) historyHint.setTextColor(NativeTheme.tertiary(context, dark));
-        if (historyNewInputWrap != null) {
-            GradientDrawable inputBg = NativeTheme.rounded(dark ? 0xFF22242B : 0xFFFFFFFF, dp(6));
-            inputBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(context, dark));
-            historyNewInputWrap.setBackground(inputBg);
-        }
+        if (historyHint != null) historyHint.setTextColor(drawerSubtle(dark));
+        if (historyNewInputBox != null) historyNewInputBox.applyTheme(dark, drawerBackdropSource);
         if (historyNewInput != null) {
             historyNewInput.setTextColor(NativeTheme.foreground(context, dark));
-            historyNewInput.setHintTextColor(NativeTheme.tertiary(context, dark));
+            historyNewInput.setHintTextColor(drawerHint(dark));
         }
         if (historyNewSend != null) historyNewSend.setBackground(NativeTheme.circle(accent()));
         if (historyNewPresetsHost != null) buildNewQuestionPresets();
-        if (favoritesStatus != null) favoritesStatus.setTextColor(NativeTheme.secondary(context, dark));
+        if (favoritesStatus != null) favoritesStatus.setTextColor(drawerMuted(dark));
         if (chatTitle != null) chatTitle.setTextColor(NativeTheme.foreground(context, dark));
-        if (chatSub != null) chatSub.setTextColor(NativeTheme.secondary(context, dark));
+        if (chatSub != null) chatSub.setTextColor(drawerMuted(dark));
         if (chatBadge != null) {
             chatBadge.setBackground(NativeTheme.rounded(dark ? SOFT_DARK : SOFT_LIGHT, dp(9)));
         }
         if (chatPending != null) {
             chatPending.setBackground(NativeTheme.rounded(dark ? 0x33FB7299 : 0x14FB7299, dp(10)));
         }
-        if (chatInputWrap != null) {
-            GradientDrawable inputBg = NativeTheme.rounded(dark ? 0xFF22242B : 0xFFFFFFFF, dp(20));
-            inputBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(context, dark));
-            chatInputWrap.setBackground(inputBg);
-        }
+        if (chatInputBox != null) chatInputBox.applyTheme(dark, drawerBackdropSource);
         if (chatInput != null) {
             chatInput.setTextColor(NativeTheme.foreground(context, dark));
-            chatInput.setHintTextColor(NativeTheme.tertiary(context, dark));
+            chatInput.setHintTextColor(drawerHint(dark));
         }
         if (askInput != null) {
             askInput.setTextColor(NativeTheme.foreground(context, dark));
-            askInput.setHintTextColor(NativeTheme.tertiary(context, dark));
+            askInput.setHintTextColor(drawerHint(dark));
         }
         if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
         if (favoritesAdapter != null) favoritesAdapter.notifyDataSetChanged();
@@ -3402,7 +3406,7 @@ class ChatDrawerOverlay extends FrameLayout {
                 TextView empty = new TextView(context);
                 empty.setText(historyCategoryLoading ? "加载中…"
                     : (historyCategory == HISTORY_CATEGORY_VIDEO ? "还没有视频 AI 记录" : "还没有对话记录"));
-                empty.setTextColor(NativeTheme.secondary(context, isDark()));
+                empty.setTextColor(drawerMuted());
                 empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 empty.setGravity(Gravity.CENTER);
                 empty.setPadding(0, dp(46), 0, dp(46));
@@ -3443,7 +3447,7 @@ class ChatDrawerOverlay extends FrameLayout {
             row.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
 
             TextView subtitle = new TextView(context);
-            subtitle.setTextColor(NativeTheme.secondary(context, isDark()));
+            subtitle.setTextColor(drawerMuted());
             subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
             subtitle.setSingleLine(true);
             subtitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -3611,7 +3615,7 @@ class ChatDrawerOverlay extends FrameLayout {
         info.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
 
         TextView subtitle = new TextView(context);
-        subtitle.setTextColor(NativeTheme.secondary(context, isDark()));
+        subtitle.setTextColor(drawerMuted());
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
         subtitle.setSingleLine(true);
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -3661,7 +3665,7 @@ class ChatDrawerOverlay extends FrameLayout {
             chip.setTextColor(accent());
         } else {
             chip.setBackground(NativeTheme.rounded(isDark() ? 0x14FFFFFF : 0x0A111827, dp(10)));
-            chip.setTextColor(NativeTheme.tertiary(context, isDark()));
+            chip.setTextColor(drawerSubtle());
         }
     }
 
@@ -3724,7 +3728,7 @@ class ChatDrawerOverlay extends FrameLayout {
             sub.append("AI 分析中…");
         }
         h.subtitle.setText(sub.toString());
-        h.subtitle.setTextColor(analyzing ? accent() : NativeTheme.secondary(context, isDark()));
+        h.subtitle.setTextColor(analyzing ? accent() : drawerMuted());
 
         styleVideoChip(h.overviewChip, hasOverview, "速览");
         styleVideoChip(h.advancedChip, hasAdvanced || analyzing, "进阶");
@@ -4084,7 +4088,7 @@ class ChatDrawerOverlay extends FrameLayout {
             View placeholder = chatRowViews.get(key);
             if (!(placeholder instanceof TextView)) {
                 TextView empty = new TextView(context);
-                empty.setTextColor(NativeTheme.secondary(context, isDark()));
+                empty.setTextColor(drawerMuted());
                 empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 empty.setGravity(Gravity.CENTER);
                 empty.setPadding(0, dp(40), 0, dp(40));
@@ -4104,7 +4108,7 @@ class ChatDrawerOverlay extends FrameLayout {
                 TextView label = new TextView(context);
                 label.setText("今天");
                 label.setGravity(Gravity.CENTER);
-                label.setTextColor(NativeTheme.tertiary(context, isDark()));
+                label.setTextColor(drawerSubtle());
                 label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
                 label.setPadding(0, dp(4), 0, dp(10));
                 label.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
@@ -4124,6 +4128,9 @@ class ChatDrawerOverlay extends FrameLayout {
                     if ("user".equals(item.kind)) built = buildUserMessage(item.step);
                     else if ("trace".equals(item.kind)) built = buildTraceGroup(item);
                     else built = buildAssistantMessage(item.step, item.key);
+                    if (row != null && row.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) row.getParent()).removeView(row);
+                    }
                     chatRowViews.put(item.key, built);
                     chatRowSignatures.put(item.key, item.sig);
                     changed = true;
@@ -4346,7 +4353,7 @@ class ChatDrawerOverlay extends FrameLayout {
         header.setContentDescription("思考过程");
 
         View dot = new View(context);
-        dot.setBackground(NativeTheme.circle(failed ? DANGER : (running ? accent() : NativeTheme.tertiary(context, isDark()))));
+        dot.setBackground(NativeTheme.circle(failed ? DANGER : (running ? accent() : drawerSubtle())));
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
         dotLp.rightMargin = dp(8);
         header.addView(dot, dotLp);
@@ -4371,7 +4378,7 @@ class ChatDrawerOverlay extends FrameLayout {
         TextView meta = new TextView(context);
         meta.setText(metaText.toString());
         meta.setVisibility(metaText.length() == 0 ? GONE : VISIBLE);
-        meta.setTextColor(running ? accent() : NativeTheme.tertiary(context, isDark()));
+        meta.setTextColor(running ? accent() : drawerSubtle());
         meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
         meta.setTypeface(NativeTheme.bodyTypeface());
         meta.setSingleLine(true);
@@ -4449,7 +4456,7 @@ class ChatDrawerOverlay extends FrameLayout {
         header.setFocusable(true);
 
         View dot = new View(context);
-        int dotColor = failed ? DANGER : (running ? accent() : (call ? 0xFFC08A3E : (thinking ? 0xFFB09A84 : NativeTheme.tertiary(context, isDark()))));
+        int dotColor = failed ? DANGER : (running ? accent() : (call ? 0xFFC08A3E : (thinking ? 0xFFB09A84 : drawerSubtle())));
         dot.setBackground(NativeTheme.circle(dotColor));
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(5), dp(5));
         dotLp.rightMargin = dp(7);
@@ -4479,7 +4486,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (step.ms > 0 && !running) {
             TextView time = new TextView(context);
             time.setText(AgentModels.formatMs(step.ms));
-            time.setTextColor(NativeTheme.tertiary(context, isDark()));
+            time.setTextColor(drawerSubtle());
             time.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
             time.setTypeface(NativeTheme.bodyTypeface());
             time.setSingleLine(true);
@@ -4490,7 +4497,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (!preview.isEmpty()) {
             TextView previewView = new TextView(context);
             previewView.setText(preview);
-            previewView.setTextColor(NativeTheme.tertiary(context, isDark()));
+            previewView.setTextColor(drawerSubtle());
             previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
             previewView.setTypeface(NativeTheme.bodyTypeface());
             previewView.setSingleLine(true);
@@ -4672,7 +4679,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (!preview.isEmpty()) {
             TextView previewView = new TextView(context);
             previewView.setText(preview);
-            previewView.setTextColor(NativeTheme.tertiary(context, isDark()));
+            previewView.setTextColor(drawerSubtle());
             previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             previewView.setTypeface(NativeTheme.bodyTypeface());
             previewView.setSingleLine(true);
@@ -4858,7 +4865,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private TextView buildChatMuted(String text) {
         TextView view = new TextView(context);
         view.setText(text == null ? "" : text);
-        view.setTextColor(NativeTheme.tertiary(context, isDark()));
+        view.setTextColor(drawerSubtle());
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
         view.setTypeface(NativeTheme.bodyTypeface());
         view.setLineSpacing(dp(1.5f), 1.3f);
@@ -4881,7 +4888,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private TextView buildChatCode(String text) {
         TextView view = new TextView(context);
         view.setText(text == null ? "" : text);
-        view.setTextColor(NativeTheme.secondary(context, isDark()));
+        view.setTextColor(drawerMuted());
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         view.setTypeface(Typeface.MONOSPACE);
         view.setLineSpacing(dp(1.6f), 1.32f);
@@ -4958,7 +4965,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private TextView foldChevron(boolean open) {
         TextView arrow = new TextView(context);
         arrow.setText("\u203A");
-        arrow.setTextColor(NativeTheme.tertiary(context, isDark()));
+        arrow.setTextColor(drawerSubtle());
         arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         arrow.setGravity(Gravity.CENTER);
         arrow.setIncludeFontPadding(false);
@@ -4976,11 +4983,11 @@ class ChatDrawerOverlay extends FrameLayout {
             String bvid = sidebarBvid(dbChatId, dbMeta);
             boolean ready = isVideoAnalysisReady(bvid);
             chatSub.setText(ready ? "● 视频唯一对话 · 视频上下文已就绪" : "● 视频唯一对话 · 进阶分析进行中，完成后自动回答");
-            chatSub.setTextColor(ready ? accent() : NativeTheme.secondary(context, isDark()));
+            chatSub.setTextColor(ready ? accent() : drawerMuted());
             chatInput.setHint("问这个视频的任何问题…");
         } else {
             chatSub.setText("对话历史 · 继续追问");
-            chatSub.setTextColor(NativeTheme.secondary(context, isDark()));
+            chatSub.setTextColor(drawerMuted());
             chatInput.setHint("输入消息…");
         }
     }
