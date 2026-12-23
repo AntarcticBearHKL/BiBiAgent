@@ -73,9 +73,11 @@ class ChatDrawerOverlay extends FrameLayout {
 
     interface FavoritesSource {
         /** Called on a background thread. */
-        JSONObject loadFavoritesPage(int page);
-        /** Called on the main thread when a favorite video row is tapped. */
-        void openFavorite(ModuleItem item, View source);
+        JSONObject loadFavoriteFolders();
+        /** Current folder shown on the Favorites page, or 0 when not resolved yet. */
+        long currentFavoriteFolderId();
+        /** Called on the main thread when a favorite folder is selected. */
+        void openFavoriteFolder(long folderId, String title);
     }
 
     interface Host {
@@ -180,14 +182,18 @@ class ChatDrawerOverlay extends FrameLayout {
     };
 
     // favorites drawer
+    private static final class FavFolder {
+        long id;
+        String title = "";
+        int count;
+    }
+
     private FavoritesSource favoritesSource;
     private RecyclerView favoritesList;
-    private ModuleAdapter favoritesAdapter;
+    private FavoritesAdapter favoritesAdapter;
     private TextView favoritesStatus;
     private boolean favoritesLoading;
     private boolean favoritesLoaded;
-    private boolean favoritesHasMore;
-    private int favoritesPage = 1;
     private int favoritesGeneration;
     private final ExecutorService favoritesPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
@@ -985,10 +991,10 @@ class ChatDrawerOverlay extends FrameLayout {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(10), dp(10), dp(10), dp(6));
-        String[] ids = {"watch_later", "history", "search", "messages"};
-        String[] labels = {"稍后再看", "播放历史", "搜索", "消息"};
+        String[] ids = {"watch_later", "history", "search", "settings"};
+        String[] labels = {"稍后再看", "播放历史", "搜索", "设置"};
         int[] icons = {R.drawable.ic_nav_watch_later, R.drawable.ic_nav_history,
-            R.drawable.ic_nav_search, R.drawable.ic_nav_messages};
+            R.drawable.ic_nav_search, R.drawable.ic_nav_settings};
         shortcutItems.clear();
         shortcutIcons.clear();
         shortcutLabels.clear();
@@ -1046,29 +1052,9 @@ class ChatDrawerOverlay extends FrameLayout {
         this.favoritesList.setVerticalScrollBarEnabled(false);
         this.favoritesList.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
         this.favoritesList.setClipToPadding(false);
-        this.favoritesList.setPadding(dp(8), dp(6), dp(8), dp(12));
-        this.favoritesAdapter = new ModuleAdapter(context, dp(2), false, new ModuleAdapter.OnClick() {
-            @Override
-            public void onClick(ModuleItem item, View view) {
-                if (item == null || favoritesSource == null) return;
-                FavoritesSource source = favoritesSource;
-                closeDrawer();
-                source.openFavorite(item, view);
-            }
-        });
+        this.favoritesList.setPadding(dp(4), dp(8), dp(4), dp(12));
+        this.favoritesAdapter = new FavoritesAdapter();
         this.favoritesList.setAdapter(this.favoritesAdapter);
-        this.favoritesList.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override
-            public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
-                if (dy <= 0 || favoritesLoading || !favoritesHasMore) return;
-                LinearLayoutManager lm = (LinearLayoutManager) favoritesList.getLayoutManager();
-                if (lm == null) return;
-                int last = lm.findLastVisibleItemPosition();
-                if (favoritesAdapter.itemCount() > 0 && last >= favoritesAdapter.itemCount() - 4) {
-                    scheduleFavoritesPage();
-                }
-            }
-        });
         panel.addView(this.favoritesList, new FrameLayout.LayoutParams(-1, -1));
         this.favoritesStatus = new TextView(context);
         this.favoritesStatus.setTextColor(NativeTheme.secondary(context, isDark()));
@@ -1080,6 +1066,108 @@ class ChatDrawerOverlay extends FrameLayout {
         return panel;
     }
 
+    private final class FavoritesAdapter extends RecyclerView.Adapter<FavoritesAdapter.Holder> {
+        private final List<FavFolder> items = new ArrayList<>();
+        private long selectedId = 0L;
+
+        final class Holder extends RecyclerView.ViewHolder {
+            final LinearLayout row;
+            final ImageView icon;
+            final TextView title;
+            final TextView count;
+
+            Holder(LinearLayout row, ImageView icon, TextView title, TextView count) {
+                super(row);
+                this.row = row;
+                this.icon = icon;
+                this.title = title;
+                this.count = count;
+            }
+        }
+
+        void setFolders(List<FavFolder> values, long selected) {
+            this.items.clear();
+            if (values != null) this.items.addAll(values);
+            this.selectedId = selected;
+            notifyDataSetChanged();
+        }
+
+        void setSelected(long id) {
+            if (this.selectedId == id) return;
+            this.selectedId = id;
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getItemCount() {
+            return this.items.size();
+        }
+
+        @Override
+        public Holder onCreateViewHolder(android.view.ViewGroup parent, int viewType) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), 0, dp(14), 0);
+            row.setClickable(true);
+            row.setFocusable(true);
+            RecyclerView.LayoutParams rowParams = new RecyclerView.LayoutParams(
+                RecyclerView.LayoutParams.MATCH_PARENT, dp(56));
+            rowParams.setMargins(dp(4), dp(3), dp(4), dp(3));
+            row.setLayoutParams(rowParams);
+
+            ImageView icon = new ImageView(context);
+            icon.setImageResource(R.drawable.ic_nav_favorite);
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(20), dp(20));
+            iconParams.rightMargin = dp(12);
+            row.addView(icon, iconParams);
+
+            TextView title = new TextView(context);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            TextView count = new TextView(context);
+            count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            count.setTypeface(NativeTheme.numberTypeface());
+            LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(-2, -2);
+            countParams.leftMargin = dp(8);
+            row.addView(count, countParams);
+            return new Holder(row, icon, title, count);
+        }
+
+        @Override
+        public void onBindViewHolder(Holder holder, int position) {
+            final FavFolder folder = this.items.get(position);
+            boolean selected = this.selectedId > 0 && folder.id == this.selectedId;
+            holder.row.setBackground(NativeTheme.rounded(
+                selected ? NativeTheme.tabPill(context, isDark()) : 0, dp(14)));
+            holder.icon.setColorFilter(selected ? NativeTheme.tabSelected(context)
+                : NativeTheme.secondary(context, isDark()));
+            holder.title.setText(folder.title);
+            holder.title.setTypeface(selected ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+            holder.title.setTextColor(selected ? NativeTheme.tabSelected(context)
+                : NativeTheme.foreground(context, isDark()));
+            holder.count.setText(folder.count + " 个视频");
+            holder.count.setTextColor(selected ? NativeTheme.tabSelected(context)
+                : NativeTheme.secondary(context, isDark()));
+            holder.row.setContentDescription(folder.title);
+            holder.row.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Haptics.tap(v);
+                    if (favoritesSource == null) return;
+                    FavoritesSource source = favoritesSource;
+                    long folderId = folder.id;
+                    String title = folder.title;
+                    closeDrawer();
+                    source.openFavoriteFolder(folderId, title);
+                }
+            });
+        }
+    }
+
     private void prepareFavoritesOpen(boolean force) {
         if (favoritesSource == null) {
             if (favoritesStatus != null) {
@@ -1089,39 +1177,30 @@ class ChatDrawerOverlay extends FrameLayout {
             return;
         }
         if (force || (!favoritesLoaded && !favoritesLoading)) {
-            loadFavoritesPage(1, true);
-        } else if (favoritesAdapter.itemCount() == 0 && !favoritesLoading && favoritesStatus != null) {
+            loadFavoriteFolders();
+        } else if (favoritesAdapter != null && favoritesAdapter.getItemCount() == 0 && !favoritesLoading && favoritesStatus != null) {
             favoritesStatus.setVisibility(VISIBLE);
+        } else if (favoritesAdapter != null) {
+            favoritesAdapter.setSelected(favoritesSource.currentFavoriteFolderId());
         }
     }
 
-    private void loadFavoritesPage(final int page, final boolean reset) {
+    private void loadFavoriteFolders() {
         if (favoritesSource == null) return;
         final FavoritesSource source = favoritesSource;
-        final int generation;
-        if (reset) {
-            generation = ++favoritesGeneration;
-            favoritesLoading = false;
-            favoritesLoaded = false;
-            favoritesHasMore = false;
-            favoritesPage = 1;
-            if (favoritesAdapter.itemCount() == 0 && favoritesStatus != null) {
-                favoritesStatus.setText("正在加载收藏夹…");
-                favoritesStatus.setVisibility(VISIBLE);
-            }
-        } else {
-            generation = favoritesGeneration;
-        }
-        if (favoritesLoading) return;
+        final int generation = ++favoritesGeneration;
         favoritesLoading = true;
-        final int requestPage = page;
+        if (favoritesAdapter != null && favoritesAdapter.getItemCount() == 0 && favoritesStatus != null) {
+            favoritesStatus.setText("正在加载收藏夹…");
+            favoritesStatus.setVisibility(VISIBLE);
+        }
         favoritesPool.execute(new Runnable() {
             @Override
             public void run() {
                 JSONObject value = null;
                 String failure = "";
                 try {
-                    value = source.loadFavoritesPage(requestPage);
+                    value = source.loadFavoriteFolders();
                 } catch (Throwable error) {
                     failure = AgentEngine.messageOf(error);
                 }
@@ -1137,32 +1216,36 @@ class ChatDrawerOverlay extends FrameLayout {
                             if (message == null || message.isEmpty()) {
                                 message = errorText == null || errorText.isEmpty() ? "收藏夹加载失败" : errorText;
                             }
-                            if (favoritesAdapter.itemCount() == 0 && favoritesStatus != null) {
+                            if (favoritesAdapter != null && favoritesAdapter.getItemCount() == 0 && favoritesStatus != null) {
                                 favoritesStatus.setText(message);
                                 favoritesStatus.setVisibility(VISIBLE);
                             }
                             return;
                         }
-                        ArrayList<ModuleItem> rows = new ArrayList<>();
-                        JSONArray items = result.optJSONArray("items");
-                        if (items != null) {
-                            for (int i = 0; i < items.length(); i += 1) {
-                                JSONObject row = items.optJSONObject(i);
-                                if (row != null) rows.add(ModuleItem.fromVideo(row));
+                        ArrayList<FavFolder> rows = new ArrayList<>();
+                        JSONArray folders = result.optJSONArray("folders");
+                        if (folders != null) {
+                            for (int i = 0; i < folders.length(); i += 1) {
+                                JSONObject row = folders.optJSONObject(i);
+                                if (row == null) continue;
+                                long id = row.optLong("id", 0L);
+                                if (id <= 0) continue;
+                                FavFolder folder = new FavFolder();
+                                folder.id = id;
+                                folder.title = row.optString("title", "收藏夹");
+                                folder.count = row.optInt("count", 0);
+                                rows.add(folder);
                             }
                         }
-                        if (reset) {
-                            favoritesAdapter.setItems(rows);
-                            favoritesList.scrollToPosition(0);
-                        } else {
-                            favoritesAdapter.append(rows);
-                        }
-                        favoritesPage = requestPage;
                         favoritesLoaded = true;
-                        favoritesHasMore = result.optBoolean("hasMore", false) && !rows.isEmpty();
-                        if (favoritesAdapter.itemCount() == 0) {
+                        long selected = favoritesSource == null ? 0L : favoritesSource.currentFavoriteFolderId();
+                        if (favoritesAdapter != null) {
+                            favoritesAdapter.setFolders(rows, selected);
+                        }
+                        if (favoritesList != null) favoritesList.scrollToPosition(0);
+                        if (rows.isEmpty()) {
                             if (favoritesStatus != null) {
-                                favoritesStatus.setText(result.optString("note", "收藏夹为空"));
+                                favoritesStatus.setText("还没有收藏夹");
                                 favoritesStatus.setVisibility(VISIBLE);
                             }
                         } else if (favoritesStatus != null) {
@@ -1174,13 +1257,8 @@ class ChatDrawerOverlay extends FrameLayout {
         });
     }
 
-    private void scheduleFavoritesPage() {
-        if (favoritesLoading || !favoritesHasMore || favoritesSource == null || !favoritesLoaded) return;
-        loadFavoritesPage(favoritesPage + 1, false);
-    }
-
     private void openFavoritesDrawer() {
-        prepareFavoritesOpen(true);
+        prepareFavoritesOpen(false);
         setMode(MODE_FAVORITES, true);
     }
 

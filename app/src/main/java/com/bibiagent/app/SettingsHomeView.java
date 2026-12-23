@@ -123,7 +123,7 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addView(this.contentHost, new FrameLayout.LayoutParams(-1, -1));
         this.list = new LinearLayout(context);
         this.list.setOrientation(1);
-        this.list.setPadding(dp(2.0f), TopBlur.insetTop(this) + dp(8.0f), dp(2.0f), dp(118.0f) + navigationBar());
+        this.list.setPadding(dp(2.0f), TopBlur.insetTop(this) + dp(8.0f), dp(2.0f), dp(28.0f) + navigationBar());
         this.scroll.addView(this.list, new FrameLayout.LayoutParams(-1, -2));
         int topHeight = TopBlur.height(this, 14);
         FrostedBackdropView topBlur = new FrostedBackdropView(context);

@@ -250,11 +250,13 @@ final class PlayerOverlay extends FrameLayout {
     private boolean started;
     private final int statusInset;
     private final LinearLayout[] tabButtons;
-    private final boolean[] tabPillOn = new boolean[TAB_COUNT];
-    private final Drawable[] tabPillBg = new Drawable[TAB_COUNT];
     private final int[] tabTextColor = new int[TAB_COUNT];
     private final ValueAnimator[] tabColorAnimators = new ValueAnimator[TAB_COUNT];
-    private final LinearLayout tabDock;
+    private final FrameLayout tabDock;
+    private LinearLayout tabDockRow;
+    private View tabPill;
+    private GradientDrawable tabPillDrawable;
+    private int tabPillIndex = -1;
     private final TextView[] tabLabels;
     private long tabLockUntil;
     private ValueAnimator tabSwitchAnimator;
@@ -684,10 +686,7 @@ final class PlayerOverlay extends FrameLayout {
         this.contentHost.setBackgroundColor(NativeTheme.surface(context));
         ViewGroup.LayoutParams contentParams = new FrameLayout.LayoutParams(-1, -1);
         addView(this.contentHost, contentParams);
-        this.tabDock = new LinearLayout(context);
-        this.tabDock.setOrientation(0);
-        this.tabDock.setGravity(17);
-        this.tabDock.setPadding(NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 4.0f), NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 8.0f));
+        this.tabDock = new FrameLayout(context);
         this.tabDock.setMinimumHeight(NativeTheme.dp(context, 68.0f));
         this.tabDock.setBackground(null);
         this.tabDock.setElevation(0.0f);
@@ -695,6 +694,24 @@ final class PlayerOverlay extends FrameLayout {
         FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(dockWidth, NativeTheme.dp(context, 66.0f));
         this.dockBlur = new FrostedBackdropView(context);
         this.dockBlur.setClickable(false);
+        LinearLayout dockRow = new LinearLayout(context);
+        this.tabDockRow = dockRow;
+        dockRow.setOrientation(0);
+        dockRow.setGravity(17);
+        dockRow.setPadding(NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 4.0f), NativeTheme.dp(context, 7.0f), NativeTheme.dp(context, 8.0f));
+        this.tabPill = new View(context);
+        this.tabPillDrawable = NativeTheme.rounded(NativeTheme.tabPill(context), NativeTheme.dp(context, 10.0f));
+        this.tabPill.setBackground(this.tabPillDrawable);
+        this.tabDock.addView(this.tabPill, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.START));
+        dockRow.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                    positionTabPill(false);
+                }
+            }
+        });
         String[] tabTitles = {"详情", "评论", "分集", "推荐"};
         int gap = NativeTheme.dp(context, 3.0f);
         Typeface tabTypeface = NativeTheme.titleTypeface();
@@ -709,10 +726,20 @@ final class PlayerOverlay extends FrameLayout {
             FrameLayout.LayoutParams playParams2 = playParams;
             button.setOrientation(0);
             button.setGravity(17);
+            button.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                           int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                    if ((right - left) != (oldRight - oldLeft) || left != oldLeft || top != oldTop || bottom != oldBottom) {
+                        positionTabPill(false);
+                    }
+                }
+            });
             int n2 = n;
             button.setPadding(NativeTheme.dp(context, 2.0f), 0, NativeTheme.dp(context, 2.0f), 0);
             button.setClickable(true);
             button.setFocusable(true);
+            button.setBackground(null);
             button.setOnClickListener(new View.OnClickListener() {
         final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.bibiagent.app.PlayerOverlay$$ExternalSyntheticLambda42
                 @Override // android.view.View.OnClickListener
@@ -736,7 +763,7 @@ final class PlayerOverlay extends FrameLayout {
                 params.leftMargin = gap;
             }
             params.gravity = 16;
-            this.tabDock.addView(button, params);
+            dockRow.addView(button, params);
             this.tabButtons[i] = button;
             this.tabLabels[i] = label;
             if (i == TAB_EPISODES) {
@@ -749,6 +776,13 @@ final class PlayerOverlay extends FrameLayout {
             n = n2;
             tabTypeface = tabTypeface2;
         }
+        this.tabDock.addView(dockRow, new FrameLayout.LayoutParams(-1, -1));
+        this.tabDock.post(new Runnable() {
+            @Override
+            public void run() {
+                positionTabPill(false);
+            }
+        });
         updateTabStyles();
         this.bottomPanel = new LinearLayout(context);
         this.bottomPanel.setOrientation(1);
@@ -4416,26 +4450,64 @@ final class PlayerOverlay extends FrameLayout {
                         animator.start();
                     }
                     this.tabTextColor[i] = fg;
-                    int activeBackground = NativeTheme.tabPill(getContext());
-                    GradientDrawable targetBg = NativeTheme.rounded(on ? activeBackground : 0, NativeTheme.dp(getContext(), 10.0f));
-                    if (this.tabPillBg[i] == null) {
-                        this.tabButtons[i].setBackground(targetBg);
-                        this.tabPillOn[i] = on;
-                    } else if (this.tabPillOn[i] != on) {
-                        Drawable from = this.tabPillBg[i];
-                        TransitionDrawable transition = new TransitionDrawable(new Drawable[]{from, targetBg});
-                        transition.setCrossFadeEnabled(true);
-                        this.tabButtons[i].setBackground(transition);
-                        transition.startTransition(220);
-                        this.tabPillOn[i] = on;
-                    } else {
-                        this.tabButtons[i].setBackground(targetBg);
-                    }
-                    this.tabPillBg[i] = targetBg;
                 }
             }
             i++;
         }
+        if (this.tabPillDrawable != null) {
+            this.tabPillDrawable.setColor(NativeTheme.tabPill(getContext()));
+        }
+        boolean selectionChanged = this.tabPillIndex >= 0 && this.tabPillIndex != this.selectedTab;
+        positionTabPill(selectionChanged);
+    }
+
+    private void positionTabPill(boolean animate) {
+        if (this.tabDock == null || this.tabPill == null || this.tabDockRow == null) return;
+        int index = this.selectedTab;
+        if (index < 0 || index >= TAB_COUNT) index = 0;
+        if (this.tabButtons[index] == null || this.tabButtons[index].getVisibility() != VISIBLE) {
+            for (int i = 0; i < TAB_COUNT; i += 1) {
+                if (this.tabButtons[i] != null && this.tabButtons[i].getVisibility() == VISIBLE) {
+                    index = i;
+                    break;
+                }
+            }
+        }
+        View button = this.tabButtons[index];
+        if (button == null || button.getWidth() <= 0 || button.getHeight() <= 0) {
+            this.tabDock.post(new Runnable() {
+                @Override
+                public void run() {
+                    positionTabPill(false);
+                }
+            });
+            return;
+        }
+        float targetX = this.tabDockRow.getLeft() + button.getLeft();
+        float targetY = this.tabDockRow.getTop() + button.getTop();
+        FrameLayout.LayoutParams lp = this.tabPill.getLayoutParams() instanceof FrameLayout.LayoutParams
+            ? (FrameLayout.LayoutParams) this.tabPill.getLayoutParams()
+            : new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.START);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = 0;
+        int targetLpW = button.getWidth();
+        int targetLpH = button.getHeight();
+        int targetLpTop = Math.round(targetY);
+        if (lp.width != targetLpW || lp.height != targetLpH || lp.topMargin != targetLpTop) {
+            lp.width = targetLpW;
+            lp.height = targetLpH;
+            lp.topMargin = targetLpTop;
+            this.tabPill.setLayoutParams(lp);
+        }
+        boolean changed = this.tabPillIndex != index;
+        this.tabPill.animate().cancel();
+        if (animate && changed && this.tabPillIndex >= 0) {
+            this.tabPill.animate().translationX(targetX)
+                .setDuration(260L).setInterpolator(DrawerMotion.easeOut()).start();
+        } else {
+            this.tabPill.setTranslationX(targetX);
+        }
+        this.tabPillIndex = index;
     }
 
     private void loadPages() {

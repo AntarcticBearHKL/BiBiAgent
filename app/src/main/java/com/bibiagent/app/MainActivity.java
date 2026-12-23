@@ -63,6 +63,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     private View fourthView;
     private ModuleView moduleView;
     private MessagesView messagesView;
+    private SettingsHomeView settingsView;
     private VideoListView profileView;
     private long profileMid = 0L;
     private PageTourView tutorialView;
@@ -310,15 +311,19 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.tabBar.setBackdropSource(this.content);
         this.tabBar.setFavoritesSource(new ChatDrawerOverlay.FavoritesSource() {
             @Override // com.bibiagent.app.ChatDrawerOverlay.FavoritesSource
-            public JSONObject loadFavoritesPage(int page) {
-                return MainActivity.this.extras == null ? null : MainActivity.this.extras.favorites(page);
+            public JSONObject loadFavoriteFolders() {
+                return MainActivity.this.extras == null ? null : MainActivity.this.extras.favoriteFolderList();
             }
 
             @Override // com.bibiagent.app.ChatDrawerOverlay.FavoritesSource
-            public void openFavorite(ModuleItem item, View source) {
-                if (item != null) {
-                    MainActivity.this.lambda$showTab$7(item.toVideo(), source);
-                }
+            public long currentFavoriteFolderId() {
+                ModuleView favorites = MainActivity.this.favoritesModule();
+                return favorites == null ? 0L : favorites.currentFavoriteFolderId();
+            }
+
+            @Override // com.bibiagent.app.ChatDrawerOverlay.FavoritesSource
+            public void openFavoriteFolder(long folderId, String title) {
+                MainActivity.this.openFavoriteFolder(folderId, title);
             }
         });
         this.settingsButton = new ImageButton(this);
@@ -498,13 +503,30 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         return this.tabBar;
     }
 
-    /** The bottom drawer stays resident on every non-fullscreen-video surface. */
+    private boolean hasFullscreenPage() {
+        return this.settingsView != null
+            || this.messagesView != null
+            || (this.moduleView != null && this.moduleView.isFullscreenPage());
+    }
+
+    private boolean shouldKeepDrawerHidden() {
+        return this.overlay == null && hasFullscreenPage();
+    }
+
+    /** The bottom drawer stays resident except on fullscreen pages (history, watch later, messages, settings). */
     private void showPersistentDrawer() {
         if (this.tabBar == null || this.root == null) {
             return;
         }
+        if (shouldKeepDrawerHidden()) {
+            this.tabBar.setHidden(true, false);
+            return;
+        }
         updateTabBarStyle();
         this.tabBar.setHidden(false, false);
+        if (this.overlay == null && this.currentEntryId != null) {
+            this.tabBar.selectId(this.currentEntryId, false);
+        }
         if (this.tabBar.getParent() == this.root) {
             this.root.bringChildToFront(this.tabBar);
         }
@@ -636,7 +658,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.myView != null) {
             this.root.bringChildToFront(this.myView);
         }
-        if (this.moduleView != null || this.messagesView != null || this.profileView != null) {
+        if (this.moduleView != null || this.messagesView != null
+            || this.settingsView != null || this.profileView != null) {
             bringModuleOverlayToFront();
         }
         if (this.overlay != null) {
@@ -752,11 +775,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     /* JADX WARN: Can't fix incorrect switch cases order, some code will duplicate */
     /* JADX WARN: Code duplicated, block: B:32:0x0066  */
     public void selectEntry(String id) {
-        boolean keepOverlay = "messages".equals(id) && this.messagesView != null;
+        boolean messageEntry = "messages".equals(id) || "messages_dm".equals(id) || "messages_notice".equals(id);
+        boolean keepOverlay = messageEntry && this.messagesView != null;
         if (!keepOverlay) {
             if (this.messagesView != null) closeMessagesView();
             if (this.moduleView != null) closeModuleView();
             if (this.profileView != null) closeProfileView();
+        }
+        if (this.settingsView != null && !"settings".equals(id)) {
+            closeSettingsView();
         }
         switch (id) {
             case "recommend":
@@ -772,13 +799,21 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 openHomeModuleView(ModuleView.Type.FAVORITES, "收藏夹", R.drawable.ic_nav_favorite);
                 break;
             case "messages":
-                openMessagesView();
+            case "messages_dm":
+                if (!(keepOverlay && this.messagesView.currentTab() == MessagesView.TAB_DM)) {
+                    openMessagesView(MessagesView.TAB_DM);
+                }
+                break;
+            case "messages_notice":
+                if (!(keepOverlay && this.messagesView.currentTab() == MessagesView.TAB_NOTICE)) {
+                    openMessagesView(MessagesView.TAB_NOTICE);
+                }
                 break;
             case "history":
-                openHomeModuleView(ModuleView.Type.HISTORY, "播放历史", R.drawable.ic_nav_history);
+                openModuleView(ModuleView.Type.HISTORY, 0L, "播放历史");
                 break;
             case "watch_later":
-                openHomeModuleView(ModuleView.Type.WATCH_LATER, "稍后再看", R.drawable.ic_nav_watch_later);
+                openModuleView(ModuleView.Type.WATCH_LATER, 0L, "稍后再看");
                 break;
             case "search":
                 openHomeSearchFromToolbar();
@@ -803,7 +838,10 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private View fourthView() {
         if (this.fourthView == null) {
-            this.fourthView = new SettingsHomeView(this, this);
+            this.fourthId = "favorites";
+            this.fourthTitle = "收藏夹";
+            this.fourthIcon = R.drawable.ic_nav_favorite;
+            this.fourthView = createModuleView(ModuleView.Type.FAVORITES, 0L, "收藏夹", true);
         }
         return this.fourthView;
     }
@@ -822,18 +860,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.fourthTitle = title;
         this.fourthIcon = iconRes;
         this.fourthView = view;
-        this.tabBar.setFourth(title, iconRes, id);
+        if (this.tabBar != null) {
+            this.tabBar.setFourth(title, iconRes, id);
+        }
         showTab(3);
         maybeShowPageTour(tourKeyForEntry(id), title);
     }
 
-    private void openHomeModuleView(ModuleView.Type type, String title, int iconRes) {
-        if (type == ModuleView.Type.MESSAGES) {
-            openMessagesView();
-            return;
-        }
-        ModuleView view = new ModuleView(this, this.api, this.extras, type, 0L, title, new ModuleView.Listener() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity.1
+    private ModuleView createModuleView(final ModuleView.Type type, long targetId, String title, final boolean embedded) {
+        return new ModuleView(this, this.api, this.extras, type, targetId, title, new ModuleView.Listener() {
             @Override // com.bibiagent.app.ModuleView.Listener
             public void onItem(ModuleItem item) {
                 if (item == null || item.kind == ModuleItem.Kind.MESSAGE) {
@@ -853,8 +888,21 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
             @Override // com.bibiagent.app.ModuleView.Listener
             public void onClose() {
+                MainActivity.this.closeModuleView();
             }
-        }, true);
+        }, embedded);
+    }
+
+    private void openHomeModuleView(ModuleView.Type type, String title, int iconRes) {
+        if (type == ModuleView.Type.MESSAGES) {
+            openMessagesView(MessagesView.TAB_DM);
+            return;
+        }
+        if (type == ModuleView.Type.HISTORY || type == ModuleView.Type.WATCH_LATER) {
+            openModuleView(type, 0L, title);
+            return;
+        }
+        ModuleView view = createModuleView(type, 0L, title, true);
         openHomeModule(type.name().toLowerCase(Locale.ROOT), title, iconRes, view);
     }
 
@@ -1061,7 +1109,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             updateTabBarStyle();
             refreshSystemEdgeGestures();
             int tabIndex = this.root.indexOfChild(this.tabBar);
-            if (tabIndex >= 0) {
+            if (hasFullscreenPage()) {
+                this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+                this.root.bringChildToFront(view);
+                showPersistentDrawer();
+            } else if (tabIndex >= 0) {
                 this.root.addView(view, tabIndex, new FrameLayout.LayoutParams(-1, -1));
                 this.root.bringChildToFront(this.tabBar);
             } else {
@@ -1240,6 +1292,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         int overlayIndex = this.root.indexOfChild(this.overlay);
         if (this.messagesView != null && this.root.indexOfChild(this.messagesView) > overlayIndex) return false;
+        if (this.settingsView != null && this.root.indexOfChild(this.settingsView) > overlayIndex) return false;
         if (this.moduleView != null && this.root.indexOfChild(this.moduleView) > overlayIndex) return false;
         if (this.profileView != null && this.root.indexOfChild(this.profileView) > overlayIndex) return false;
         return true;
@@ -1252,8 +1305,8 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.myView != null) {
             return false;
         }
-        if ((this.messagesView != null || this.moduleView != null || this.profileView != null)
-            && !isOverlayAbovePageOverlays()) {
+        if ((this.messagesView != null || this.moduleView != null || this.settingsView != null
+            || this.profileView != null) && !isOverlayAbovePageOverlays()) {
             return false;
         }
         if (this.profileDialog != null && this.profileDialog.isShowing()) {
@@ -1620,32 +1673,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             return;
         }
         removeOverlayForPageSwitch(true);
-        ModuleView view = new ModuleView(this, this.api, this.extras, type, targetId, title, new ModuleView.Listener() {
-        final MainActivity f$0 = MainActivity.this; // from class: com.bibiagent.app.MainActivity.3
-            @Override // com.bibiagent.app.ModuleView.Listener
-            public void onItem(ModuleItem item) {
-                if (item == null || item.kind == ModuleItem.Kind.MESSAGE) {
-                    return;
-                }
-                if (item.kind == ModuleItem.Kind.SEASON) {
-                    MainActivity.this.openModuleView(ModuleView.Type.SEASON, item.seasonId, item.title);
-                } else {
-                    MainActivity.this.lambda$showTab$7(item.toVideo(), null);
-                }
-            }
-
-            @Override // com.bibiagent.app.ModuleView.Listener
-            public void onLogin() {
-                MainActivity.this.showLogin();
-            }
-
-            @Override // com.bibiagent.app.ModuleView.Listener
-            public void onClose() {
-                MainActivity.this.closeModuleView();
-            }
-        });
+        ModuleView view = createModuleView(type, targetId, title, false);
         this.moduleView = view;
-        addOverlayBelowDrawer(view);
+        if (view.isFullscreenPage()) {
+            addFullscreenPage(view);
+        } else {
+            addOverlayBelowDrawer(view);
+        }
         refreshPageOrientation();
         animatePageIn(view);
         refreshSystemEdgeGestures();
@@ -1691,10 +1725,18 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private void openMessagesView() {
-        openMessagesView(0L, "", "");
+        openMessagesView(MessagesView.TAB_DM);
+    }
+
+    private void openMessagesView(int initialTab) {
+        openMessagesView(initialTab, 0L, "", "");
     }
 
     private void openMessagesView(long talkerId, String name, String face) {
+        openMessagesView(MessagesView.TAB_DM, talkerId, name, face);
+    }
+
+    private void openMessagesView(int initialTab, long talkerId, String name, String face) {
         removeOverlayForPageSwitch(true);
         MessagesView view = new MessagesView(this, this.extras, this.cookies, new MessagesView.Listener() {
             @Override // com.bibiagent.app.MessagesView.Listener
@@ -1706,9 +1748,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             public void onLogin() {
                 MainActivity.this.showLogin();
             }
-        });
+        }, initialTab);
         this.messagesView = view;
-        addOverlayBelowDrawer(view);
+        addFullscreenPage(view);
         refreshPageOrientation();
         animatePageIn(view);
         refreshSystemEdgeGestures();
@@ -1757,15 +1799,17 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private boolean hasModuleOverlay() {
-        return this.moduleView != null || this.messagesView != null || this.profileView != null;
+        return this.moduleView != null || this.messagesView != null
+            || this.settingsView != null || this.profileView != null;
     }
 
     private void bringModuleOverlayToFront() {
-        View view = this.messagesView != null ? this.messagesView
-            : (this.moduleView != null ? this.moduleView : this.profileView);
+        View view = this.settingsView != null ? this.settingsView
+            : (this.messagesView != null ? this.messagesView
+            : (this.moduleView != null ? this.moduleView : this.profileView));
         if (view != null && this.root != null) {
             this.root.bringChildToFront(view);
-            if (this.tabBar != null) this.root.bringChildToFront(this.tabBar);
+            if (this.tabBar != null && !shouldKeepDrawerHidden()) this.root.bringChildToFront(this.tabBar);
         }
     }
 
@@ -1797,6 +1841,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     /** Remove any standalone overlay page immediately (used when switching page kinds). */
     private void removeOverlayForPageSwitch(boolean includeProfile) {
+        if (this.settingsView != null) {
+            SettingsHomeView view = this.settingsView;
+            this.settingsView = null;
+            if (this.root != null) this.root.removeView(view);
+        }
         if (this.messagesView != null) {
             MessagesView view = this.messagesView;
             this.messagesView = null;
@@ -1836,6 +1885,16 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         }
         this.showPersistentDrawer();
+    }
+
+    /** Fullscreen pages hide the bottom drawer completely and return via system back. */
+    private void addFullscreenPage(View view) {
+        if (this.root == null || view == null) return;
+        this.root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        this.root.bringChildToFront(view);
+        if (this.tabBar != null) {
+            this.tabBar.setHidden(true, false);
+        }
     }
 
     private void cycleFeedLayout(int direction) {
@@ -2252,13 +2311,67 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private void showSettings() {
         closeMyView();
-        if (!"settings".equals(this.fourthId) || !(this.fourthView instanceof SettingsHomeView)) {
-            openHomeModule("settings", "设置", R.drawable.ic_nav_settings, new SettingsHomeView(this, this));
-        } else {
-            showTab(3);
+        if (this.settingsView != null) {
+            if (this.root != null) {
+                this.root.bringChildToFront(this.settingsView);
+                this.settingsView.animate().cancel();
+                this.settingsView.setAlpha(1f);
+                this.settingsView.setTranslationY(0f);
+            }
+            if (this.tabBar != null) this.tabBar.setHidden(true, false);
+            return;
         }
-        if (this.tabBar != null) {
-            this.tabBar.setExpanded(false, true);
+        if (this.messagesView != null) closeMessagesView();
+        if (this.moduleView != null) closeModuleView();
+        if (this.profileView != null) closeProfileView();
+        SettingsHomeView view = new SettingsHomeView(this, this);
+        this.settingsView = view;
+        addFullscreenPage(view);
+        animatePageIn(view);
+        refreshPageOrientation();
+        refreshSystemEdgeGestures();
+        if (this.feed != null) {
+            this.feed.onPauseFeed();
+        }
+        refreshHomeStatusBar();
+    }
+
+    private void closeSettingsView() {
+        if (this.settingsView == null) {
+            return;
+        }
+        final SettingsHomeView view = this.settingsView;
+        this.settingsView = null;
+        animatePageOut(view, new Runnable() {
+            @Override
+            public void run() {
+                if (root != null) root.removeView(view);
+                showPersistentDrawer();
+                refreshSystemEdgeGestures();
+                refreshHomeStatusBar();
+                refreshPageOrientation();
+                if (feed != null && currentView == feed && overlay == null && myView == null
+                    && !hasModuleOverlay() && !searchVisible && !isAgentVisible()) {
+                    feed.onResumeFeed();
+                }
+            }
+        });
+    }
+
+    private ModuleView favoritesModule() {
+        if (this.fourthView instanceof ModuleView && ((ModuleView) this.fourthView).isFavorites()) {
+            return (ModuleView) this.fourthView;
+        }
+        if (this.moduleView != null && this.moduleView.isFavorites()) {
+            return this.moduleView;
+        }
+        return null;
+    }
+
+    private void openFavoriteFolder(long folderId, String title) {
+        ModuleView favorites = favoritesModule();
+        if (favorites != null) {
+            favorites.selectFavoriteFolder(folderId, title);
         }
     }
 
@@ -2389,6 +2502,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             } catch (Throwable ignored) {
             }
             this.messagesView = null;
+        }
+        if (this.settingsView != null) {
+            if (this.root != null) {
+                this.root.removeView(this.settingsView);
+            }
+            this.settingsView = null;
         }
         if (this.profileView != null) {
             if (this.root != null) {
@@ -2591,6 +2710,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private void applyThemeInPlace() {
         String entry = this.currentEntryId;
+        boolean reopenSettings = this.settingsView != null;
         NativeTheme.applySystemBars(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(NativeTheme.background(this)));
         if (this.loginGateView != null) {
@@ -2605,6 +2725,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.overlay != null) {
             this.overlay.destroy();
             this.overlay = null;
+        }
+        if (this.settingsView != null) {
+            this.settingsView = null;
         }
         if (this.myView != null) {
             this.myView.destroy();
@@ -2640,16 +2763,19 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         this.fourthView = null;
         this.currentView = null;
-        this.fourthId = "settings";
-        this.fourthTitle = "设置";
-        this.fourthIcon = R.drawable.ic_nav_settings;
+        this.fourthId = "favorites";
+        this.fourthTitle = "收藏夹";
+        this.fourthIcon = R.drawable.ic_nav_favorite;
         if (this.root != null) {
             this.root.removeAllViews();
         }
         buildShell();
         this.currentEntryId = entry;
-        this.showPersistentDrawer();
+        showPersistentDrawer();
         selectEntry(entry);
+        if (reopenSettings) {
+            showSettings();
+        }
     }
 
     private static String speedLabel(float value) {
@@ -2711,6 +2837,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         if (this.messagesView != null) {
             this.messagesView.reload();
+        }
+        if (this.settingsView != null) {
+            this.settingsView.refreshAccountState();
         }
         if (this.profileView != null) {
             this.profileView.reload();
@@ -2908,6 +3037,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         super.onResume();
         requestHighRefreshRate();
         updateTabBarStyle();
+        if (this.settingsView != null) {
+            this.settingsView.refreshProviderSummary();
+        }
         if (this.fourthView instanceof SettingsHomeView) {
             ((SettingsHomeView) this.fourthView).refreshProviderSummary();
         }
@@ -3033,6 +3165,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             closeMessagesView();
             return;
         }
+        if (this.settingsView != null) {
+            if (this.settingsView.handleBack()) {
+                return;
+            }
+            closeSettingsView();
+            return;
+        }
         if (this.moduleView != null) {
             closeModuleView();
             return;
@@ -3104,6 +3243,13 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 return;
             }
             closeMessagesView();
+            return;
+        }
+        if (this.settingsView != null) {
+            if (this.settingsView.handleBack()) {
+                return;
+            }
+            closeSettingsView();
             return;
         }
         if (this.moduleView != null) {
@@ -3208,6 +3354,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         if (this.messagesView != null) {
             this.messagesView.destroy();
             this.messagesView = null;
+        }
+        if (this.settingsView != null) {
+            this.settingsView = null;
         }
         if (this.profileView != null) {
             this.profileView.destroy();

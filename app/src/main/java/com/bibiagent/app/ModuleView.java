@@ -1,5 +1,9 @@
 package com.bibiagent.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -34,9 +38,18 @@ final class ModuleView extends FrameLayout {
     private final String[] filterLabels;
     private final int[] filterValues;
     private final LinearLayout filters;
+    private final FrameLayout filterHost;
+    private final ArrayList<TextView> filterChipViews = new ArrayList<>();
+    private View filterPill;
+    private ValueAnimator filterPillAnimator;
+    private ValueAnimator filterTextAnimator;
+    private final ArgbEvaluator filterArgb = new ArgbEvaluator();
     private final LinearLayout headerBar;
     private final View filterScrollView;
     private boolean hasMore;
+    private long favoritesFolderId = 0L;
+    private String favoritesFolderTitle = "";
+    private int loadGeneration = 0;
     private final String initialTitle;
     private long lastBarChange;
     private final RecyclerView list;
@@ -172,10 +185,30 @@ final class ModuleView extends FrameLayout {
         this.filters.setOrientation(0);
         this.filters.setGravity(16);
         this.filters.setPadding(0, 0, 0, NativeTheme.dp(context, 4.0f));
+        this.filterHost = new FrameLayout(context);
+        this.filterHost.addView(this.filters, new FrameLayout.LayoutParams(-2, -2));
+        this.filterHost.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                    positionFilterPill(false);
+                }
+            }
+        });
+        this.filters.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                    positionFilterPill(false);
+                }
+            }
+        });
         HorizontalScrollView filterScroll = new HorizontalScrollView(context);
         this.filterScrollView = filterScroll;
         filterScroll.setHorizontalScrollBarEnabled(false);
-        filterScroll.addView(this.filters, new FrameLayout.LayoutParams(-2, -2));
+        filterScroll.addView(this.filterHost, new FrameLayout.LayoutParams(-2, -2));
         linearLayout.addView(filterScroll, new LinearLayout.LayoutParams(-1, -2));
         buildFilters();
         this.list = new RecyclerView(context);
@@ -212,7 +245,7 @@ final class ModuleView extends FrameLayout {
         int titleInset = favoritesStyle ? TopBlur.insetTop(this) : headerHeight;
         int contentBottom = favoritesStyle
             ? NativeTheme.dp(context, 112.0f) + navigationBar()
-            : NativeTheme.dp(context, 108.0f);
+            : (isHistoryStyle() ? NativeTheme.dp(context, 28.0f) + navigationBar() : NativeTheme.dp(context, 108.0f));
         this.list.setPadding(historySide, titleInset, historySide, contentBottom);
         FrameLayout contentHost = new FrameLayout(context);
         contentHost.setBackgroundColor(NativeTheme.background(context));
@@ -300,7 +333,26 @@ final class ModuleView extends FrameLayout {
     }
 
     private void buildFilters() {
+        if (this.filterPillAnimator != null) {
+            this.filterPillAnimator.cancel();
+            this.filterPillAnimator = null;
+        }
+        if (this.filterTextAnimator != null) {
+            this.filterTextAnimator.cancel();
+            this.filterTextAnimator = null;
+        }
         this.filters.removeAllViews();
+        this.filterChipViews.clear();
+        if (this.filterPill != null && this.filterPill.getParent() == this.filterHost) {
+            this.filterHost.removeView(this.filterPill);
+        }
+        this.filterPill = null;
+        if (this.filterLabels.length == 0) {
+            return;
+        }
+        this.filterPill = new View(this.context);
+        this.filterPill.setBackground(NativeTheme.rounded(NativeTheme.tabPill(this.context), NativeTheme.dp(this.context, 10.0f)));
+        this.filterHost.addView(this.filterPill, 0, new FrameLayout.LayoutParams(0, 0));
         int i = 0;
         while (i < this.filterLabels.length) {
             final int index = i;
@@ -310,44 +362,192 @@ final class ModuleView extends FrameLayout {
             chip.setGravity(17);
             chip.setPadding(NativeTheme.dp(this.context, 14.0f), NativeTheme.dp(this.context, 6.0f), NativeTheme.dp(this.context, 14.0f), NativeTheme.dp(this.context, 6.0f));
             chip.setOnClickListener(new View.OnClickListener() {
-        final ModuleView f$0 = ModuleView.this; // from class: com.bibiagent.app.ModuleView$$ExternalSyntheticLambda2
-                @Override // android.view.View.OnClickListener
-                public final void onClick(View view) {
-                    this.f$0.lambda$buildFilters$2(index, view);
+                @Override
+                public void onClick(View view) {
+                    ModuleView.this.onFilterClicked(index, view);
                 }
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
             params.rightMargin = NativeTheme.dp(this.context, 8.0f);
             this.filters.addView(chip, params);
-            styleChip(chip, i == this.filterIndex);
+            this.filterChipViews.add(chip);
+            styleFilterChip(chip, i == this.filterIndex);
             i++;
         }
+        this.filterHost.post(new Runnable() {
+            @Override
+            public void run() {
+                positionFilterPill(false);
+            }
+        });
     }
 
-    /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$buildFilters$2(int index, View v) {
+    private void onFilterClicked(int index, View v) {
         if (this.filterIndex == index) {
             return;
         }
         Haptics.tap(v);
+        int previous = this.filterIndex;
         this.filterIndex = index;
+        animateFilterStyles(previous, index);
+        positionFilterPill(true);
         this.page = 1;
         this.cursor = "";
+        this.dynamicOffset = "";
         this.hasMore = true;
+        this.loading = false;
         this.adapter.setItems(new ArrayList());
-        buildFilters();
-        load(true);
+        this.load(true);
     }
 
-    private void styleChip(TextView chip, boolean active) {
+    private void styleFilterChip(TextView chip, boolean active) {
         chip.setTextColor(active ? NativeTheme.tabSelected(this.context) : NativeTheme.tabUnselected(this.context));
         chip.setTypeface(active ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
-        if (active) {
-            GradientDrawable bg = NativeTheme.rounded(NativeTheme.tabPill(this.context), NativeTheme.dp(this.context, 10.0f));
-            chip.setBackground(bg);
-        } else {
-            chip.setBackground(null);
+        chip.setBackground(null);
+    }
+
+    private int blendFilterColor(int from, int to, float t) {
+        Integer value = (Integer) this.filterArgb.evaluate(Math.max(0f, Math.min(1f, t)), from, to);
+        return value == null ? to : value;
+    }
+
+    private void animateFilterStyles(int previous, int next) {
+        if (this.filterChipViews.isEmpty()) return;
+        if (this.filterTextAnimator != null) {
+            this.filterTextAnimator.cancel();
+            this.filterTextAnimator = null;
         }
+        int count = this.filterChipViews.size();
+        final int[] from = new int[count];
+        final int[] to = new int[count];
+        for (int i = 0; i < count; i += 1) {
+            TextView chip = this.filterChipViews.get(i);
+            boolean active = i == next;
+            chip.setTypeface(active ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+            from[i] = chip.getCurrentTextColor();
+            to[i] = active ? NativeTheme.tabSelected(this.context) : NativeTheme.tabUnselected(this.context);
+        }
+        if (previous == next) {
+            for (int i = 0; i < count; i += 1) this.filterChipViews.get(i).setTextColor(to[i]);
+            return;
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(220L);
+        animator.setInterpolator(DrawerMotion.easeOut());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                for (int i = 0; i < count && i < filterChipViews.size(); i += 1) {
+                    filterChipViews.get(i).setTextColor(blendFilterColor(from[i], to[i], t));
+                }
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (filterTextAnimator == animation) filterTextAnimator = null;
+                if (cancelled) return;
+                for (int i = 0; i < count && i < filterChipViews.size(); i += 1) {
+                    filterChipViews.get(i).setTextColor(to[i]);
+                }
+            }
+        });
+        this.filterTextAnimator = animator;
+        animator.start();
+    }
+
+    private void positionFilterPill(boolean animate) {
+        if (this.filterHost == null || this.filterPill == null || this.filterIndex < 0
+            || this.filterIndex >= this.filterChipViews.size()) {
+            return;
+        }
+        final TextView chip = this.filterChipViews.get(this.filterIndex);
+        if (chip.getWidth() <= 0 || chip.getHeight() <= 0) {
+            if (animate) {
+                this.filterHost.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        positionFilterPill(false);
+                    }
+                });
+            }
+            return;
+        }
+        int targetW = chip.getWidth();
+        int targetH = chip.getHeight();
+        float targetX = this.filters.getLeft() + chip.getLeft();
+        int targetY = this.filters.getTop() + chip.getTop();
+        if (this.filterPillAnimator != null) {
+            this.filterPillAnimator.cancel();
+            this.filterPillAnimator = null;
+        }
+        FrameLayout.LayoutParams lp = this.filterPill.getLayoutParams() instanceof FrameLayout.LayoutParams
+            ? (FrameLayout.LayoutParams) this.filterPill.getLayoutParams()
+            : new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.START);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = 0;
+        float fromX = this.filterPill.getTranslationX();
+        int fromW = lp.width;
+        int fromH = lp.height;
+        int fromY = lp.topMargin;
+        if (!animate || fromW <= 0 || fromH <= 0) {
+            if (lp.width != targetW || lp.height != targetH || lp.topMargin != targetY) {
+                lp.width = targetW;
+                lp.height = targetH;
+                lp.topMargin = targetY;
+                this.filterPill.setLayoutParams(lp);
+            }
+            this.filterPill.setTranslationX(targetX);
+            return;
+        }
+        final FrameLayout.LayoutParams params = lp;
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(250L);
+        animator.setInterpolator(DrawerMotion.easeOut());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                params.width = Math.round(fromW + (targetW - fromW) * t);
+                params.height = Math.round(fromH + (targetH - fromH) * t);
+                params.topMargin = Math.round(fromY + (targetY - fromY) * t);
+                params.gravity = Gravity.TOP | Gravity.START;
+                params.leftMargin = 0;
+                filterPill.setLayoutParams(params);
+                filterPill.setTranslationX(fromX + (targetX - fromX) * t);
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (filterPillAnimator == animation) filterPillAnimator = null;
+                if (cancelled || filterPill == null) return;
+                params.width = targetW;
+                params.height = targetH;
+                params.topMargin = targetY;
+                params.gravity = Gravity.TOP | Gravity.START;
+                params.leftMargin = 0;
+                filterPill.setLayoutParams(params);
+                filterPill.setTranslationX(targetX);
+            }
+        });
+        this.filterPillAnimator = animator;
+        animator.start();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -382,12 +582,14 @@ final class ModuleView extends FrameLayout {
             str = this.filterIndex == 2 ? "like" : "reply";
         }
         final String messageFilter = str;
+        final long requestFavFolder = this.favoritesFolderId;
+        final int requestGeneration = ++this.loadGeneration;
         this.pool.execute(new Runnable() {
         final ModuleView f$0 = ModuleView.this; // from class: com.bibiagent.app.ModuleView$$ExternalSyntheticLambda3
             @Override // java.lang.Runnable
             public final void run() {
                 try {
-                    this.f$0.lambda$load$4(requestPage, seasonType, requestCursor, requestDynamicOffset, messageFilter, reset);
+                    this.f$0.lambda$load$4(requestPage, seasonType, requestCursor, requestDynamicOffset, messageFilter, requestFavFolder, reset, requestGeneration);
                 } catch (Exception ignored) {
                 }
             }
@@ -395,7 +597,7 @@ final class ModuleView extends FrameLayout {
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public /* synthetic */ void lambda$load$4(int requestPage, int seasonType, String requestCursor, String requestDynamicOffset, String messageFilter, final boolean reset) throws Exception {
+    public /* synthetic */ void lambda$load$4(int requestPage, int seasonType, String requestCursor, String requestDynamicOffset, String messageFilter, long requestFavFolder, final boolean reset, final int requestGeneration) throws Exception {
         final JSONObject value;
         switch (this.type) {
             case HOT:
@@ -412,7 +614,7 @@ final class ModuleView extends FrameLayout {
                 value = this.extras.zone(seasonType, requestPage);
                 break;
             case FAVORITES:
-                value = this.extras.favorites(requestPage);
+                value = this.extras.favorites(requestFavFolder, requestPage);
                 break;
             case HISTORY:
                 value = this.extras.history(requestPage, requestCursor);
@@ -440,6 +642,9 @@ final class ModuleView extends FrameLayout {
         final ModuleView f$0 = ModuleView.this; // from class: com.bibiagent.app.ModuleView$$ExternalSyntheticLambda1
             @Override // java.lang.Runnable
             public final void run() {
+                if (requestGeneration != loadGeneration) {
+                    return;
+                }
                 this.f$0.lambda$load$3(value, reset);
             }
         });
@@ -467,6 +672,16 @@ final class ModuleView extends FrameLayout {
                 return;
             }
             return;
+        }
+        if (this.type == Type.FAVORITES) {
+            long resolvedFolder = value.optLong("folderId", this.favoritesFolderId);
+            if (resolvedFolder > 0) {
+                this.favoritesFolderId = resolvedFolder;
+            }
+            String resolvedTitle = value.optString("folderTitle", "");
+            if (resolvedTitle != null && !resolvedTitle.isEmpty()) {
+                this.favoritesFolderTitle = resolvedTitle;
+            }
         }
         ArrayList<ModuleItem> rows = new ArrayList<>();
         if (this.type == Type.SEASON) {
@@ -539,15 +754,70 @@ final class ModuleView extends FrameLayout {
     }
 
     void destroy() {
+        if (this.filterPillAnimator != null) {
+            this.filterPillAnimator.cancel();
+            this.filterPillAnimator = null;
+        }
+        if (this.filterTextAnimator != null) {
+            this.filterTextAnimator.cancel();
+            this.filterTextAnimator = null;
+        }
+        this.loadGeneration += 1;
         this.pool.shutdownNow();
         this.main.removeCallbacksAndMessages(null);
     }
 
     void reload() {
+        this.loading = false;
         this.adapter.setItems(new ArrayList());
         this.page = 1;
         this.cursor = "";
+        this.dynamicOffset = "";
         this.hasMore = true;
         load(true);
+    }
+
+    boolean isFullscreenPage() {
+        return this.type == Type.HISTORY || this.type == Type.WATCH_LATER;
+    }
+
+    boolean isFavorites() {
+        return this.type == Type.FAVORITES;
+    }
+
+    long currentFavoriteFolderId() {
+        return this.favoritesFolderId;
+    }
+
+    String currentFavoriteFolderTitle() {
+        return this.favoritesFolderTitle;
+    }
+
+    void selectFavoriteFolder(long folderId, String title) {
+        if (folderId <= 0) {
+            return;
+        }
+        if (this.favoritesFolderId == folderId && this.adapter.itemCount() > 0) {
+            return;
+        }
+        this.favoritesFolderId = folderId;
+        this.favoritesFolderTitle = title == null ? "" : title;
+        this.loading = false;
+        this.page = 1;
+        this.cursor = "";
+        this.dynamicOffset = "";
+        this.hasMore = true;
+        this.adapter.setItems(new ArrayList());
+        if (this.status != null) {
+            this.status.setText("正在加载…");
+            this.status.setVisibility(0);
+        }
+        if (this.list != null) {
+            this.list.animate().cancel();
+            this.list.setAlpha(0.35f);
+            this.list.animate().alpha(1f).setDuration(220L)
+                .setInterpolator(DrawerMotion.easeOut()).start();
+        }
+        this.load(true);
     }
 }

@@ -30,6 +30,7 @@ import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.GestureDetector;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.VelocityTracker;
@@ -100,10 +101,10 @@ final class CommentsPanelView extends FrameLayout {
     private FrostedBackdropView headerBlur;
     private final TextView hot;
     private final TextView latest;
-    private final Drawable[] sortPillBg = new Drawable[2];
-    private final boolean[] sortPillOn = new boolean[2];
     private final int[] sortTextColor = new int[2];
     private final ValueAnimator[] sortColorAnimators = new ValueAnimator[2];
+    private View sortPill;
+    private int sortPillIndex = -1;
     private final RecyclerView list;
     private boolean loading;
     private final Handler main;
@@ -132,7 +133,7 @@ final class CommentsPanelView extends FrameLayout {
         }
     };
     private int sort;
-    private final LinearLayout sortDock;
+    private final FrameLayout sortDock;
     private final TextView status;
     private long swipeLastAt;
     private float swipeLastX;
@@ -207,10 +208,7 @@ final class CommentsPanelView extends FrameLayout {
         headingParams.topMargin = NativeTheme.dp(context, 10.0f);
         heading.setGravity(16);
         addView(heading, headingParams);
-        this.sortDock = new LinearLayout(context);
-        this.sortDock.setOrientation(0);
-        this.sortDock.setGravity(17);
-        this.sortDock.setPadding(NativeTheme.dp(context, 5.0f), 0, NativeTheme.dp(context, 5.0f), 0);
+        this.sortDock = new FrameLayout(context);
         this.sortDock.setBackground(null);
         this.sortDock.setElevation(0.0f);
         FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(NativeTheme.dp(context, 105.0f), NativeTheme.dp(context, 36.0f));
@@ -218,6 +216,13 @@ final class CommentsPanelView extends FrameLayout {
         dockParams.topMargin = NativeTheme.dp(context, 10.0f);
         dockParams.rightMargin = NativeTheme.dp(context, 14.0f);
         addView(this.sortDock, dockParams);
+        LinearLayout sortRow = new LinearLayout(context);
+        sortRow.setOrientation(0);
+        sortRow.setGravity(17);
+        sortRow.setPadding(NativeTheme.dp(context, 5.0f), 0, NativeTheme.dp(context, 5.0f), 0);
+        this.sortPill = new View(context);
+        this.sortPill.setBackground(NativeTheme.rounded(NativeTheme.tabPill(context), NativeTheme.dp(context, 10.0f)));
+        this.sortDock.addView(this.sortPill, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.START));
         this.latest = new TextView(context);
         this.hot = new TextView(context);
         TextView[] textViewArr = {this.latest, this.hot};
@@ -229,7 +234,17 @@ final class CommentsPanelView extends FrameLayout {
             button.setLetterSpacing(0.01f);
             button.setGravity(17);
             button.setClickable(true);
-            this.sortDock.addView(button, new LinearLayout.LayoutParams(NativeTheme.dp(context, 46.0f), NativeTheme.dp(context, 30.0f)));
+            button.setBackground(null);
+            button.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                           int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                    if ((right - left) != (oldRight - oldLeft) || left != oldLeft || top != oldTop) {
+                        positionSortPill(false);
+                    }
+                }
+            });
+            sortRow.addView(button, new LinearLayout.LayoutParams(NativeTheme.dp(context, 46.0f), NativeTheme.dp(context, 30.0f)));
             i++;
             headingParams = headingParams2;
             dockParams = dockParams;
@@ -240,6 +255,22 @@ final class CommentsPanelView extends FrameLayout {
         LinearLayout.LayoutParams latestParams = (LinearLayout.LayoutParams) this.latest.getLayoutParams();
         latestParams.rightMargin = NativeTheme.dp(context, 3.0f);
         this.latest.setLayoutParams(latestParams);
+        this.sortDock.addView(sortRow, new FrameLayout.LayoutParams(-1, -1));
+        sortRow.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                    positionSortPill(false);
+                }
+            }
+        });
+        this.sortDock.post(new Runnable() {
+            @Override
+            public void run() {
+                positionSortPill(false);
+            }
+        });
         this.latest.setOnClickListener(new View.OnClickListener() {
         final CommentsPanelView f$0 = CommentsPanelView.this; // from class: com.bibiagent.app.CommentsPanelView$$ExternalSyntheticLambda1
             @Override // android.view.View.OnClickListener
@@ -441,24 +472,49 @@ final class CommentsPanelView extends FrameLayout {
                 animator.start();
             }
             this.sortTextColor[i] = fg;
-            GradientDrawable targetBg = NativeTheme.rounded(on ? NativeTheme.tabPill(context) : 0,
-                NativeTheme.dp(context, 10.0f));
-            if (this.sortPillBg[i] == null) {
-                button.setBackground(targetBg);
-                this.sortPillOn[i] = on;
-            } else if (this.sortPillOn[i] != on) {
-                Drawable from = this.sortPillBg[i];
-                TransitionDrawable transition = new TransitionDrawable(new Drawable[]{from, targetBg});
-                transition.setCrossFadeEnabled(true);
-                button.setBackground(transition);
-                transition.startTransition(220);
-                this.sortPillOn[i] = on;
-            } else {
-                button.setBackground(targetBg);
-            }
-            this.sortPillBg[i] = targetBg;
             i++;
         }
+        boolean changed = this.sortPillIndex >= 0 && this.sortPillIndex != this.sort;
+        positionSortPill(changed);
+    }
+
+    private void positionSortPill(boolean animate) {
+        if (this.sortDock == null || this.sortPill == null) return;
+        TextView button = this.sort == 0 ? this.latest : this.hot;
+        if (button == null || button.getWidth() <= 0) {
+            this.sortDock.post(new Runnable() {
+                @Override
+                public void run() {
+                    positionSortPill(false);
+                }
+            });
+            return;
+        }
+        float targetX = button.getLeft();
+        float targetY = button.getTop();
+        FrameLayout.LayoutParams lp = this.sortPill.getLayoutParams() instanceof FrameLayout.LayoutParams
+            ? (FrameLayout.LayoutParams) this.sortPill.getLayoutParams()
+            : new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.START);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = 0;
+        int targetLpW = button.getWidth();
+        int targetLpH = button.getHeight();
+        int targetLpTop = Math.round(targetY);
+        if (lp.width != targetLpW || lp.height != targetLpH || lp.topMargin != targetLpTop) {
+            lp.width = targetLpW;
+            lp.height = targetLpH;
+            lp.topMargin = targetLpTop;
+            this.sortPill.setLayoutParams(lp);
+        }
+        boolean changed = this.sortPillIndex != this.sort;
+        this.sortPill.animate().cancel();
+        if (animate && changed && this.sortPillIndex >= 0) {
+            this.sortPill.animate().translationX(targetX)
+                .setDuration(260L).setInterpolator(DrawerMotion.easeOut()).start();
+        } else {
+            this.sortPill.setTranslationX(targetX);
+        }
+        this.sortPillIndex = this.sort;
     }
 
     /* JADX INFO: Access modifiers changed from: private */

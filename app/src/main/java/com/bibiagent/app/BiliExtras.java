@@ -137,14 +137,18 @@ final class BiliExtras {
     }
 
     JSONObject favorites(int page) {
+        return favorites(0L, page);
+    }
+
+    JSONObject favorites(long folderId, int page) {
         if (!cookies.loggedIn()) return needLogin("登录后查看收藏");
         JSONObject out = new JSONObject();
         try {
-            long folderId = defaultFolderId();
+            long selectedId = folderId > 0 ? folderId : defaultFolderId();
             JSONArray items = new JSONArray();
             int pn = Math.max(1, page);
-            if (folderId > 0) {
-                JSONObject json = fetch("https://api.bilibili.com/x/v3/fav/resource/list?media_id=" + folderId
+            if (selectedId > 0) {
+                JSONObject json = fetch("https://api.bilibili.com/x/v3/fav/resource/list?media_id=" + selectedId
                     + "&pn=" + pn + "&ps=20&platform=web");
                 JSONObject data = json.optJSONObject("data");
                 JSONArray medias = data == null ? null : data.optJSONArray("medias");
@@ -154,9 +158,13 @@ final class BiliExtras {
                         if (media != null) items.put(mediaVideo(media));
                     }
                 }
+                out.put("folderId", selectedId);
+                out.put("folderTitle", data == null ? "" : data.optString("title", ""));
                 out.put("count", data == null ? items.length() : data.optInt("info", items.length()));
-                out.put("hasMore", medias != null && medias.length() >= 20);
+                out.put("hasMore", medias != null && (data == null ? medias.length() >= 20 : data.optBoolean("has_more", medias.length() >= 20)));
             } else {
+                out.put("folderId", 0);
+                out.put("folderTitle", "");
                 out.put("count", 0);
                 out.put("hasMore", false);
             }
@@ -166,6 +174,40 @@ final class BiliExtras {
             out.put("page", pn);
             out.put("title", "收藏夹");
             if (items.length() == 0) out.put("note", "收藏夹为空");
+        } catch (Throwable error) {
+            out = error(error);
+        }
+        return out;
+    }
+
+    JSONObject favoriteFolderList() {
+        if (!cookies.loggedIn()) return needLogin("登录后查看收藏夹");
+        JSONObject out = new JSONObject();
+        try {
+            long mid = accountMid();
+            if (mid <= 0) return needLogin("登录后查看收藏夹");
+            JSONObject json = fetch("https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid="
+                + mid + "&type=2");
+            int code = json.optInt("code", -1);
+            if (code != 0) return apiFailure(code, json.optString("message", "收藏夹加载失败"));
+            JSONObject data = json.optJSONObject("data");
+            JSONArray list = data == null ? null : data.optJSONArray("list");
+            JSONArray folders = new JSONArray();
+            if (list != null) {
+                for (int i = 0; i < list.length(); i += 1) {
+                    JSONObject folder = list.optJSONObject(i);
+                    if (folder == null) continue;
+                    long id = folder.optLong("id", 0L);
+                    if (id <= 0) continue;
+                    JSONObject item = new JSONObject();
+                    item.put("id", id);
+                    item.put("title", folder.optString("title", "收藏夹"));
+                    item.put("count", folder.optInt("media_count", 0));
+                    folders.put(item);
+                }
+            }
+            out.put("ok", true);
+            out.put("folders", folders);
         } catch (Throwable error) {
             out = error(error);
         }
