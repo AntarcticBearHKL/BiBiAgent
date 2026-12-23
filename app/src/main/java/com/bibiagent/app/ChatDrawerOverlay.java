@@ -299,6 +299,14 @@ class ChatDrawerOverlay extends FrameLayout {
     private JSONObject dbMeta = null;
     private boolean pollInFlight;
     private boolean pollHasResult;
+    private boolean restoringOpenState;
+    private boolean suppressChatAutoScroll;
+    private int restoredChatScrollY;
+    private long restoreViewportUntilMs;
+    private int restoreHistoryPos = RecyclerView.NO_POSITION;
+    private int restoreHistoryOffset;
+    private int restoreFavoritesPos = RecyclerView.NO_POSITION;
+    private int restoreFavoritesOffset;
     private boolean killed;
     private final Runnable pollRunnable = new Runnable() {
         @Override
@@ -1307,6 +1315,7 @@ class ChatDrawerOverlay extends FrameLayout {
         dbMeta = null;
         dbMetaSig = "";
         pollHasResult = false;
+        suppressChatAutoScroll = false;
         resetChatPanelForOpen();
         chatSub.setText("直接输入消息开始新对话");
         if (chatStack != null && chatStack.getChildCount() > 0 && chatStack.getChildAt(0) instanceof TextView) {
@@ -2474,11 +2483,18 @@ class ChatDrawerOverlay extends FrameLayout {
     static final class OpenState {
         int mode = MODE_COLLAPSED;
         String chatId = "";
+        int chatScrollY = 0;
         String videoBvid = "";
         String videoTitle = "";
         String videoCover = "";
         int videoTab = VideoAiPanel.TAB_OVERVIEW;
+        boolean videoShowConversation = false;
+        int videoConvTab = 0;
         int historyCategory = HISTORY_CATEGORY_NEW;
+        int historyFirstPos = RecyclerView.NO_POSITION;
+        int historyFirstOffset = 0;
+        int favoritesFirstPos = RecyclerView.NO_POSITION;
+        int favoritesFirstOffset = 0;
     }
 
     OpenState captureOpenState() {
@@ -2487,15 +2503,41 @@ class ChatDrawerOverlay extends FrameLayout {
         state.mode = mode;
         if (mode == MODE_CHAT) {
             state.chatId = dbChatId == null || dbChatId.isEmpty() ? desiredChatId : dbChatId;
+            if (chatScroll != null) state.chatScrollY = Math.max(0, chatScroll.getScrollY());
         } else if (mode == MODE_VIDEO && videoPanel != null) {
             state.videoBvid = videoPanel.boundBvid();
             state.videoTitle = videoPanel.boundTitle();
             state.videoCover = videoPanel.boundCover();
             state.videoTab = videoPanel.selectedTab();
+            state.videoShowConversation = videoPanel.showingConversation();
+            state.videoConvTab = videoPanel.conversationTab();
         } else if (mode == MODE_HISTORY) {
             state.historyCategory = historyCategory;
+            captureRecyclerPosition(historyList, state, true);
+        } else if (mode == MODE_FAVORITES) {
+            captureRecyclerPosition(favoritesList, state, false);
         }
         return state;
+    }
+
+    private void captureRecyclerPosition(RecyclerView list, OpenState state, boolean history) {
+        if (list == null) return;
+        RecyclerView.LayoutManager manager = list.getLayoutManager();
+        if (!(manager instanceof LinearLayoutManager)) return;
+        LinearLayoutManager lm = (LinearLayoutManager) manager;
+        int pos = lm.findFirstVisibleItemPosition();
+        int offset = 0;
+        if (pos != RecyclerView.NO_POSITION) {
+            View first = lm.findViewByPosition(pos);
+            if (first != null) offset = first.getTop() - list.getPaddingTop();
+        }
+        if (history) {
+            state.historyFirstPos = pos;
+            state.historyFirstOffset = offset;
+        } else {
+            state.favoritesFirstPos = pos;
+            state.favoritesFirstOffset = offset;
+        }
     }
 
     void restoreOpenState(OpenState state) {
@@ -2520,6 +2562,138 @@ class ChatDrawerOverlay extends FrameLayout {
             setMode(MODE_HISTORY, true);
             refreshHistory(false);
         }
+    }
+
+    /**
+     * Instantly restore the drawer that was open before a video started, reusing
+     * its existing panels and scroll positions without flashing the home peek or
+     * re-fetching chat/history payloads.
+     */
+    void restoreOpenStateImmediate(OpenState state) {
+        if (state == null || killed) return;
+        if (state.mode == MODE_CHAT) {
+            restoreChatInPlace(state);
+        } else if (state.mode == MODE_VIDEO) {
+            restoreVideoInPlace(state);
+        } else if (state.mode == MODE_HISTORY) {
+            restoreHistoryInPlace(state);
+        } else if (state.mode == MODE_FAVORITES) {
+            restoreFavoritesInPlace(state);
+        } else if (state.mode == MODE_ASK) {
+            setModeRestoring(MODE_ASK);
+        }
+    }
+
+    private void setModeRestoring(int nextMode) {
+        restoringOpenState = true;
+        try {
+            setMode(nextMode, false);
+        } finally {
+            restoringOpenState = false;
+        }
+    }
+
+    private void restoreChatInPlace(OpenState state) {
+        String chatId = state.chatId == null ? "" : state.chatId;
+        if (chatId.isEmpty() || !chatId.equals(dbChatId) || chatStack == null || chatStack.getChildCount() == 0) {
+            if (!chatId.isEmpty()) openChat(chatId);
+            return;
+        }
+        AgentEngine eng = engine == null ? lazyEngine() : engine;
+        if (eng != null) eng.restoreCurrentChat(chatId);
+        desiredChatId = chatId;
+        pendingNewChatId = "";
+        pollInFlight = false;
+        suppressChatAutoScroll = true;
+        restoredChatScrollY = Math.max(0, state.chatScrollY);
+        restoreViewportUntilMs = System.currentTimeMillis() + 900L;
+        setModeRestoring(MODE_CHAT);
+        if (chatScroll != null) {
+            chatScroll.scrollTo(0, restoredChatScrollY);
+            chatScroll.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!killed && mode == MODE_CHAT
+                        && System.currentTimeMillis() <= restoreViewportUntilMs) {
+                        chatScroll.scrollTo(0, restoredChatScrollY);
+                    }
+                }
+            });
+        }
+    }
+
+    private void restoreVideoInPlace(OpenState state) {
+        String bvid = state.videoBvid == null ? "" : state.videoBvid.trim();
+        if (bvid.isEmpty() || videoPanel == null) return;
+        if (bvid.equals(videoPanel.boundBvid())) {
+            videoPanel.resumeAfterPlayer(state.videoTab, state.videoShowConversation, state.videoConvTab);
+        } else {
+            videoPanel.bind(bvid, state.videoTitle, state.videoCover, state.videoTab);
+            videoPanel.resumeAfterPlayer(state.videoTab, state.videoShowConversation, state.videoConvTab);
+        }
+        setModeRestoring(MODE_VIDEO);
+    }
+
+    private void restoreHistoryInPlace(OpenState state) {
+        setModeRestoring(MODE_HISTORY);
+        if (state.historyCategory != historyCategory) {
+            selectHistoryCategory(state.historyCategory);
+            return;
+        }
+        if (historyCategory != HISTORY_CATEGORY_NEW && historyChats.isEmpty()) {
+            refreshHistory(false);
+        }
+        restoreHistoryPos = state.historyFirstPos;
+        restoreHistoryOffset = state.historyFirstOffset;
+        restoreViewportUntilMs = System.currentTimeMillis() + 900L;
+        restoreRecyclerPosition(historyList, state.historyFirstPos, state.historyFirstOffset);
+    }
+
+    private void restoreFavoritesInPlace(OpenState state) {
+        setModeRestoring(MODE_FAVORITES);
+        restoreFavoritesPos = state.favoritesFirstPos;
+        restoreFavoritesOffset = state.favoritesFirstOffset;
+        restoreViewportUntilMs = System.currentTimeMillis() + 900L;
+        restoreRecyclerPosition(favoritesList, state.favoritesFirstPos, state.favoritesFirstOffset);
+    }
+
+    private void restoreRecyclerPosition(final RecyclerView list, final int pos, final int offset) {
+        if (list == null || pos == RecyclerView.NO_POSITION) return;
+        RecyclerView.LayoutManager manager = list.getLayoutManager();
+        if (!(manager instanceof LinearLayoutManager)) return;
+        final LinearLayoutManager lm = (LinearLayoutManager) manager;
+        Runnable apply = new Runnable() {
+            @Override
+            public void run() {
+                if (killed) return;
+                if (list.getAdapter() != null && pos >= list.getAdapter().getItemCount()) return;
+                lm.scrollToPositionWithOffset(pos, offset);
+            }
+        };
+        if (list.getAdapter() != null && pos < list.getAdapter().getItemCount()) {
+            lm.scrollToPositionWithOffset(pos, offset);
+        }
+        list.post(apply);
+    }
+
+    /** Re-apply the restored viewport after a rotation/size change settles (e.g. closing a landscape player). */
+    private void reapplyRestoredViewport() {
+        if (killed || System.currentTimeMillis() > restoreViewportUntilMs) return;
+        if (mode == MODE_CHAT && chatScroll != null) {
+            chatScroll.scrollTo(0, restoredChatScrollY);
+        } else if (mode == MODE_HISTORY) {
+            restoreRecyclerPositionNow(historyList, restoreHistoryPos, restoreHistoryOffset);
+        } else if (mode == MODE_FAVORITES) {
+            restoreRecyclerPositionNow(favoritesList, restoreFavoritesPos, restoreFavoritesOffset);
+        }
+    }
+
+    private void restoreRecyclerPositionNow(RecyclerView list, int pos, int offset) {
+        if (list == null || pos == RecyclerView.NO_POSITION) return;
+        RecyclerView.LayoutManager manager = list.getLayoutManager();
+        if (!(manager instanceof LinearLayoutManager)) return;
+        if (list.getAdapter() == null || pos >= list.getAdapter().getItemCount()) return;
+        ((LinearLayoutManager) manager).scrollToPositionWithOffset(pos, offset);
     }
 
     void openVideo(String bvid, String title) {
@@ -2884,6 +3058,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void resetChatPanelForOpen() {
         chatRenderPending = false;
+        suppressChatAutoScroll = false;
         chatRowViews.clear();
         chatRowSignatures.clear();
         chatExpanded.clear();
@@ -3119,13 +3294,14 @@ class ChatDrawerOverlay extends FrameLayout {
         if (nextMode == MODE_HISTORY) {
             ensureHistoryContentVisibleForMode();
             main.removeCallbacks(historyRefreshRunnable);
-            refreshHistory(false);
+            historyRefreshPosted = false;
+            if (!restoringOpenState) refreshHistory(false);
         }
         if (nextMode == MODE_FAVORITES) {
-            prepareFavoritesOpen(false);
+            if (!restoringOpenState) prepareFavoritesOpen(false);
         }
         if (nextMode == MODE_CHAT) {
-            if (resetChatPanel) resetChatPanelForOpen();
+            if (resetChatPanel && !restoringOpenState) resetChatPanelForOpen();
             main.removeCallbacks(pollRunnable);
             schedulePoll(0L);
         } else {
@@ -3189,6 +3365,14 @@ class ChatDrawerOverlay extends FrameLayout {
             else if (mode == MODE_CHAT) applySheetHeight(chatHeight());
             else if (mode == MODE_ASK) applySheetHeight(askHeight());
             else if (mode == MODE_VIDEO) applySheetHeight(videoHeight());
+        }
+        if (System.currentTimeMillis() <= restoreViewportUntilMs) {
+            post(new Runnable() {
+                @Override
+                public void run() {
+                    reapplyRestoredViewport();
+                }
+            });
         }
     }
 
@@ -3461,6 +3645,19 @@ class ChatDrawerOverlay extends FrameLayout {
                                 scheduleHistoryRefresh();
                                 return;
                             }
+                            int savedPos = RecyclerView.NO_POSITION;
+                            int savedOffset = 0;
+                            if (historyList != null && historyCategory != HISTORY_CATEGORY_NEW
+                                && historyList.getLayoutManager() instanceof LinearLayoutManager) {
+                                LinearLayoutManager hlm = (LinearLayoutManager) historyList.getLayoutManager();
+                                savedPos = hlm.findFirstVisibleItemPosition();
+                                if (savedPos != RecyclerView.NO_POSITION) {
+                                    View first = hlm.findViewByPosition(savedPos);
+                                    if (first != null) savedOffset = first.getTop() - historyList.getPaddingTop();
+                                }
+                            }
+                            final int keepPos = savedPos;
+                            final int keepOffset = savedOffset;
                             Runnable apply = new Runnable() {
                                 @Override
                                 public void run() {
@@ -3476,6 +3673,9 @@ class ChatDrawerOverlay extends FrameLayout {
                                         historyHasMore = rows.size() >= HISTORY_PAGE_SIZE && rows.size() < totalCount;
                                         historyLoadQueued = false;
                                         if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+                                        if (keepPos != RecyclerView.NO_POSITION) {
+                                            restoreRecyclerPosition(historyList, keepPos, keepOffset);
+                                        }
                                         if (historyList != null && historyCategory != HISTORY_CATEGORY_NEW) {
                                             historyList.setVisibility(VISIBLE);
                                             historyList.animate().cancel();
@@ -4162,6 +4362,7 @@ class ChatDrawerOverlay extends FrameLayout {
             return;
         }
         engine.selectChat(chatId);
+        suppressChatAutoScroll = false;
         pendingNewChatId = "";
         desiredChatId = chatId;
         dbChatId = "";
@@ -4327,6 +4528,7 @@ class ChatDrawerOverlay extends FrameLayout {
             }
         }
         updatePhaseUi();
+        suppressChatAutoScroll = false;
         long delay = changed || (meta != null && meta.optInt("busy", 0) != 0) ? 160L : 320L;
         schedulePoll(delay);
     }
@@ -4452,10 +4654,13 @@ class ChatDrawerOverlay extends FrameLayout {
         updateChatHeader();
         chatPending.setVisibility(GONE);
         if (changed) {
+            final int restoreY = suppressChatAutoScroll ? restoredChatScrollY : -1;
             chatScroll.post(new Runnable() {
                 @Override
                 public void run() {
-                    chatScroll.fullScroll(View.FOCUS_DOWN);
+                    if (killed || mode != MODE_CHAT) return;
+                    if (restoreY >= 0) chatScroll.scrollTo(0, restoreY);
+                    else chatScroll.fullScroll(View.FOCUS_DOWN);
                 }
             });
         }

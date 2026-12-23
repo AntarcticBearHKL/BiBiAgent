@@ -592,6 +592,25 @@ final class AgentEngine {
         notifyChatsChanged();
     }
 
+    /** Restore the selected chat after returning from a video opened inside the AI drawer. */
+    void restoreCurrentChat(String id) {
+        if (id == null || id.isEmpty()) return;
+        AgentModels.Chat chosen = store.getMeta(id);
+        if (chosen == null) return;
+        boolean changed;
+        synchronized (lock) {
+            changed = current != chosen;
+            current = chosen;
+            store.setCurrent(id);
+            if (chosen.detailsLoaded) prepareLoadedChat(chosen);
+            else loadChatDetailsAsync(chosen);
+        }
+        if (changed) {
+            notifyChanged();
+            notifyChatsChanged();
+        }
+    }
+
     void selectChat(String id) {
         if (id == null || id.isEmpty()) return;
         synchronized (lock) {

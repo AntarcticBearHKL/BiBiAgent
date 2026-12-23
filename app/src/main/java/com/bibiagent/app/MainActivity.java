@@ -1085,18 +1085,15 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     private void restoreDrawerAfterPlayer(final boolean allowHandback) {
         if (this.tabBar == null) return;
-        if (allowHandback) this.tabBar.setHost(this.homeDrawerHost);
-        if (!allowHandback || this.pendingDrawerRestore == null) return;
+        if (!allowHandback) {
+            this.pendingDrawerRestore = null;
+            return;
+        }
+        this.tabBar.setHost(this.homeDrawerHost);
+        if (this.pendingDrawerRestore == null) return;
         final ChatDrawerOverlay.OpenState restore = this.pendingDrawerRestore;
         this.pendingDrawerRestore = null;
-        this.tabBar.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (isFinishing() || isDestroyed()) return;
-                if (MainActivity.this.overlay != null || MainActivity.this.tabBar == null) return;
-                MainActivity.this.tabBar.restoreOpenState(restore);
-            }
-        }, 280L);
+        this.tabBar.restoreOpenStateImmediate(restore);
     }
 
     @Override // com.bibiagent.app.FeedView.Host

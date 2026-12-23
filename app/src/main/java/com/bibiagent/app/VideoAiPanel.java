@@ -1003,6 +1003,32 @@ final class VideoAiPanel extends LinearLayout {
         return tab;
     }
 
+    boolean showingConversation() {
+        return showConversation;
+    }
+
+    int conversationTab() {
+        return convTab;
+    }
+
+    /** Resume the same bound video panel after returning from the player, keeping tab and scroll state. */
+    void resumeAfterPlayer(int forcedTab, boolean showConv, int convTabIndex) {
+        if (bvid == null || bvid.isEmpty() || killed) return;
+        bound = true;
+        if (forcedTab >= TAB_OVERVIEW && forcedTab <= TAB_ASK) tab = forcedTab;
+        if (convTabIndex >= 0 && convTabIndex <= 2) convTab = convTabIndex;
+        showConversation = showConv;
+        styleTabs();
+        styleConvTabs();
+        styleConversationToggle();
+        applyTabVisibility();
+        applyBodyVisibility();
+        if (showConversation) renderConversationTab(false);
+        postRestoreScroll();
+        schedulePoll(0);
+        scheduleTimelineHighlight();
+    }
+
     String boundBvid() {
         return bvid == null ? "" : bvid;
     }
