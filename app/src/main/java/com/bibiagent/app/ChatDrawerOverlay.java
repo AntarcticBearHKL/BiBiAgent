@@ -80,6 +80,10 @@ class ChatDrawerOverlay extends FrameLayout {
         void openFavoriteFolder(long folderId, String title);
     }
 
+    interface PromptContext {
+        String pageKey();
+    }
+
     interface Host {
         void onDrawerModeChanged(int mode);
         default void onDrawerClosed() {}
@@ -147,17 +151,32 @@ class ChatDrawerOverlay extends FrameLayout {
     private static final int HISTORY_PAGE_SIZE = 20;
     private static final int HISTORY_CATEGORY_CHAT = 0;
     private static final int HISTORY_CATEGORY_VIDEO = 1;
+    private static final int HISTORY_CATEGORY_NEW = 2;
     private RecyclerView historyList;
     private HistoryAdapter historyAdapter;
     private final List<AgentModels.Chat> historyChats = new ArrayList<>();
     private int historyCategory = HISTORY_CATEGORY_CHAT;
     private boolean historyCategoryLoading;
     private TextView historyTabVideo;
+    private TextView historyTabNew;
     private TextView historyTabChat;
     private FrameLayout historyTabWrap;
     private View historyTabIndicator;
     private int historyIndicatorIndex = 0;
     private ValueAnimator historyTabAnimator;
+    private FrameLayout historyNewWrap;
+    private LinearLayout historyNewCard;
+    private GradientDrawable historyNewCardBg;
+    private TextView historyNewTitle;
+    private TextView historyNewSub;
+    private LinearLayout historyNewInputWrap;
+    private EditText historyNewInput;
+    private TextView historyNewSend;
+    private TextView historyNewPresetLabel;
+    private LinearLayout historyNewPresetsHost;
+    private String[] historyNewPrompts = new String[0];
+    private String historyNewHintText = "输入你想问的问题…";
+    private PromptContext promptContext;
     private int historyNextOffset;
     private boolean historyHasMore;
     private boolean historyLoading;
@@ -177,7 +196,7 @@ class ChatDrawerOverlay extends FrameLayout {
         @Override
         public void run() {
             historyRefreshPosted = false;
-            if (mode == MODE_HISTORY) refreshHistory(false);
+            if (mode == MODE_HISTORY && historyCategory != HISTORY_CATEGORY_NEW) refreshHistory(false);
         }
     };
 
@@ -632,6 +651,13 @@ class ChatDrawerOverlay extends FrameLayout {
         this.favoritesSource = value;
     }
 
+    void setPromptContext(PromptContext value) {
+        this.promptContext = value;
+        if (historyCategory == HISTORY_CATEGORY_NEW) {
+            refreshNewQuestionContext();
+        }
+    }
+
     protected boolean hasFavoritesSource() {
         return this.favoritesSource != null;
     }
@@ -929,11 +955,19 @@ class ChatDrawerOverlay extends FrameLayout {
         LinearLayout categoryTabs = new LinearLayout(context);
         categoryTabs.setOrientation(LinearLayout.HORIZONTAL);
         this.historyTabVideo = historyCategoryTab("视频", HISTORY_CATEGORY_VIDEO);
+        this.historyTabNew = historyCategoryTab("+", HISTORY_CATEGORY_NEW);
+        this.historyTabNew.setContentDescription("开启新提问");
+        this.historyTabNew.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        this.historyTabNew.setIncludeFontPadding(false);
         this.historyTabChat = historyCategoryTab("对话", HISTORY_CATEGORY_CHAT);
         LinearLayout.LayoutParams videoTabLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
         videoTabLp.leftMargin = dp(3);
         videoTabLp.rightMargin = dp(3);
         categoryTabs.addView(this.historyTabVideo, videoTabLp);
+        LinearLayout.LayoutParams newTabLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        newTabLp.leftMargin = dp(3);
+        newTabLp.rightMargin = dp(3);
+        categoryTabs.addView(this.historyTabNew, newTabLp);
         LinearLayout.LayoutParams chatTabLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
         chatTabLp.leftMargin = dp(3);
         chatTabLp.rightMargin = dp(3);
@@ -951,6 +985,10 @@ class ChatDrawerOverlay extends FrameLayout {
         updateHistoryCategoryTabs();
 
         panel.addView(hairline(), new LinearLayout.LayoutParams(-1, 1));
+
+        this.historyNewWrap = buildNewQuestionPanel();
+        this.historyNewWrap.setVisibility(GONE);
+        panel.addView(this.historyNewWrap, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         this.historyList = new RecyclerView(context);
         this.historyList.setLayoutManager(new LinearLayoutManager(context));
@@ -983,6 +1021,259 @@ class ChatDrawerOverlay extends FrameLayout {
         this.historyHint.setPadding(0, dp(7), 0, dp(11));
         panel.addView(this.historyHint, new LinearLayout.LayoutParams(-1, -2));
         return panel;
+    }
+
+    private FrameLayout buildNewQuestionPanel() {
+        FrameLayout wrap = new FrameLayout(context);
+        wrap.setClipChildren(false);
+
+        LinearLayout card = new LinearLayout(context);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(NativeTheme.card(context, isDark()));
+        cardBg.setCornerRadius(dp(22));
+        cardBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context, isDark()));
+        this.historyNewCardBg = cardBg;
+        card.setBackground(cardBg);
+        card.setElevation(dp(4));
+        this.historyNewCard = card;
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+        cardLp.leftMargin = dp(20);
+        cardLp.rightMargin = dp(20);
+        wrap.addView(card, cardLp);
+
+        this.historyNewTitle = new TextView(context);
+        this.historyNewTitle.setText("开启新提问");
+        this.historyNewTitle.setTextColor(NativeTheme.foreground(context, isDark()));
+        this.historyNewTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        this.historyNewTitle.setTypeface(NativeTheme.titleTypeface());
+        card.addView(this.historyNewTitle, new LinearLayout.LayoutParams(-1, -2));
+
+        this.historyNewSub = new TextView(context);
+        this.historyNewSub.setText("直接描述你的问题，AI 会在新对话中回答");
+        this.historyNewSub.setTextColor(NativeTheme.secondary(context, isDark()));
+        this.historyNewSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        this.historyNewSub.setTypeface(NativeTheme.bodyTypeface());
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
+        subLp.topMargin = dp(4);
+        card.addView(this.historyNewSub, subLp);
+
+        LinearLayout inputWrap = new LinearLayout(context);
+        this.historyNewInputWrap = inputWrap;
+        inputWrap.setOrientation(LinearLayout.HORIZONTAL);
+        inputWrap.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable inputBg = NativeTheme.rounded(isDark() ? 0xFF22242B : 0xFFFFFFFF, dp(21));
+        inputBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(context, isDark()));
+        inputWrap.setBackground(inputBg);
+        inputWrap.setPadding(dp(14), dp(2), dp(5), dp(2));
+
+        this.historyNewInput = new EditText(context);
+        this.historyNewInput.setBackgroundColor(0);
+        this.historyNewInput.setTextColor(NativeTheme.foreground(context, isDark()));
+        this.historyNewInput.setHintTextColor(NativeTheme.tertiary(context, isDark()));
+        this.historyNewInput.setHint(this.historyNewHintText);
+        this.historyNewInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        this.historyNewInput.setTypeface(NativeTheme.bodyTypeface());
+        this.historyNewInput.setSingleLine(false);
+        this.historyNewInput.setMaxLines(4);
+        this.historyNewInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+            | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        this.historyNewInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        this.historyNewInput.setPadding(0, dp(9), 0, dp(9));
+        this.historyNewInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                    || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                    submitNewQuestion(historyNewInput.getText() == null ? "" : historyNewInput.getText().toString());
+                    return true;
+                }
+                return false;
+            }
+        });
+        inputWrap.addView(this.historyNewInput, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        this.historyNewSend = new TextView(context);
+        this.historyNewSend.setText("↑");
+        this.historyNewSend.setTextColor(0xFFFFFFFF);
+        this.historyNewSend.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        this.historyNewSend.setTypeface(NativeTheme.titleTypeface());
+        this.historyNewSend.setGravity(Gravity.CENTER);
+        this.historyNewSend.setBackground(NativeTheme.circle(accent()));
+        this.historyNewSend.setContentDescription("开始提问");
+        this.historyNewSend.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                submitNewQuestion(historyNewInput.getText() == null ? "" : historyNewInput.getText().toString());
+            }
+        });
+        inputWrap.addView(this.historyNewSend, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(-1, -2);
+        inputLp.topMargin = dp(14);
+        card.addView(inputWrap, inputLp);
+
+        this.historyNewPresetLabel = new TextView(context);
+        this.historyNewPresetLabel.setText("功能提示词预设");
+        this.historyNewPresetLabel.setTextColor(NativeTheme.tertiary(context, isDark()));
+        this.historyNewPresetLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        this.historyNewPresetLabel.setTypeface(NativeTheme.bodyTypeface());
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-1, -2);
+        labelLp.topMargin = dp(14);
+        card.addView(this.historyNewPresetLabel, labelLp);
+
+        this.historyNewPresetsHost = new LinearLayout(context);
+        this.historyNewPresetsHost.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams hostLp = new LinearLayout.LayoutParams(-1, -2);
+        hostLp.topMargin = dp(8);
+        card.addView(this.historyNewPresetsHost, hostLp);
+        return wrap;
+    }
+
+    private void refreshNewQuestionContext() {
+        if (this.historyNewInput == null) return;
+        String key = this.promptContext == null ? "" : this.promptContext.pageKey();
+        if (key == null) key = "";
+        String hint;
+        String[] prompts;
+        if ("dynamic".equals(key)) {
+            hint = "例如：总结今天关注的动态…";
+            prompts = new String[]{"总结今天关注的动态", "看看关注 UP 主的新投稿", "有没有值得点进去的动态", "帮我找几条热门视频"};
+        } else if ("favorites".equals(key)) {
+            hint = "例如：整理一下我的收藏夹…";
+            prompts = new String[]{"整理一下我的收藏夹", "从收藏夹里推荐几支视频", "找出收藏夹里没看过的视频", "帮我新建一个收藏夹"};
+        } else if ("messages_dm".equals(key)) {
+            hint = "例如：总结一下未读私信…";
+            prompts = new String[]{"总结一下未读私信", "最近谁给我发过私信", "帮我起草一条私信回复", "查看最近的私信会话"};
+        } else if ("messages_notice".equals(key)) {
+            hint = "例如：总结一下最近的通知…";
+            prompts = new String[]{"总结一下最近的通知", "看看最近谁点赞或回复了我", "有没有 @ 我的重要消息", "帮我筛选需要回复的通知"};
+        } else if ("settings".equals(key)) {
+            hint = "例如：检查模型服务配置或播放设置…";
+            prompts = new String[]{"检查当前模型服务配置", "播放清晰度和音效怎么搭配", "推荐适合日常的弹幕设置", "解释不同推荐来源的区别"};
+        } else if ("player".equals(key)) {
+            hint = "例如：总结当前视频的内容…";
+            prompts = new String[]{"总结当前视频的内容", "推荐和当前视频类似的视频", "找这个 UP 主的其他视频", "解释视频里的关键词"};
+        } else if ("recommend".equals(key) || "douyin".equals(key)) {
+            hint = "例如：推荐几支符合我口味的视频…";
+            prompts = new String[]{"推荐几支符合我口味的视频", "找几条最近热门的科技视频", "总结我最近常看的视频类型", "帮我搜索一个感兴趣的话题"};
+        } else {
+            hint = "输入你想问的问题…";
+            prompts = new String[]{"推荐几支好视频", "总结我最近看过的内容", "搜索一个感兴趣的话题", "看看我的收藏夹"};
+        }
+        this.historyNewHintText = hint;
+        this.historyNewPrompts = prompts;
+        if (this.historyNewInput.getText() == null || this.historyNewInput.getText().length() == 0) {
+            this.historyNewInput.setHint(hint);
+        }
+        buildNewQuestionPresets();
+    }
+
+    private void buildNewQuestionPresets() {
+        if (this.historyNewPresetsHost == null) return;
+        this.historyNewPresetsHost.removeAllViews();
+        String[] prompts = this.historyNewPrompts == null ? new String[0] : this.historyNewPrompts;
+        if (this.historyNewPresetLabel != null) {
+            this.historyNewPresetLabel.setVisibility(prompts.length > 0 ? VISIBLE : GONE);
+        }
+        boolean dark = isDark();
+        for (int start = 0; start < prompts.length; start += 2) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+            if (start > 0) rowLp.topMargin = dp(8);
+            for (int col = 0; col < 2; col += 1) {
+                int index = start + col;
+                LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (col == 0) {
+                    chipLp.rightMargin = dp(4);
+                } else {
+                    chipLp.leftMargin = dp(4);
+                }
+                if (index < prompts.length) {
+                    final String prompt = prompts[index];
+                    TextView chip = new TextView(context);
+                    chip.setText(prompt);
+                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                    chip.setTypeface(NativeTheme.bodyTypeface());
+                    chip.setTextColor(dark ? 0xFFD7DCE6 : 0xFF3A4250);
+                    chip.setMaxLines(2);
+                    chip.setEllipsize(TextUtils.TruncateAt.END);
+                    chip.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                    chip.setMinHeight(dp(42));
+                    chip.setPadding(dp(10), dp(8), dp(10), dp(8));
+                    GradientDrawable bg = NativeTheme.rounded(dark ? 0x14FFFFFF : 0x0B111827, dp(12));
+                    bg.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(context, dark));
+                    chip.setBackground(bg);
+                    chip.setOnClickListener(new OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            Haptics.tap(v);
+                            if (historyNewInput == null) return;
+                            historyNewInput.setText(prompt);
+                            historyNewInput.setSelection(prompt.length());
+                            historyNewInput.requestFocus();
+                        }
+                    });
+                    row.addView(chip, chipLp);
+                } else {
+                    View spacer = new View(context);
+                    row.addView(spacer, chipLp);
+                }
+            }
+            this.historyNewPresetsHost.addView(row, rowLp);
+        }
+    }
+
+    private boolean prepareFreshChat() {
+        if (engine == null) engine = lazyEngine();
+        if (engine == null) return false;
+        if (engine.isBusy()) {
+            Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        if (!ProviderStore.hasUsableConfig(context)) {
+            Toast.makeText(context, "需要先在 Agent 设置里配置模型服务", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        engine.newChat();
+        AgentModels.Snapshot snap = engine.snapshot();
+        pendingNewChatId = snap == null || snap.chatId == null ? "" : snap.chatId;
+        desiredChatId = "";
+        dbChatId = "";
+        dbRevision = 0L;
+        dbOrder.clear();
+        dbSteps.clear();
+        dbMeta = null;
+        dbMetaSig = "";
+        pollHasResult = false;
+        resetChatPanelForOpen();
+        chatSub.setText("直接输入消息开始新对话");
+        if (chatStack != null && chatStack.getChildCount() > 0 && chatStack.getChildAt(0) instanceof TextView) {
+            ((TextView) chatStack.getChildAt(0)).setText("输入消息开始新对话");
+        }
+        return true;
+    }
+
+    private void submitNewQuestion(String raw) {
+        String text = raw == null ? "" : raw.trim();
+        if (text.isEmpty()) {
+            Toast.makeText(context, "输入你想问的问题", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!prepareFreshChat()) return;
+        if (this.historyNewInput != null) this.historyNewInput.setText("");
+        hideKeyboard();
+        if (mode != MODE_CHAT) {
+            setMode(MODE_CHAT, true);
+        }
+        try {
+            engine.send(text);
+        } catch (Throwable error) {
+            Toast.makeText(context, AgentEngine.messageOf(error), Toast.LENGTH_SHORT).show();
+        }
+        schedulePoll(0L);
     }
 
     /** First row of the home pull-up drawer: modules that used to require expanding the toolbar. */
@@ -1393,22 +1684,73 @@ class ChatDrawerOverlay extends FrameLayout {
         return tab;
     }
 
+    private int historyTabOrder(int category) {
+        if (category == HISTORY_CATEGORY_VIDEO) return 0;
+        if (category == HISTORY_CATEGORY_NEW) return 1;
+        return 2;
+    }
+
+    private TextView historyTabAtOrder(int order) {
+        if (order == 0) return historyTabVideo;
+        if (order == 1) return historyTabNew;
+        return historyTabChat;
+    }
+
+    private String historyHintTextFor(int category) {
+        if (category == HISTORY_CATEGORY_VIDEO) {
+            return "下滑标题栏收起 · 点击视频查看 AI 速览 / 进阶分析 / 时间轴 / 问话";
+        }
+        if (category == HISTORY_CATEGORY_NEW) return "";
+        return "下滑标题栏收起 · 点击任意对话直接展开";
+    }
+
+    private void applyHistoryCategoryVisibility() {
+        boolean plus = historyCategory == HISTORY_CATEGORY_NEW;
+        if (this.historyList != null) {
+            if (plus) {
+                this.historyList.animate().cancel();
+                this.historyList.setVisibility(GONE);
+                this.historyList.setAlpha(1f);
+                this.historyList.setTranslationX(0f);
+            } else {
+                this.historyList.setVisibility(VISIBLE);
+            }
+        }
+        if (this.historyNewWrap != null) {
+            if (plus) {
+                this.historyNewWrap.setVisibility(VISIBLE);
+                refreshNewQuestionContext();
+            } else {
+                this.historyNewWrap.animate().cancel();
+                this.historyNewWrap.setVisibility(GONE);
+                this.historyNewWrap.setAlpha(1f);
+                this.historyNewWrap.setTranslationX(0f);
+            }
+        }
+        if (this.historyHint != null) {
+            this.historyHint.animate().cancel();
+            if (plus) {
+                this.historyHint.setVisibility(GONE);
+                this.historyHint.setAlpha(1f);
+            } else {
+                this.historyHint.setVisibility(VISIBLE);
+                this.historyHint.setAlpha(1f);
+                this.historyHint.setText(historyHintTextFor(historyCategory));
+            }
+        }
+    }
+
     private void updateHistoryCategoryTabs() {
         if (historyTabAnimator != null) {
             historyTabAnimator.cancel();
             historyTabAnimator = null;
         }
         styleHistoryCategoryTab(this.historyTabVideo, historyCategory == HISTORY_CATEGORY_VIDEO);
+        styleHistoryCategoryTab(this.historyTabNew, historyCategory == HISTORY_CATEGORY_NEW);
         styleHistoryCategoryTab(this.historyTabChat, historyCategory == HISTORY_CATEGORY_CHAT);
-        historyIndicatorIndex = historyCategory == HISTORY_CATEGORY_VIDEO ? 0 : 1;
+        historyIndicatorIndex = historyTabOrder(historyCategory);
         positionHistoryIndicator(false);
-        if (this.historyHint != null) {
-            this.historyHint.animate().cancel();
-            this.historyHint.setAlpha(1f);
-            this.historyHint.setText(historyCategory == HISTORY_CATEGORY_VIDEO
-                ? "下滑标题栏收起 · 点击视频查看 AI 速览 / 进阶分析 / 时间轴 / 问话"
-                : "下滑标题栏收起 · 点击任意对话直接展开");
-        }
+        applyHistoryCategoryVisibility();
     }
 
     private void styleHistoryCategoryTab(TextView tab, boolean selected) {
@@ -1425,16 +1767,18 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void positionHistoryIndicator(boolean animate) {
         if (historyTabWrap == null || historyTabIndicator == null) return;
-        TextView selected = historyIndicatorIndex == 0 ? historyTabVideo : historyTabChat;
+        TextView selected = historyTabAtOrder(historyIndicatorIndex);
         if (selected == null || selected.getWidth() <= 0) return;
         FrameLayout.LayoutParams lp = historyTabIndicator.getLayoutParams() instanceof FrameLayout.LayoutParams
             ? (FrameLayout.LayoutParams) historyTabIndicator.getLayoutParams()
             : new FrameLayout.LayoutParams(selected.getWidth(), selected.getHeight(), Gravity.TOP | Gravity.START);
-        lp.width = selected.getWidth();
-        lp.height = selected.getHeight();
-        lp.gravity = Gravity.TOP | Gravity.START;
-        lp.leftMargin = 0;
-        historyTabIndicator.setLayoutParams(lp);
+        if (lp.width != selected.getWidth() || lp.height != selected.getHeight()) {
+            lp.width = selected.getWidth();
+            lp.height = selected.getHeight();
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.leftMargin = 0;
+            historyTabIndicator.setLayoutParams(lp);
+        }
         float targetX = selected.getLeft();
         historyTabIndicator.animate().cancel();
         if (animate) {
@@ -1447,10 +1791,14 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void animateHistoryCategoryTabs(int nextCategory, String hintText) {
         final int videoFrom = historyTabVideo == null ? NativeTheme.tabUnselected(context, isDark()) : historyTabVideo.getCurrentTextColor();
+        final int newFrom = historyTabNew == null ? NativeTheme.tabUnselected(context, isDark()) : historyTabNew.getCurrentTextColor();
         final int chatFrom = historyTabChat == null ? NativeTheme.tabUnselected(context, isDark()) : historyTabChat.getCurrentTextColor();
         final boolean videoOn = nextCategory == HISTORY_CATEGORY_VIDEO;
+        final boolean newOn = nextCategory == HISTORY_CATEGORY_NEW;
+        final boolean chatOn = nextCategory == HISTORY_CATEGORY_CHAT;
         final int videoTo = videoOn ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context, isDark());
-        final int chatTo = videoOn ? NativeTheme.tabUnselected(context, isDark()) : NativeTheme.tabSelected(context);
+        final int newTo = newOn ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context, isDark());
+        final int chatTo = chatOn ? NativeTheme.tabSelected(context) : NativeTheme.tabUnselected(context, isDark());
         if (historyTabAnimator != null) {
             historyTabAnimator.cancel();
             historyTabAnimator = null;
@@ -1459,11 +1807,15 @@ class ChatDrawerOverlay extends FrameLayout {
             historyTabVideo.setBackground(null);
             historyTabVideo.setTypeface(videoOn ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
         }
+        if (historyTabNew != null) {
+            historyTabNew.setBackground(null);
+            historyTabNew.setTypeface(newOn ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+        }
         if (historyTabChat != null) {
             historyTabChat.setBackground(null);
-            historyTabChat.setTypeface(videoOn ? NativeTheme.bodyTypeface() : NativeTheme.titleTypeface());
+            historyTabChat.setTypeface(chatOn ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
         }
-        historyIndicatorIndex = videoOn ? 0 : 1;
+        historyIndicatorIndex = historyTabOrder(nextCategory);
         positionHistoryIndicator(true);
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(230L);
@@ -1473,6 +1825,7 @@ class ChatDrawerOverlay extends FrameLayout {
             public void onAnimationUpdate(ValueAnimator animation) {
                 float t = ((Float) animation.getAnimatedValue()).floatValue();
                 if (historyTabVideo != null) historyTabVideo.setTextColor(blendColor(videoFrom, videoTo, t));
+                if (historyTabNew != null) historyTabNew.setTextColor(blendColor(newFrom, newTo, t));
                 if (historyTabChat != null) historyTabChat.setTextColor(blendColor(chatFrom, chatTo, t));
             }
         });
@@ -1489,36 +1842,45 @@ class ChatDrawerOverlay extends FrameLayout {
                 if (historyTabAnimator == animation) historyTabAnimator = null;
                 if (cancelled) return;
                 if (historyTabVideo != null) historyTabVideo.setTextColor(videoTo);
+                if (historyTabNew != null) historyTabNew.setTextColor(newTo);
                 if (historyTabChat != null) historyTabChat.setTextColor(chatTo);
             }
         });
         historyTabAnimator = animator;
         animator.start();
         if (historyHint != null) {
-            final String nextHint = hintText;
             historyHint.animate().cancel();
-            historyHint.animate().alpha(0f).setDuration(85L)
-                .withEndAction(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (historyHint == null || killed) return;
-                        historyHint.setText(nextHint);
-                        historyHint.animate().alpha(1f).setDuration(180L)
-                            .setInterpolator(DrawerMotion.easeOut()).start();
-                    }
-                }).start();
+            if (hintText == null) {
+                historyHint.setVisibility(GONE);
+                historyHint.setAlpha(1f);
+            } else {
+                final String nextHint = hintText;
+                boolean wasHidden = historyHint.getVisibility() != VISIBLE;
+                if (wasHidden) historyHint.setAlpha(0f);
+                historyHint.animate().alpha(0f).setDuration(wasHidden ? 0L : 85L)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (historyHint == null || killed) return;
+                            historyHint.setVisibility(VISIBLE);
+                            historyHint.setText(nextHint);
+                            historyHint.animate().alpha(1f).setDuration(180L)
+                                .setInterpolator(DrawerMotion.easeOut()).start();
+                        }
+                    }).start();
+            }
         }
     }
 
     private void selectHistoryCategory(int category) {
-        final int next = category == HISTORY_CATEGORY_VIDEO ? HISTORY_CATEGORY_VIDEO : HISTORY_CATEGORY_CHAT;
+        final int next = category == HISTORY_CATEGORY_VIDEO ? HISTORY_CATEGORY_VIDEO
+            : (category == HISTORY_CATEGORY_NEW ? HISTORY_CATEGORY_NEW : HISTORY_CATEGORY_CHAT);
         if (historyCategory == next) return;
-        final boolean forward = next == HISTORY_CATEGORY_CHAT;
+        final int prev = historyCategory;
+        final boolean forward = historyTabOrder(next) > historyTabOrder(prev);
         final float exitShift = dp(16f) * (forward ? -1f : 1f);
         historyCategory = next;
-        animateHistoryCategoryTabs(next, next == HISTORY_CATEGORY_VIDEO
-            ? "下滑标题栏收起 · 点击视频查看 AI 速览 / 进阶分析 / 时间轴 / 问话"
-            : "下滑标题栏收起 · 点击任意对话直接展开");
+        animateHistoryCategoryTabs(next, next == HISTORY_CATEGORY_NEW ? null : historyHintTextFor(next));
         historyGeneration++;
         final int expectedGeneration = historyGeneration;
         historyLoading = false;
@@ -1526,13 +1888,60 @@ class ChatDrawerOverlay extends FrameLayout {
         historySignature = "";
         historyHasMore = false;
         historyNextOffset = 0;
-        historyCategoryLoading = true;
+        historyCategoryLoading = false;
         main.removeCallbacks(historyRefreshRunnable);
         historyRefreshPosted = false;
+        if (next == HISTORY_CATEGORY_NEW) {
+            if (historyList != null) {
+                historyList.animate().cancel();
+                historyList.setVisibility(GONE);
+                historyList.setAlpha(1f);
+                historyList.setTranslationX(0f);
+            }
+            if (historyNewWrap != null) {
+                historyNewWrap.setVisibility(VISIBLE);
+                refreshNewQuestionContext();
+                historyNewWrap.animate().cancel();
+                historyNewWrap.setAlpha(0f);
+                historyNewWrap.setTranslationX(exitShift * 1.2f);
+                historyNewWrap.animate().alpha(1f).translationX(0f).setDuration(220L)
+                    .setInterpolator(DrawerMotion.easeOut()).start();
+            }
+            return;
+        }
+        if (historyNewWrap != null) {
+            historyNewWrap.animate().cancel();
+            historyNewWrap.setVisibility(GONE);
+            historyNewWrap.setAlpha(1f);
+            historyNewWrap.setTranslationX(0f);
+        }
+        if (historyHint != null) {
+            historyHint.setVisibility(VISIBLE);
+            if (prev == HISTORY_CATEGORY_NEW) historyHint.setAlpha(0f);
+        }
         if (historyList == null) {
             refreshHistory(true);
             return;
         }
+        if (prev == HISTORY_CATEGORY_NEW) {
+            historyCategoryLoading = true;
+            if (historyChats != null) historyChats.clear();
+            if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+            historyList.animate().cancel();
+            historyList.setVisibility(VISIBLE);
+            historyList.setTranslationX(-exitShift);
+            historyList.setAlpha(0f);
+            if (mode == MODE_HISTORY) {
+                refreshHistory(true);
+            } else {
+                historyCategoryLoading = false;
+                historyList.setAlpha(1f);
+                historyList.setTranslationX(0f);
+            }
+            return;
+        }
+        historyCategoryLoading = true;
+        historyList.setVisibility(VISIBLE);
         historyList.animate().cancel();
         historyList.animate()
             .alpha(0f)
@@ -2331,28 +2740,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
     /** Start a fresh general (non-video) conversation directly in the drawer. */
     void openNewChat() {
-        if (engine == null) engine = lazyEngine();
-        if (engine == null) return;
-        if (engine.isBusy()) {
-            Toast.makeText(context, "AI 正在回复，等它说完", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        engine.newChat();
-        AgentModels.Snapshot snap = engine.snapshot();
-        pendingNewChatId = snap == null || snap.chatId == null ? "" : snap.chatId;
-        desiredChatId = "";
-        dbChatId = "";
-        dbRevision = 0L;
-        dbOrder.clear();
-        dbSteps.clear();
-        dbMeta = null;
-        dbMetaSig = "";
-        pollHasResult = false;
-        resetChatPanelForOpen();
-        chatSub.setText("直接输入消息开始新对话");
-        if (chatStack != null && chatStack.getChildCount() > 0 && chatStack.getChildAt(0) instanceof TextView) {
-            ((TextView) chatStack.getChildAt(0)).setText("输入消息开始新对话");
-        }
+        if (!prepareFreshChat()) return;
         if (mode == MODE_CHAT) {
             schedulePoll(0L);
         } else {
@@ -2713,8 +3101,27 @@ class ChatDrawerOverlay extends FrameLayout {
             historyTabIndicator.setBackground(NativeTheme.rounded(NativeTheme.tabPill(context, dark), dp(10)));
         }
         styleHistoryCategoryTab(historyTabVideo, historyCategory == HISTORY_CATEGORY_VIDEO);
+        styleHistoryCategoryTab(historyTabNew, historyCategory == HISTORY_CATEGORY_NEW);
         styleHistoryCategoryTab(historyTabChat, historyCategory == HISTORY_CATEGORY_CHAT);
         if (historyHint != null) historyHint.setTextColor(NativeTheme.tertiary(context, dark));
+        if (historyNewCardBg != null) {
+            historyNewCardBg.setColor(NativeTheme.card(context, dark));
+            historyNewCardBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context, dark));
+        }
+        if (historyNewTitle != null) historyNewTitle.setTextColor(NativeTheme.foreground(context, dark));
+        if (historyNewSub != null) historyNewSub.setTextColor(NativeTheme.secondary(context, dark));
+        if (historyNewPresetLabel != null) historyNewPresetLabel.setTextColor(NativeTheme.tertiary(context, dark));
+        if (historyNewInputWrap != null) {
+            GradientDrawable inputBg = NativeTheme.rounded(dark ? 0xFF22242B : 0xFFFFFFFF, dp(21));
+            inputBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(context, dark));
+            historyNewInputWrap.setBackground(inputBg);
+        }
+        if (historyNewInput != null) {
+            historyNewInput.setTextColor(NativeTheme.foreground(context, dark));
+            historyNewInput.setHintTextColor(NativeTheme.tertiary(context, dark));
+        }
+        if (historyNewSend != null) historyNewSend.setBackground(NativeTheme.circle(accent()));
+        if (historyNewPresetsHost != null) buildNewQuestionPresets();
         if (favoritesStatus != null) favoritesStatus.setTextColor(NativeTheme.secondary(context, dark));
         if (chatTitle != null) chatTitle.setTextColor(NativeTheme.foreground(context, dark));
         if (chatSub != null) chatSub.setTextColor(NativeTheme.secondary(context, dark));
@@ -2779,6 +3186,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private void refreshHistory(boolean force) {
         if (engine == null) engine = lazyEngine();
         if (engine == null || historyList == null) return;
+        if (historyCategory == HISTORY_CATEGORY_NEW) return;
         if (historyLoading && !force) return;
         final boolean videoOnly = historyCategory == HISTORY_CATEGORY_VIDEO;
         final AgentEngine currentEngine = engine;
@@ -2874,7 +3282,8 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private void scheduleHistoryPage() {
-        if (historyLoading || historyLoadQueued || !historyHasMore || engine == null || historyCategoryLoading) return;
+        if (historyLoading || historyLoadQueued || !historyHasMore || engine == null
+            || historyCategoryLoading || historyCategory == HISTORY_CATEGORY_NEW) return;
         historyLoadQueued = true;
         final int generation = historyGeneration;
         final int offset = historyNextOffset;

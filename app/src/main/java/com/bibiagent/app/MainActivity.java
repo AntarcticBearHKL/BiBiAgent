@@ -309,6 +309,12 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         FrameLayout.LayoutParams tabParams = new FrameLayout.LayoutParams(-1, -1);
         this.root.addView(this.tabBar, tabParams);
         this.tabBar.setBackdropSource(this.content);
+        this.tabBar.setPromptContext(new ChatDrawerOverlay.PromptContext() {
+            @Override // com.bibiagent.app.ChatDrawerOverlay.PromptContext
+            public String pageKey() {
+                return MainActivity.this.drawerPageKey();
+            }
+        });
         this.tabBar.setFavoritesSource(new ChatDrawerOverlay.FavoritesSource() {
             @Override // com.bibiagent.app.ChatDrawerOverlay.FavoritesSource
             public JSONObject loadFavoriteFolders() {
@@ -501,6 +507,18 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
 
     GlassTabBarView sharedTabBar() {
         return this.tabBar;
+    }
+
+    private String drawerPageKey() {
+        if (this.overlay != null) return "player";
+        if (this.messagesView != null) {
+            return this.messagesView.currentTab() == MessagesView.TAB_NOTICE ? "messages_notice" : "messages_dm";
+        }
+        if (this.settingsView != null) return "settings";
+        if (this.currentTabIndex == 1) return "dynamic";
+        if (this.currentTabIndex == 3) return "favorites";
+        if (this.feed != null && this.feed.isImmersiveMode()) return "douyin";
+        return "recommend";
     }
 
     private boolean hasFullscreenPage() {
