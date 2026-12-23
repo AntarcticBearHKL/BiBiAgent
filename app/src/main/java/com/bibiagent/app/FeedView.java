@@ -1984,12 +1984,15 @@ final class FeedView extends FrameLayout {
         if (this.immersiveMode) {
             return;
         }
-        int free = GridFeedBuffer.QUEUE_ROWS - this.gridBuffer.activeRowCount();
-        if (free > 0 && this.gridBuffer.pendingRowCount() > 0) {
-            int take = Math.min(free, this.gridBuffer.pendingRowCount());
-            this.gridBuffer.appendPendingRows(take);
-        }
         if (this.gridPendingReplace) {
+            // Pre-fill the initial 18-row window before its single adapter swap.
+            // Once revealed, later pages must flow through ensureGridQueueWindow
+            // so they are actually appended to the adapter/list.
+            int free = GridFeedBuffer.QUEUE_ROWS - this.gridBuffer.activeRowCount();
+            if (free > 0 && this.gridBuffer.pendingRowCount() > 0) {
+                int take = Math.min(free, this.gridBuffer.pendingRowCount());
+                this.gridBuffer.appendPendingRows(take);
+            }
             boolean reveal = this.gridBuffer.activeRowCount() >= GridFeedBuffer.INITIAL_REVEAL_ROWS;
             boolean ended = !this.gridHasMore && !this.gridFetchingPage && this.gridBuffer.pendingRowCount() == 0;
             if (reveal || ended) {
