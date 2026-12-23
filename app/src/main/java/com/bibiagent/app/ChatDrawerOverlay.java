@@ -116,6 +116,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private final View scrim;
     private final View topShadow;
     private final DrawerSheet sheet;
+    private final FrameLayout body;
     private final FrameLayout peekSlot;
     private View peekView;
     private final FrameLayout panelHost;
@@ -129,6 +130,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private TextView historyHint;
     private ValueAnimator panelAnimator;
     private ValueAnimator peekSwapAnimator;
+    private final android.animation.ArgbEvaluator argbEvaluator = new android.animation.ArgbEvaluator();
 
     // history
     private static final int HISTORY_PAGE_SIZE = 20;
@@ -141,6 +143,10 @@ class ChatDrawerOverlay extends FrameLayout {
     private boolean historyCategoryLoading;
     private TextView historyTabVideo;
     private TextView historyTabChat;
+    private FrameLayout historyTabWrap;
+    private View historyTabIndicator;
+    private int historyIndicatorIndex = 0;
+    private ValueAnimator historyTabAnimator;
     private int historyNextOffset;
     private boolean historyHasMore;
     private boolean historyLoading;
@@ -308,13 +314,19 @@ class ChatDrawerOverlay extends FrameLayout {
         gripWrap.addView(grip, gripLp);
         this.sheet.addView(gripWrap, new LinearLayout.LayoutParams(-1, NativeTheme.dp(context, 22.0f)));
 
+        // Peek and expanded panels share one overlay body so the collapsed tab bar
+        // can cross-fade in place with the outgoing panel while the sheet resizes.
+        this.body = new FrameLayout(context);
+        this.body.setClipChildren(true);
+        this.sheet.addView(this.body, new LinearLayout.LayoutParams(-1, 0, 1f));
+
         this.peekSlot = new FrameLayout(context);
         this.peekSlot.setClipChildren(false);
-        this.sheet.addView(this.peekSlot, new LinearLayout.LayoutParams(-1, -2));
+        this.body.addView(this.peekSlot, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         this.panelHost = new FrameLayout(context);
         this.panelHost.setClipChildren(true);
-        this.sheet.addView(this.panelHost, new LinearLayout.LayoutParams(-1, 0, 1f));
+        this.body.addView(this.panelHost, new FrameLayout.LayoutParams(-1, -1));
 
         this.historyPanel = buildHistoryPanel();
         this.historyPanel.setVisibility(GONE);
@@ -846,9 +858,16 @@ class ChatDrawerOverlay extends FrameLayout {
 
         panel.addView(buildHistoryShortcutRow(), new LinearLayout.LayoutParams(-1, -2));
 
+        this.historyTabWrap = new FrameLayout(context);
+        this.historyTabWrap.setPadding(dp(13), dp(4), dp(13), dp(8));
+        this.historyTabIndicator = new View(context);
+        GradientDrawable indicatorBg = NativeTheme.rounded(isDark() ? SOFT_DARK : SOFT_LIGHT, dp(16));
+        indicatorBg.setStroke(Math.max(1, dp(0.7f)), isDark() ? 0x558AA7FF : 0x332F5BEA);
+        this.historyTabIndicator.setBackground(indicatorBg);
+        this.historyTabWrap.addView(this.historyTabIndicator,
+            new FrameLayout.LayoutParams(0, dp(34), Gravity.TOP | Gravity.START));
         LinearLayout categoryTabs = new LinearLayout(context);
         categoryTabs.setOrientation(LinearLayout.HORIZONTAL);
-        categoryTabs.setPadding(dp(13), dp(4), dp(13), dp(8));
         this.historyTabVideo = historyCategoryTab("视频", HISTORY_CATEGORY_VIDEO);
         this.historyTabChat = historyCategoryTab("对话", HISTORY_CATEGORY_CHAT);
         LinearLayout.LayoutParams videoTabLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
@@ -859,8 +878,16 @@ class ChatDrawerOverlay extends FrameLayout {
         chatTabLp.leftMargin = dp(3);
         chatTabLp.rightMargin = dp(3);
         categoryTabs.addView(this.historyTabChat, chatTabLp);
-        this.historyHeader = categoryTabs;
-        panel.addView(categoryTabs, new LinearLayout.LayoutParams(-1, -2));
+        this.historyTabWrap.addView(categoryTabs, new FrameLayout.LayoutParams(-1, dp(34)));
+        this.historyTabWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if ((right - left) != (oldRight - oldLeft)) positionHistoryIndicator(false);
+            }
+        });
+        this.historyHeader = this.historyTabWrap;
+        panel.addView(this.historyTabWrap, new LinearLayout.LayoutParams(-1, -2));
         updateHistoryCategoryTabs();
 
         panel.addView(hairline(), new LinearLayout.LayoutParams(-1, 1));
@@ -1081,9 +1108,17 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private void updateHistoryCategoryTabs() {
+        if (historyTabAnimator != null) {
+            historyTabAnimator.cancel();
+            historyTabAnimator = null;
+        }
         styleHistoryCategoryTab(this.historyTabVideo, historyCategory == HISTORY_CATEGORY_VIDEO);
         styleHistoryCategoryTab(this.historyTabChat, historyCategory == HISTORY_CATEGORY_CHAT);
+        historyIndicatorIndex = historyCategory == HISTORY_CATEGORY_VIDEO ? 0 : 1;
+        positionHistoryIndicator(false);
         if (this.historyHint != null) {
+            this.historyHint.animate().cancel();
+            this.historyHint.setAlpha(1f);
             this.historyHint.setText(historyCategory == HISTORY_CATEGORY_VIDEO
                 ? "下滑标题栏收起 · 点击视频查看 AI 速览 / 进阶分析 / 时间轴 / 问话"
                 : "下滑标题栏收起 · 点击任意对话直接展开");
@@ -1092,26 +1127,150 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void styleHistoryCategoryTab(TextView tab, boolean selected) {
         if (tab == null) return;
-        if (selected) {
-            GradientDrawable bg = NativeTheme.rounded(isDark() ? SOFT_DARK : SOFT_LIGHT, dp(16));
-            bg.setStroke(Math.max(1, dp(0.7f)), isDark() ? 0x558AA7FF : 0x332F5BEA);
-            tab.setBackground(bg);
-        } else {
-            tab.setBackground(null);
-        }
+        tab.setBackground(null);
         tab.setTextColor(selected ? accent() : NativeTheme.secondary(context));
         tab.setTypeface(selected ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
     }
 
-    private void selectHistoryCategory(int category) {
-        int next = category == HISTORY_CATEGORY_VIDEO ? HISTORY_CATEGORY_VIDEO : HISTORY_CATEGORY_CHAT;
-        if (historyCategory == next) return;
-        historyCategory = next;
-        updateHistoryCategoryTabs();
-        resetHistoryForCategory();
-        if (mode == MODE_HISTORY) {
-            refreshHistory(true);
+    private int blendColor(int from, int to, float t) {
+        Integer blended = (Integer) argbEvaluator.evaluate(Math.max(0f, Math.min(1f, t)), from, to);
+        return blended == null ? to : blended;
+    }
+
+    private void positionHistoryIndicator(boolean animate) {
+        if (historyTabWrap == null || historyTabIndicator == null) return;
+        TextView selected = historyIndicatorIndex == 0 ? historyTabVideo : historyTabChat;
+        if (selected == null || selected.getWidth() <= 0) return;
+        FrameLayout.LayoutParams lp = historyTabIndicator.getLayoutParams() instanceof FrameLayout.LayoutParams
+            ? (FrameLayout.LayoutParams) historyTabIndicator.getLayoutParams()
+            : new FrameLayout.LayoutParams(selected.getWidth(), selected.getHeight(), Gravity.TOP | Gravity.START);
+        lp.width = selected.getWidth();
+        lp.height = selected.getHeight();
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = 0;
+        historyTabIndicator.setLayoutParams(lp);
+        float targetX = selected.getLeft();
+        historyTabIndicator.animate().cancel();
+        if (animate) {
+            historyTabIndicator.animate().translationX(targetX)
+                .setDuration(240L).setInterpolator(DrawerMotion.easeOut()).start();
+        } else {
+            historyTabIndicator.setTranslationX(targetX);
         }
+    }
+
+    private void animateHistoryCategoryTabs(int nextCategory, String hintText) {
+        final int videoFrom = historyTabVideo == null ? NativeTheme.secondary(context) : historyTabVideo.getCurrentTextColor();
+        final int chatFrom = historyTabChat == null ? NativeTheme.secondary(context) : historyTabChat.getCurrentTextColor();
+        final boolean videoOn = nextCategory == HISTORY_CATEGORY_VIDEO;
+        final int videoTo = videoOn ? accent() : NativeTheme.secondary(context);
+        final int chatTo = videoOn ? NativeTheme.secondary(context) : accent();
+        if (historyTabAnimator != null) {
+            historyTabAnimator.cancel();
+            historyTabAnimator = null;
+        }
+        if (historyTabVideo != null) {
+            historyTabVideo.setBackground(null);
+            historyTabVideo.setTypeface(videoOn ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+        }
+        if (historyTabChat != null) {
+            historyTabChat.setBackground(null);
+            historyTabChat.setTypeface(videoOn ? NativeTheme.bodyTypeface() : NativeTheme.titleTypeface());
+        }
+        historyIndicatorIndex = videoOn ? 0 : 1;
+        positionHistoryIndicator(true);
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(230L);
+        animator.setInterpolator(DrawerMotion.easeOut());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                if (historyTabVideo != null) historyTabVideo.setTextColor(blendColor(videoFrom, videoTo, t));
+                if (historyTabChat != null) historyTabChat.setTextColor(blendColor(chatFrom, chatTo, t));
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (historyTabAnimator == animation) historyTabAnimator = null;
+                if (cancelled) return;
+                if (historyTabVideo != null) historyTabVideo.setTextColor(videoTo);
+                if (historyTabChat != null) historyTabChat.setTextColor(chatTo);
+            }
+        });
+        historyTabAnimator = animator;
+        animator.start();
+        if (historyHint != null) {
+            final String nextHint = hintText;
+            historyHint.animate().cancel();
+            historyHint.animate().alpha(0f).setDuration(85L)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (historyHint == null || killed) return;
+                        historyHint.setText(nextHint);
+                        historyHint.animate().alpha(1f).setDuration(180L)
+                            .setInterpolator(DrawerMotion.easeOut()).start();
+                    }
+                }).start();
+        }
+    }
+
+    private void selectHistoryCategory(int category) {
+        final int next = category == HISTORY_CATEGORY_VIDEO ? HISTORY_CATEGORY_VIDEO : HISTORY_CATEGORY_CHAT;
+        if (historyCategory == next) return;
+        final boolean forward = next == HISTORY_CATEGORY_CHAT;
+        final float exitShift = dp(16f) * (forward ? -1f : 1f);
+        historyCategory = next;
+        animateHistoryCategoryTabs(next, next == HISTORY_CATEGORY_VIDEO
+            ? "下滑标题栏收起 · 点击视频查看 AI 速览 / 进阶分析 / 时间轴 / 问话"
+            : "下滑标题栏收起 · 点击任意对话直接展开");
+        historyGeneration++;
+        final int expectedGeneration = historyGeneration;
+        historyLoading = false;
+        historyLoadQueued = false;
+        historySignature = "";
+        historyHasMore = false;
+        historyNextOffset = 0;
+        historyCategoryLoading = true;
+        main.removeCallbacks(historyRefreshRunnable);
+        historyRefreshPosted = false;
+        if (historyList == null) {
+            refreshHistory(true);
+            return;
+        }
+        historyList.animate().cancel();
+        historyList.animate()
+            .alpha(0f)
+            .translationX(exitShift)
+            .setDuration(130L)
+            .setInterpolator(new DecelerateInterpolator(1.6f))
+            .withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    if (killed || historyCategory != next || historyGeneration != expectedGeneration) return;
+                    if (historyChats != null) historyChats.clear();
+                    if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+                    if (historyList == null) return;
+                    historyList.setTranslationX(-exitShift);
+                    historyList.setAlpha(0f);
+                    if (mode == MODE_HISTORY) {
+                        refreshHistory(true);
+                    } else {
+                        historyCategoryLoading = false;
+                        historyList.setAlpha(1f);
+                        historyList.setTranslationX(0f);
+                    }
+                }
+            }).start();
     }
 
     private void resetHistoryForCategory() {
@@ -1129,6 +1288,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (historyList != null) {
             historyList.animate().cancel();
             historyList.setAlpha(mode == MODE_HISTORY ? 0.35f : 1f);
+            historyList.setTranslationX(0f);
         }
     }
 
@@ -1217,8 +1377,13 @@ class ChatDrawerOverlay extends FrameLayout {
         if (chatPanel != null) chatPanel.setVisibility(targetView == chatPanel ? VISIBLE : GONE);
         if (askPanel != null) askPanel.setVisibility(targetView == askPanel ? VISIBLE : GONE);
         if (videoPanel != null) videoPanel.setVisibility(targetView == videoPanel ? VISIBLE : GONE);
+        if (panelHost != null) {
+            panelHost.setVisibility(VISIBLE);
+            panelHost.setAlpha(1f);
+            panelHost.setTranslationY(0f);
+        }
         if (targetView != null) {
-            targetView.setAlpha(Float.MIN_NORMAL);
+            targetView.setAlpha(0f);
             targetView.bringToFront();
         }
         peekSlot.animate().cancel();
@@ -1253,14 +1418,22 @@ class ChatDrawerOverlay extends FrameLayout {
             scrim.setAlpha(0f);
             scrim.setVisibility(GONE);
         }
+        // Seamless cross-fade: the peek bar fades away as the incoming panel fades in,
+        // so the drag never swaps content abruptly at either end of the gesture.
+        peekSlot.setAlpha(1f - progress);
+        peekSlot.setTranslationY(-dp(4f) * progress);
         View targetView = panelFor(peekDragMode);
-        if (targetView != null) targetView.setAlpha(0.35f + progress * 0.65f);
+        if (targetView != null) targetView.setAlpha(progress);
         updateShadowForSheet();
     }
 
     /** Release the upward peek drag: snap open or settle back depending on distance/velocity. */
     private void finishPeekDragPreview(boolean cancelled, float upVelocity) {
-        if (!peekDragPreview) return;
+        if (!peekDragPreview) {
+            setBlurPausedForDrawer(false);
+            sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+            return;
+        }
         peekDragPreview = false;
         final int target = peekDragMode;
         peekDragMode = MODE_COLLAPSED;
@@ -1285,24 +1458,27 @@ class ChatDrawerOverlay extends FrameLayout {
         final int endHeight = Math.max(1, targetHeightFor(target));
         final float startAlpha = scrimAlpha;
         final View targetView = panelFor(target);
-        final int peekHeightPx = Math.max(1, peekSlot.getHeight() > 0 ? peekSlot.getHeight() : dp(76f));
-        ViewGroup.LayoutParams peekLp = peekSlot.getLayoutParams();
-        if (peekLp == null) peekLp = new LinearLayout.LayoutParams(-1, peekHeightPx);
-        peekLp.height = peekHeightPx;
-        peekSlot.setLayoutParams(peekLp);
-        peekSlot.setVisibility(VISIBLE);
-        peekSlot.setAlpha(1f);
-        peekSlot.setTranslationY(0f);
-        resetPanelAlphas();
+        final float startPeekAlpha = peekSlot.getAlpha();
+        final float startPeekShift = peekSlot.getTranslationY();
+        final float startPanelAlpha = targetView == null ? 1f : targetView.getAlpha();
+        restorePeekSlotLayout();
         if (historyPanel != null) historyPanel.setVisibility(targetView == historyPanel ? VISIBLE : GONE);
         if (chatPanel != null) chatPanel.setVisibility(targetView == chatPanel ? VISIBLE : GONE);
         if (askPanel != null) askPanel.setVisibility(targetView == askPanel ? VISIBLE : GONE);
         if (videoPanel != null) videoPanel.setVisibility(targetView == videoPanel ? VISIBLE : GONE);
+        if (panelHost != null) {
+            panelHost.setVisibility(VISIBLE);
+            panelHost.setAlpha(1f);
+            panelHost.setTranslationY(0f);
+        }
         if (targetView != null) {
             targetView.setVisibility(VISIBLE);
-            targetView.setAlpha(1f);
+            targetView.setAlpha(startPanelAlpha);
             targetView.bringToFront();
         }
+        peekSlot.setVisibility(VISIBLE);
+        peekSlot.setAlpha(startPeekAlpha);
+        peekSlot.setTranslationY(startPeekShift);
         sheet.setVisibility(VISIBLE);
         sheet.setAlpha(1f);
         sheet.setTranslationY(0f);
@@ -1320,17 +1496,12 @@ class ChatDrawerOverlay extends FrameLayout {
             public void onAnimationUpdate(ValueAnimator animation) {
                 float t = ((Float) animation.getAnimatedValue()).floatValue();
                 applySheetHeight(Math.round(startHeight + (endHeight - startHeight) * t));
-                ViewGroup.LayoutParams lp = peekSlot.getLayoutParams();
-                int ph = Math.max(0, Math.round(peekHeightPx * (1f - t)));
-                if (lp != null && lp.height != ph) {
-                    lp.height = ph;
-                    peekSlot.setLayoutParams(lp);
-                }
-                peekSlot.setAlpha(1f - t);
+                peekSlot.setAlpha(startPeekAlpha * (1f - t));
+                peekSlot.setTranslationY(startPeekShift * (1f - t));
                 float alpha = startAlpha + (1f - startAlpha) * t;
                 scrimAlpha = alpha;
                 scrim.setAlpha(alpha);
-                if (targetView != null) targetView.setAlpha(1f);
+                if (targetView != null) targetView.setAlpha(startPanelAlpha + (1f - startPanelAlpha) * t);
                 updateShadowForSheet();
             }
         });
@@ -1342,6 +1513,11 @@ class ChatDrawerOverlay extends FrameLayout {
                 cancelled = true;
                 restorePeekSlotLayout();
                 peekSlot.setAlpha(1f);
+                peekSlot.setTranslationY(0f);
+                if (panelHost != null) {
+                    panelHost.setAlpha(1f);
+                    panelHost.setTranslationY(0f);
+                }
             }
 
             @Override
@@ -1350,13 +1526,8 @@ class ChatDrawerOverlay extends FrameLayout {
                     sheetAnimator = null;
                     sheet.setLayerType(View.LAYER_TYPE_NONE, null);
                 }
-                if (cancelled) {
-                    restorePeekSlotLayout();
-                    peekSlot.setAlpha(1f);
-                    return;
-                }
+                if (cancelled) return;
                 restorePeekSlotLayout();
-                peekSlot.setAlpha(1f);
                 applyModePanels(mode);
                 applySheetHeight(targetHeightFor(mode));
                 sheet.setTranslationY(0f);
@@ -1381,9 +1552,17 @@ class ChatDrawerOverlay extends FrameLayout {
         final float endHeight = Math.max(1f, peekHeight());
         final float startAlpha = scrimAlpha;
         final View targetView = panelFor(target);
+        final float startPeekAlpha = peekSlot.getAlpha();
+        final float startPeekShift = peekSlot.getTranslationY();
+        final float startPanelAlpha = targetView == null ? 0f : targetView.getAlpha();
         if (sheetAnimator != null) {
             sheetAnimator.cancel();
             sheetAnimator = null;
+        }
+        if (panelHost != null) {
+            panelHost.setVisibility(VISIBLE);
+            panelHost.setAlpha(1f);
+            panelHost.setTranslationY(0f);
         }
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         float remaining = Math.abs(startHeight - endHeight) / Math.max(1f, sheetHeight());
@@ -1399,7 +1578,9 @@ class ChatDrawerOverlay extends FrameLayout {
                 scrimAlpha = alpha;
                 scrim.setAlpha(alpha);
                 if (alpha <= 0.001f) scrim.setVisibility(GONE);
-                if (targetView != null) targetView.setAlpha(Math.max(0f, 1f - t));
+                peekSlot.setAlpha(startPeekAlpha + (1f - startPeekAlpha) * t);
+                peekSlot.setTranslationY(startPeekShift * (1f - t));
+                if (targetView != null) targetView.setAlpha(startPanelAlpha * (1f - t));
                 updateShadowForSheet();
             }
         });
@@ -1458,6 +1639,11 @@ class ChatDrawerOverlay extends FrameLayout {
         sheet.setLayerType(View.LAYER_TYPE_NONE, null);
         restorePeekSlotLayout();
         peekSlot.setAlpha(1f);
+        peekSlot.setTranslationY(0f);
+        if (panelHost != null) {
+            panelHost.setAlpha(1f);
+            panelHost.setTranslationY(0f);
+        }
     }
 
     void openHistory() {
@@ -1603,16 +1789,20 @@ class ChatDrawerOverlay extends FrameLayout {
     private void applyModePanels(int value) {
         cancelPanelAnimator();
         peekSlot.animate().cancel();
-        if (value == MODE_COLLAPSED) {
-            peekSlot.setAlpha(1f);
-            peekSlot.setTranslationY(0f);
-        }
-        peekSlot.setVisibility(value == MODE_COLLAPSED ? VISIBLE : GONE);
+        boolean collapsed = value == MODE_COLLAPSED;
+        peekSlot.setAlpha(1f);
+        peekSlot.setTranslationY(0f);
+        peekSlot.setVisibility(collapsed ? VISIBLE : GONE);
         resetPanelAlphas();
         historyPanel.setVisibility(value == MODE_HISTORY ? VISIBLE : GONE);
         chatPanel.setVisibility(value == MODE_CHAT ? VISIBLE : GONE);
         askPanel.setVisibility(value == MODE_ASK ? VISIBLE : GONE);
         if (videoPanel != null) videoPanel.setVisibility(value == MODE_VIDEO ? VISIBLE : GONE);
+        if (panelHost != null) {
+            panelHost.setVisibility(isExpandedMode(value) ? VISIBLE : GONE);
+            panelHost.setAlpha(1f);
+            panelHost.setTranslationY(0f);
+        }
     }
 
     private View panelFor(int value) {
@@ -1625,9 +1815,19 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void resetPanelAlphas() {
         historyPanel.setAlpha(1f);
+        historyPanel.setTranslationY(0f);
         chatPanel.setAlpha(1f);
+        chatPanel.setTranslationY(0f);
         askPanel.setAlpha(1f);
-        if (videoPanel != null) videoPanel.setAlpha(1f);
+        askPanel.setTranslationY(0f);
+        if (videoPanel != null) {
+            videoPanel.setAlpha(1f);
+            videoPanel.setTranslationY(0f);
+        }
+        if (panelHost != null) {
+            panelHost.setAlpha(1f);
+            panelHost.setTranslationY(0f);
+        }
     }
 
     private void cancelPanelAnimator() {
@@ -1638,10 +1838,32 @@ class ChatDrawerOverlay extends FrameLayout {
         }
     }
 
-    /** Fade between the previous panel and the incoming drawer panel in place. */
+    /** Stop a peek-view swap and keep only the current peek view at full opacity. */
+    private void cancelPeekSwap() {
+        if (peekSwapAnimator != null) {
+            ValueAnimator animator = peekSwapAnimator;
+            peekSwapAnimator = null;
+            animator.cancel();
+        }
+        if (peekSlot == null) return;
+        for (int i = peekSlot.getChildCount() - 1; i >= 0; i -= 1) {
+            View child = peekSlot.getChildAt(i);
+            if (child != peekView) peekSlot.removeViewAt(i);
+        }
+        if (peekView != null) {
+            peekView.setAlpha(1f);
+            peekView.setTranslationY(0f);
+        }
+    }
+
+    /**
+     * Cross-fade the previous drawer layer into the incoming panel in place. When
+     * opening from the collapsed peek the peek bar fades out while the panel fades
+     * in instead of popping away on the first frame.
+     */
     private void showPanelCrossfade(int previous, int nextMode) {
         cancelPanelAnimator();
-        peekSlot.setVisibility(nextMode == MODE_COLLAPSED ? VISIBLE : GONE);
+        final boolean fromPeek = previous == MODE_COLLAPSED;
         final View next = panelFor(nextMode);
         View old = isExpandedMode(previous) ? panelFor(previous) : null;
         if (old == next) old = null;
@@ -1650,8 +1872,24 @@ class ChatDrawerOverlay extends FrameLayout {
         chatPanel.setVisibility(chatPanel == next || chatPanel == old ? VISIBLE : GONE);
         askPanel.setVisibility(askPanel == next || askPanel == old ? VISIBLE : GONE);
         if (videoPanel != null) videoPanel.setVisibility(videoPanel == next || videoPanel == old ? VISIBLE : GONE);
+        if (panelHost != null) {
+            panelHost.setVisibility(VISIBLE);
+            panelHost.setAlpha(1f);
+            panelHost.setTranslationY(0f);
+        }
+        peekSlot.animate().cancel();
+        if (fromPeek) {
+            peekSlot.setVisibility(VISIBLE);
+            peekSlot.setAlpha(1f);
+            peekSlot.setTranslationY(0f);
+        } else {
+            peekSlot.setVisibility(GONE);
+            peekSlot.setAlpha(1f);
+            peekSlot.setTranslationY(0f);
+        }
         if (old != null) {
             old.setAlpha(1f);
+            old.setTranslationY(0f);
             old.bringToFront();
         }
         if (next == null) return;
@@ -1660,6 +1898,7 @@ class ChatDrawerOverlay extends FrameLayout {
         next.bringToFront();
         final View fadingOut = old;
         final float shift = dp(10f);
+        final float peekShift = dp(3f);
         next.setTranslationY(shift * 0.5f);
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(230L);
@@ -1671,6 +1910,10 @@ class ChatDrawerOverlay extends FrameLayout {
                 next.setAlpha(t);
                 next.setTranslationY(shift * 0.5f * (1f - t));
                 if (fadingOut != null) fadingOut.setAlpha(1f - t);
+                if (fromPeek) {
+                    peekSlot.setAlpha(1f - t);
+                    peekSlot.setTranslationY(-peekShift * t);
+                }
             }
         });
         animator.addListener(new AnimatorListenerAdapter() {
@@ -1690,6 +1933,12 @@ class ChatDrawerOverlay extends FrameLayout {
                 if (fadingOut != null && fadingOut != next) {
                     fadingOut.setVisibility(GONE);
                     fadingOut.setAlpha(1f);
+                    fadingOut.setTranslationY(0f);
+                }
+                if (fromPeek) {
+                    peekSlot.setVisibility(GONE);
+                    peekSlot.setAlpha(1f);
+                    peekSlot.setTranslationY(0f);
                 }
             }
         });
@@ -1812,6 +2061,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (nextMode == MODE_COLLAPSED && (!peekAllowedByHost || peekHidden)) nextMode = MODE_HIDDEN;
         int previous = mode;
         cancelPanelAnimator();
+        cancelPeekSwap();
         mode = nextMode;
         boolean expanded = isExpandedMode(nextMode);
         if (expanded) {
@@ -1863,8 +2113,9 @@ class ChatDrawerOverlay extends FrameLayout {
                 }
             });
         } else if (nextMode == MODE_COLLAPSED && previous != MODE_HIDDEN && previous != MODE_COLLAPSED) {
-            // Collapse in place: shrink the sheet back to the resident peek instead of
-            // sliding it off-screen and popping the peek up again.
+            // Collapse in place: shrink the sheet back to the resident peek while the
+            // outgoing panel cross-fades into the peek bar, so the final frame never
+            // pops a different layout onto the screen.
             applyModePanels(previous);
             final float startHeight = Math.max(1f, oldHeight);
             final float endHeight = Math.max(1f, target);
@@ -1874,11 +2125,19 @@ class ChatDrawerOverlay extends FrameLayout {
             sheet.setAlpha(1f);
             scrim.setVisibility(VISIBLE);
             scrim.setAlpha(startAlpha);
+            if (panelHost != null) {
+                panelHost.setVisibility(VISIBLE);
+                panelHost.setAlpha(1f);
+                panelHost.setTranslationY(0f);
+            }
+            peekSlot.setVisibility(VISIBLE);
+            peekSlot.setAlpha(0f);
+            peekSlot.setTranslationY(-dp(4f));
             if (sheet.getWidth() > 0) sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             setBlurPausedForDrawer(true);
             float closeFraction = Math.max(0f, Math.min(1f, (startHeight - startY) / startHeight));
             ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-            animator.setDuration(Math.max(80L, DrawerMotion.durationFor(false, closeFraction)));
+            animator.setDuration(Math.max(200L, DrawerMotion.durationFor(false, closeFraction)));
             animator.setInterpolator(DrawerMotion.easeOut());
             animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                 @Override
@@ -1891,6 +2150,12 @@ class ChatDrawerOverlay extends FrameLayout {
                     scrimAlpha = alpha;
                     if (alpha > 0.001f && scrim.getVisibility() != VISIBLE) scrim.setVisibility(VISIBLE);
                     scrim.setAlpha(alpha);
+                    if (panelHost != null) {
+                        panelHost.setAlpha(1f - t);
+                        panelHost.setTranslationY(dp(8f) * t);
+                    }
+                    peekSlot.setAlpha(t);
+                    peekSlot.setTranslationY(-dp(4f) * (1f - t));
                     updateShadowForSheet();
                 }
             });
@@ -1900,6 +2165,12 @@ class ChatDrawerOverlay extends FrameLayout {
                 @Override
                 public void onAnimationCancel(Animator animation) {
                     cancelled = true;
+                    if (panelHost != null) {
+                        panelHost.setAlpha(1f);
+                        panelHost.setTranslationY(0f);
+                    }
+                    peekSlot.setAlpha(1f);
+                    peekSlot.setTranslationY(0f);
                 }
 
                 @Override
@@ -1919,11 +2190,6 @@ class ChatDrawerOverlay extends FrameLayout {
                     scrim.setAlpha(0f);
                     scrim.setVisibility(GONE);
                     updateShadowForSheet();
-                    peekSlot.setVisibility(VISIBLE);
-                    peekSlot.setAlpha(0f);
-                    peekSlot.setTranslationY(dp(4f));
-                    peekSlot.animate().alpha(1f).translationY(0f).setDuration(160L)
-                        .setInterpolator(DrawerMotion.easeOut()).start();
                 }
             });
             sheetAnimator = animator;
@@ -1936,7 +2202,9 @@ class ChatDrawerOverlay extends FrameLayout {
             sheet.setVisibility(VISIBLE);
             sheet.setAlpha(1f);
             float delta = Math.max(0f, target - oldHeight);
-            float startY = (previous == MODE_COLLAPSED || previous == MODE_HIDDEN) ? delta : Math.max(delta, Math.max(0f, sheet.getTranslationY()));
+            float startY = previous == MODE_COLLAPSED
+                ? delta + Math.max(0f, sheet.getTranslationY())
+                : ((previous == MODE_HIDDEN) ? delta : Math.max(delta, Math.max(0f, sheet.getTranslationY())));
             sheet.setTranslationY(startY);
             float endAlpha = nextMode == MODE_COLLAPSED ? 0f : 1f;
             scrim.setVisibility(scrimAlpha > 0.001f ? VISIBLE : GONE);
@@ -2194,7 +2462,8 @@ class ChatDrawerOverlay extends FrameLayout {
                                     if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
                                     if (historyList != null) {
                                         historyList.animate().cancel();
-                                        historyList.animate().alpha(1f).setDuration(140L).start();
+                                        historyList.animate().alpha(1f).translationX(0f)
+                                            .setDuration(190L).setInterpolator(DrawerMotion.easeOut()).start();
                                     }
                                     scheduleHistoryRefresh();
                                 }
@@ -2219,7 +2488,8 @@ class ChatDrawerOverlay extends FrameLayout {
         historyCategoryLoading = false;
         if (historyList != null) {
             historyList.animate().cancel();
-            historyList.animate().alpha(1f).setDuration(140L).start();
+            historyList.animate().alpha(1f).translationX(0f)
+                .setDuration(170L).setInterpolator(DrawerMotion.easeOut()).start();
         }
         if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
     }
@@ -3460,6 +3730,10 @@ class ChatDrawerOverlay extends FrameLayout {
         if (this.sheetAnimator != null) this.sheetAnimator.cancel();
         if (this.panelAnimator != null) this.panelAnimator.cancel();
         if (this.peekSwapAnimator != null) this.peekSwapAnimator.cancel();
+        if (this.historyTabAnimator != null) {
+            this.historyTabAnimator.cancel();
+            this.historyTabAnimator = null;
+        }
         if (this.videoPanel != null) this.videoPanel.destroy();
         setBlurPausedForDrawer(false);
         pollPool.shutdownNow();
@@ -3474,9 +3748,10 @@ class ChatDrawerOverlay extends FrameLayout {
         View head = mode == MODE_HISTORY ? historyHeader
             : (mode == MODE_CHAT ? chatHeader
             : (mode == MODE_ASK ? askHeader : (mode == MODE_VIDEO && videoPanel != null ? videoPanel.dragHeader() : null)));
-        if (panel == null || head == null || head.getBottom() <= 0) return dp(78f);
+        if (panelHost == null || head == null || head.getBottom() <= 0) return dp(78f);
+        int hostTop = (body != null ? body.getTop() : 0) + panelHost.getTop();
         int panelTop = panel == videoPanel ? 0 : panel.getTop();
-        return Math.max(dp(52f), panelHost.getTop() + panelTop + head.getBottom());
+        return Math.max(dp(52f), hostTop + panelTop + head.getBottom());
     }
 
     private final class DrawerSheet extends LinearLayout {

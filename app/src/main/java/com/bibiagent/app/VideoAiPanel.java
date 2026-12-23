@@ -1,5 +1,7 @@
 package com.bibiagent.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Typeface;
@@ -119,6 +121,10 @@ final class VideoAiPanel extends LinearLayout {
     private final TextView subView;
     private final TextView closeBtn;
     private final TextView[] tabViews = new TextView[4];
+    private FrameLayout tabRowWrap;
+    private View tabIndicator;
+    private ValueAnimator tabStyleAnimator;
+    private final android.animation.ArgbEvaluator argbEvaluator = new android.animation.ArgbEvaluator();
 
     // tab containers
     private final FrameLayout tabHost;
@@ -239,9 +245,16 @@ final class VideoAiPanel extends LinearLayout {
         header.addView(this.closeBtn, closeLp);
         this.topBar.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
+        this.tabRowWrap = new FrameLayout(context);
+        this.tabRowWrap.setPadding(dp(13), dp(2), dp(13), dp(8));
+        this.tabIndicator = new View(context);
+        GradientDrawable indicatorBg = NativeTheme.rounded(accentSoft(), dp(15));
+        indicatorBg.setStroke(Math.max(1, dp(0.7f)), dark() ? 0x558AA7FF : 0x332F5BEA);
+        this.tabIndicator.setBackground(indicatorBg);
+        this.tabRowWrap.addView(this.tabIndicator,
+            new FrameLayout.LayoutParams(0, dp(34), Gravity.TOP | Gravity.START));
         LinearLayout tabRow = new LinearLayout(context);
         tabRow.setOrientation(HORIZONTAL);
-        tabRow.setPadding(dp(13), dp(2), dp(13), dp(8));
         for (int i = 0; i < 4; i += 1) {
             final int index = i;
             TextView tabView = new TextView(context);
@@ -263,7 +276,15 @@ final class VideoAiPanel extends LinearLayout {
             tabRow.addView(tabView, lp);
             this.tabViews[i] = tabView;
         }
-        this.topBar.addView(tabRow, new LinearLayout.LayoutParams(-1, -2));
+        this.tabRowWrap.addView(tabRow, new FrameLayout.LayoutParams(-1, dp(34)));
+        this.tabRowWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if ((right - left) != (oldRight - oldLeft)) positionTabIndicator(tab, false);
+            }
+        });
+        this.topBar.addView(this.tabRowWrap, new LinearLayout.LayoutParams(-1, -2));
         addView(this.topBar, new LinearLayout.LayoutParams(-1, -2));
 
         View line = new View(context);
@@ -463,6 +484,10 @@ final class VideoAiPanel extends LinearLayout {
     void destroy() {
         killed = true;
         unbind();
+        if (tabStyleAnimator != null) {
+            tabStyleAnimator.cancel();
+            tabStyleAnimator = null;
+        }
         pollPool.shutdownNow();
         actionPool.shutdownNow();
     }
@@ -478,28 +503,104 @@ final class VideoAiPanel extends LinearLayout {
     // ---------------------------------------------------------------- tabs / polling
 
     private void styleTabs() {
+        styleTabs(false);
+    }
+
+    private int blendColor(int from, int to, float t) {
+        Integer blended = (Integer) argbEvaluator.evaluate(Math.max(0f, Math.min(1f, t)), from, to);
+        return blended == null ? to : blended;
+    }
+
+    private void positionTabIndicator(int index, boolean animate) {
+        if (tabRowWrap == null || tabIndicator == null) return;
+        if (index < 0 || index > 3) return;
+        TextView selected = tabViews[index];
+        if (selected == null || selected.getWidth() <= 0) return;
+        FrameLayout.LayoutParams lp = tabIndicator.getLayoutParams() instanceof FrameLayout.LayoutParams
+            ? (FrameLayout.LayoutParams) tabIndicator.getLayoutParams()
+            : new FrameLayout.LayoutParams(selected.getWidth(), selected.getHeight(), Gravity.TOP | Gravity.START);
+        lp.width = selected.getWidth();
+        lp.height = selected.getHeight();
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = 0;
+        tabIndicator.setLayoutParams(lp);
+        float targetX = selected.getLeft();
+        tabIndicator.animate().cancel();
+        if (animate) {
+            tabIndicator.animate().translationX(targetX)
+                .setDuration(240L).setInterpolator(DrawerMotion.easeOut()).start();
+        } else {
+            tabIndicator.setTranslationX(targetX);
+        }
+    }
+
+    private void styleTabs(boolean animate) {
+        int[] from = new int[4];
+        int[] target = new int[4];
+        for (int i = 0; i < 4; i += 1) {
+            TextView v = tabViews[i];
+            from[i] = v == null ? NativeTheme.secondary(context) : v.getCurrentTextColor();
+            target[i] = i == tab ? accent() : NativeTheme.secondary(context);
+        }
+        if (tabStyleAnimator != null) {
+            tabStyleAnimator.cancel();
+            tabStyleAnimator = null;
+        }
         for (int i = 0; i < 4; i += 1) {
             TextView v = tabViews[i];
             if (v == null) continue;
             boolean on = i == tab;
-            if (on) {
-                GradientDrawable bg = NativeTheme.rounded(accentSoft(), dp(15));
-                bg.setStroke(Math.max(1, dp(0.7f)), dark() ? 0x558AA7FF : 0x332F5BEA);
-                v.setBackground(bg);
-                v.animate().cancel();
-                v.setScaleX(0.93f);
-                v.setScaleY(0.93f);
+            v.setBackground(null);
+            v.setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
+            v.animate().cancel();
+            if (on && animate) {
+                v.setScaleX(0.94f);
+                v.setScaleY(0.94f);
                 v.animate().scaleX(1f).scaleY(1f).setDuration(240L)
                     .setInterpolator(new android.view.animation.OvershootInterpolator(1.8f)).start();
             } else {
-                v.animate().cancel();
-                v.setBackground(null);
                 v.setScaleX(1f);
                 v.setScaleY(1f);
             }
-            v.setTextColor(on ? accent() : NativeTheme.secondary(context));
-            v.setTypeface(on ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
         }
+        positionTabIndicator(tab, animate);
+        if (!animate) {
+            for (int i = 0; i < 4; i += 1) {
+                if (tabViews[i] != null) tabViews[i].setTextColor(target[i]);
+            }
+            return;
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(230L);
+        animator.setInterpolator(DrawerMotion.easeOut());
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float t = ((Float) animation.getAnimatedValue()).floatValue();
+                for (int i = 0; i < 4; i += 1) {
+                    if (tabViews[i] != null) tabViews[i].setTextColor(blendColor(from[i], target[i], t));
+                }
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (tabStyleAnimator == animation) tabStyleAnimator = null;
+                if (cancelled) return;
+                for (int i = 0; i < 4; i += 1) {
+                    if (tabViews[i] != null) tabViews[i].setTextColor(target[i]);
+                }
+            }
+        });
+        tabStyleAnimator = animator;
+        animator.start();
     }
 
     private void applyTabVisibility() {
@@ -520,7 +621,7 @@ final class VideoAiPanel extends LinearLayout {
         cancelTabContentAnimation();
         tab = index;
         if (userAction) saveTab();
-        styleTabs();
+        styleTabs(true);
         applyTabVisibility();
         renderActiveTab();
         animateTabContent(oldTab, tab, index > oldTab);
