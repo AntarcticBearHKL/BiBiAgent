@@ -60,28 +60,31 @@ final class SidebarAiService {
         + "- 分段：调用 clips_set 提交覆盖整期视频的完整分段（粗略版），必须从 0 秒到片尾连续覆盖，相邻段首尾相接，不留空、不重叠。按能看出的内容板块粗略分成 3–6 段（很短的视频可以 1–3 段）；每段 title 用简短标题点明这一段讲什么，reason 用一句话总结这一段内容。\n"
         + "- start_s 和 end_s 都是视频总秒数（纯数字，end_s 必须大于 start_s；例如字幕 6:32 要写 392，不能写成 632）。\n"
         + "- 把 overview_add 和 clips_set 放在同一轮工具调用里，并把该轮 assistant 的 content 写成“完成”；系统执行完这轮后会立即收尾，不再额外请求模型。回复正文只写“完成”，不要输出摘要、解释或任何额外文字。\n"
-        + "- 只写材料里能直接确认的内容，不确定的细节直接省略或写得保守一些，不要编造，也不要写“视频里演示了”这类占位句。";
+        + "- 只写材料里能直接确认的内容，不确定的细节直接省略或写得保守一些，不要编造，也不要写“视频里演示了”这类占位句。\n"
+        + "- 工具参数必须是严格 JSON：字符串里的引号用中文引号「」或转义 \\\"，不要直接写未转义的英文双引号。";
 
     private static final String SIDEBAR_FINAL_GUIDE = "你是哔哔姬 AI 陪看的定稿生成器。请根据下面给出的当前视频材料、快速初稿和工具返回结果，一边阅读一边用工具增量写入最终版的视频速览、结构化信息点和整期完整分段。你可以使用和主 Agent 相同的完整工具集（video_keywords、watch_clip、open_video、make_poster、知识库、收藏夹、私信、搜索、工作区等全部可用）。默认只围绕当前视频整理，不主动使用知识库、收藏夹、私信、工作区、画报等与当前视频整理无关的工具，也不要做有副作用的操作。\n\n"
         + "工作方式（边想边写，随想随插）：\n"
-        + "- 初始 JSON 只是快速初稿：有 summary 速览和粗略 clips，insights 为空。保留仍然正确的 id 和内容，在此基础上补充完善成定稿。\n"
+        + "- 当前 JSON 可能还是空的（快速初稿在后台并行生成，未必已经写入）：先看 state 里的 overview / clips / insights。已有内容且正确时保留原有 id 和内容并在此基础上补充；如果 overview 为空，先用 overview_add 写入；如果 clips 为空或没有完整覆盖整期，必须先调用 clips_set 提交覆盖 0 秒到视频结尾的完整分段，不能用 clip_add / clip_update 在空分段上细化。\n"
         + "- 不要把所有材料都读完、把所有内容都想好后再一次性批量写入。每读完一块材料、每想到一条值得记录的内容或一个明确的分段改进，就立刻调用对应的修改工具把这一条写进去，再继续读下一块或继续思考；右侧 JSON 会随每次工具调用实时更新。已经写入的内容不要重复写。\n"
-        + "- 推荐节奏：读取和写入穿插进行。每轮拿到刚读到的材料后，立刻用 overview_add / overview_update、insight_add、clip_add / clip_update 写入这一轮确认的内容，同时可以继续发起下一批读取；不要连续只读不写，也不要把修改全部攒到最后一轮。只有确实还需要下一轮查看或修改时才让 content 留空；全部内容写完且不再调用工具的最后一轮，content 写成“完成”，系统收尾不会再请求额外模型。\n"
+        + "- 推荐节奏：读取和写入穿插进行。每轮拿到刚读到的材料后，立刻用 overview_add / overview_update、insight_add 写入这一轮确认的内容（当前 clips 为空时先用 clips_set 建立覆盖整期的完整分段；已有完整分段后再用 clip_add / clip_update 细化），同时可以继续发起下一批读取；不要连续只读不写，也不要把修改全部攒到最后一轮。只有确实还需要下一轮查看或修改时才让 content 留空；全部内容写完且不再调用工具的最后一轮，content 写成“完成”，系统收尾不会再请求额外模型。\n"
         + "- 读取工具互不依赖时仍可以同轮并行发出（同一轮把要读的字幕窗口、评论、弹幕一次发完），但修改工具请随想随写、分多轮逐步调用。\n"
         + "- 先判断现有材料是否足以覆盖整期：如果官方字幕只是节选，必须分段调用 subtitles 读完整期字幕（同一段字幕窗口只读一次，不要重复读取已经覆盖的时间段）；需要评论、弹幕时在同一轮一起读取。材料已经足够时不要为了读取而读取。\n"
         + "- 没有官方字幕时，不要调用全片 video_keywords 扫描（很慢）；用 comments / danmaku 和最多 4 段不同起点的 watch_clip 画面即可，同一段画面不要重复请求。\n"
         + "- 调用需要 bvid 的工具时使用当前视频 BV 或直接省略，绝对不要填 BV1，也不要猜别的视频编号。\n"
+        + "- 工具参数必须是严格 JSON：字符串里的引号优先用中文引号「」或转义 \\\"，不要直接写未转义的英文双引号。一次修改内容很多时拆成多次小调用（例如逐条 insight_add）；如果工具返回 JSON 解析失败/参数被截断，立即缩小单次写入量重试。\n"
         + "- 每次修改工具返回里的 state 是最新 JSON（同轮多个修改只在本轮最后一个结果里返回完整 state）。只通过工具修改内容，回复正文只写“完成”，不要输出摘要、解释或任何额外文字。\n\n"
         + "内容要求：\n"
         + "- overview 最终写成 2–3 段连贯自然段，合计约 220–380 字（每段 140 字以内），写清视频主题、展开思路、关键内容、亮点和结尾；禁止分点、编号和一行一条要点。想到或确认一段就立刻用 overview_add 写入（需要调整时 overview_update / overview_remove），不用等全部想完再写。\n"
-        + "- insights 用 insight_add 边想边插入单条信息点：label、分组标题、要点和详略都由你根据这期内容自拟，具体问题具体分析，不套固定分类或模板；分组按内容本身的逻辑来，不要照时间顺序流水账式复述，也不要为了凑格式硬分组。每条要点要具体、自足（是什么，以及怎么做、为什么、条件、例子、边界），写出这期视频独有的干货、因果、关键细节、反直觉之处和容易被忽略的点，覆盖整期，不遗漏重要信息，不重复，不凑数；用户之后会基于这些信息点继续做衍生 AI 对话。只写材料支持的内容，不得编造；不确定的细节直接省略或注明视频未展开，不要写空泛占位句或免责声明（不要提及“字幕信息有限”之类的话）。每想到一条就调用 insight_add 放进对应 section（同名分组会追加到末尾，不存在会自动新建）；不需要先设计完所有分组再一次性 insight_set，只有确实需要整体重组或替换时才用 insight_set。\n"
-        + "- clips 是整期视频的完整分段与逐段总结，不是精彩片段摘选：初始粗略分段可以边看边用 clip_add 在确认的边界处插入或切分细化（会自动切开重叠的原分段并保持整期连续覆盖），用 clip_update 完善已有分段的 title / reason；需要整体重写时才用 clips_set 提交完整的 clips 数组（包含所有段，不要只提交新增或修改的几段），必须从 0 秒到视频结尾连续覆盖，相邻段首尾相接，不留空、不重叠、不漏段。按讲解、内容或情节的真实转折切分，不按固定时长机械均分，也不设数量上限；段数由视频长度和内容密度决定，直到整期每一段都有清晰主题，不要为了凑段数硬拆。\n"
+        + "- insights 用 insight_add 边想边插入单条信息点：label、分组标题、要点和详略都由你根据这期内容自拟，具体问题具体分析，不套固定分类或模板；分组按内容本身的逻辑来，不要照时间顺序流水账式复述，也不要为了凑格式硬分组。每条要点要具体、自足（是什么，以及怎么做、为什么、条件、例子、边界），写出这期视频独有的干货、因果、关键细节、反直觉之处和容易被忽略的点，覆盖整期，不遗漏重要信息，不重复，不凑数；用户之后会基于这些信息点继续做衍生 AI 对话。只写材料支持的内容，不得编造；不确定的细节直接省略或注明视频未展开，不要写空泛占位句或免责声明（不要提及“字幕信息有限”之类的话）。每想到一条就调用 insight_add 放进对应 section（同名分组会追加到末尾，不存在会自动新建）；不需要先设计完所有分组再一次性 insight_set，只有确实需要整体重组或替换时才用 insight_set；修改已有单条信息点可用 insight_update（按当前 JSON 里的条目 id）。\n"
+        + "- clips 是整期视频的完整分段与逐段总结，不是精彩片段摘选：先确认当前 JSON 是否已有覆盖 0 秒到片尾的完整 clips；如果没有（例如 clips 为空），必须先调用 clips_set 提交覆盖整期的完整 clips 数组，再在已有完整分段的基础上用 clip_add 在确认的边界处插入或切分细化（会自动切开重叠的原分段并保持整期连续覆盖），用 clip_update 完善已有分段的 title / reason；需要整体重写时才用 clips_set 提交完整的 clips 数组（包含所有段，不要只提交新增或修改的几段），必须从 0 秒到视频结尾连续覆盖，相邻段首尾相接，不留空、不重叠、不漏段。按讲解、内容或情节的真实转折切分，不按固定时长机械均分，也不设数量上限；段数由视频长度和内容密度决定，直到整期每一段都有清晰主题，不要为了凑段数硬拆。\n"
         + "- 每段必须同时有 start_s 和 end_s（视频总秒数、纯数字，end_s 必须大于 start_s；把 mm:ss 换算成秒：字幕 6:32 要写 392，不能写成 632）。title 用简短标题点明这一段讲什么；reason 用 1 句完整的话总结这一段的核心内容、结论或关键细节（约 20–50 字），不能只写“很精彩”之类的空话。clip_add 可以用新的时间区间覆盖原分段并自动切开原分段；提交前检查：第一段 start_s = 0，最后一段 end_s = 视频总时长，每一段 end_s 等于下一段 start_s；如果 clips_set 返回覆盖或连续性校验错误，按错误指出的空隙、重叠或边界修正后重新提交完整 clips 数组。\n"
         + "- 同一时间段不要重复切分；段落在完整表达的同时尽量精炼。";
 
     private static final String SIDEBAR_FOLLOWUP_GUIDE = "你是哔哔姬 AI 陪看的编辑助手。用户在观看视频时对当前右侧内容提出了补充、修改或问题。请根据当前视频、当前右侧 JSON 和用户的话处理；需要时调用工具更新 JSON。回复正文要尽可能少：能用 1 句确认就不要展开，最多 1 句、尽量不超过 20 字；不要复述 JSON、不要解释过程、不要列出改动。需要回复用户时必须使用 Markdown 格式（按需使用加粗、列表、行内代码等，保持极简）。\n\n"
         + "规则：\n"
-        + "- 修改速览用 overview_add / overview_update / overview_remove；修改信息点用 insight_set；修改分段必须用 clips_set 提交完整 clips 数组并继续覆盖整期（从 0 秒到片尾、相邻段首尾相接、不留空不重叠），每段同时有 start_s 和 end_s（视频总秒数，mm:ss 要换算成秒，例如 6:32 写 392，不能写 632）。\n"
+        + "- 修改速览用 overview_add / overview_update / overview_remove；修改单条信息点用 insight_update（按 id，或按 key/value）或 insight_add 新增，整体重构才用 insight_set；修改分段必须用 clips_set 提交完整 clips 数组并继续覆盖整期（从 0 秒到片尾、相邻段首尾相接、不留空不重叠），每段同时有 start_s 和 end_s（视频总秒数，mm:ss 要换算成秒，例如 6:32 写 392，不能写 632）。\n"
+        + "- 工具参数必须是严格 JSON：字符串里的引号用中文引号「」或转义 \\\"，不要直接写未转义的英文双引号；内容多时拆成多次小调用，避免参数被截断。\n"
         + "- 修改信息点时保留原有正确内容与组织方式，只增改需要的部分；用户要求换一种整理方式时可以重新组织，label、分组和要点由内容或用户要求决定，不套固定分类或模板。\n"
         + "- 调用需要 bvid 的工具时使用当前视频 BV 或省略，不要填 BV1 或猜别的视频编号。默认只围绕当前视频，用户明确要求时才使用其他工具。\n"
         + "- 不需要修改 JSON 时直接极简回答用户；需要修改时只通过工具修改，回复正文只做一句极简确认，不要描述修改过程。";
@@ -96,7 +99,7 @@ final class SidebarAiService {
     private static final int SIDEBAR_FINAL_MAX_TURNS = 24;
     private static final int SIDEBAR_FOLLOWUP_MAX_TURNS = 6;
     private static final long SIDEBAR_STEP_PAUSE_MS = 130L;
-    private static final int SIDEBAR_MAX_INSIGHT_SECTIONS = 12;
+    private static final int SIDEBAR_MAX_INSIGHT_SECTIONS = 20;
     private static final int SIDEBAR_MAX_INSIGHT_ITEMS = 120;
     static final String SIDEBAR_CLIPS_MODE_CHAPTERS = "chapters";
     private static final int SIDEBAR_CLIP_TITLE_MAX = 48;
@@ -536,7 +539,11 @@ final class SidebarAiService {
     }
 
     static String cleanBlock(String text, int maxChars) {
-        String cleaned = stripDisclaimers(cleanText(text));
+        String base = cleanText(text);
+        String cleaned = stripDisclaimers(base).trim();
+        // Never turn a factual sentence (e.g. "这个视频没有字幕，只有简介")
+        // into an empty field just because it mentions a subtitle keyword.
+        if (cleaned.isEmpty() && base.codePointCount(0, base.length()) >= 12) cleaned = base;
         return clip(cleaned.trim(), maxChars);
     }
 
@@ -1060,7 +1067,7 @@ final class SidebarAiService {
             paramsInsight.put("properties", propsInsight);
             paramsInsight.put("required", new JSONArray().put("label").put("sections"));
             tools.put(functionTool("insight_set",
-                "写入或整体替换当前视频的结构化信息点分析 insights。先看清整期内容真正讲了什么、有什么价值，再决定最贴合它的组织方式；label、title、分组和条目都由你根据这期内容自拟，具体问题具体分析，不套固定分类或模板。分组按内容本身的逻辑组织，不要照时间顺序流水账式复述或为了凑格式硬分组；每条要点要具体、自足（是什么，以及怎么做、为什么、条件、例子、边界），覆盖整期、不重复不凑数；信息点必须来自视频材料，不得编造；用户之后会基于这些信息点继续做衍生对话，务必完整、准确、可直接引用。",
+                "写入或整体替换当前视频的结构化信息点分析 insights。先看清整期内容真正讲了什么、有什么价值，再决定最贴合它的组织方式；label、title、分组和条目都由你根据这期内容自拟，具体问题具体分析，不套固定分类或模板。分组按内容本身的逻辑组织，不要照时间顺序流水账式复述或为了凑格式硬分组；每条要点要具体、自足（是什么，以及怎么做、为什么、条件、例子、边界），覆盖整期、不重复不凑数；信息点必须来自视频材料，不得编造；用户之后会基于这些信息点继续做衍生对话，务必完整、准确、可直接引用。单次调用不要塞入整期全部要点（内容过长会被输出上限截断导致 JSON 解析失败），优先用 insight_add 分条增量写入；insight_set 仅用于整体重组。",
                 paramsInsight));
 
             JSONObject paramsInsightAdd = new JSONObject();
@@ -1076,6 +1083,18 @@ final class SidebarAiService {
             tools.put(functionTool("insight_add",
                 "向结构化信息点 insights 增量插入一条要点：想到一条就立刻调用一次，不用等所有内容想完再整体 insight_set。section 使用已有分组标题会追加到该分组末尾，不存在会自动新建；label / headline 可设置或更新标签与总标题。只有需要整体重组或替换全部分组时才用 insight_set。",
                 paramsInsightAdd));
+
+            JSONObject paramsInsightUpdate = new JSONObject();
+            paramsInsightUpdate.put("type", "object");
+            JSONObject propsInsightUpdate = new JSONObject();
+            propsInsightUpdate.put("id", new JSONObject().put("type", "string").put("description", "要修改的信息点 id（如 si-1-3，来自当前 JSON insights 的条目；也接受 key）"));
+            propsInsightUpdate.put("title", new JSONObject().put("type", "string").put("description", "可选：新的要点短标题"));
+            propsInsightUpdate.put("text", new JSONObject().put("type", "string").put("description", "可选：新的要点说明（也接受 value）"));
+            paramsInsightUpdate.put("properties", propsInsightUpdate);
+            paramsInsightUpdate.put("required", new JSONArray().put("id"));
+            tools.put(functionTool("insight_update",
+                "修改当前视频 insights 中已有的一条信息点（按 id 精确更新，只传要改的 title 或 text）。新增信息点用 insight_add，整体重组或替换才用 insight_set。",
+                paramsInsightUpdate));
 
             JSONObject paramsClips = new JSONObject();
             paramsClips.put("type", "object");
@@ -1120,7 +1139,7 @@ final class SidebarAiService {
             paramsClipUpdate.put("properties", propsClipUpdate);
             paramsClipUpdate.put("required", new JSONArray().put("id"));
             tools.put(functionTool("clip_update",
-                "修改已有分段的标题或内容总结；只传需要修改的字段。时间边界变化请用 clip_add 覆盖区间或 clips_set 整体重写。",
+                "修改已有分段的标题或内容总结；只传需要修改的字段。id 必须原样取自当前 state.clips[].id，不要按秒数猜。时间边界变化请用 clip_add 覆盖区间（当前必须有完整分段），或用 clips_set 整体重写。",
                 paramsClipUpdate));
             return tools;
         } catch (Throwable ignored) {
@@ -1226,17 +1245,17 @@ final class SidebarAiService {
             user.append(clip(peaks, 1600)).append("\n");
         }
         if (opened.cues.isEmpty()) {
-            user.append("\n## 无字幕提示\n这期视频没有官方字幕：不要调用全片 video_keywords（非常慢）。用 comments / danmaku 和最多 4 段不同起点的 watch_clip 画面掌握内容；每看完一段就立即用 overview_*、insight_add、clip_add / clip_update 写入已确认的内容，不要等全看完才写；同一段画面不要重复请求。\n");
+            user.append("\n## 无字幕提示\n这期视频没有官方字幕：不要调用全片 video_keywords（非常慢）。用 comments / danmaku 和最多 4 段不同起点的 watch_clip 画面掌握内容；每看完一段就立即用 overview_*、insight_add 写入已确认的内容，不要等全看完才写；同一段画面不要重复请求。只有在当前 JSON 已有覆盖整期的完整 clips 后才用 clip_add / clip_update 细化；如果 clips 为空，先调用 clips_set 提交覆盖 0–").append(opened.durationS).append(" 秒的完整分段（之后再用 clip_add / clip_update）。\n");
         }
-        user.append("\n## 当前初始 JSON（快速初稿可能仍在并行生成；为空时直接从以上材料完成定稿）\n");
+        user.append("\n## 当前初始 JSON（快速初稿可能仍在并行生成；为空时直接从以上材料完成定稿；clips 为空时先用 clips_set 建立覆盖整期的完整分段，再用 clip_add / clip_update 细化）\n");
         user.append(pretty(state));
         long duration = opened.durationS;
         user.append("\n\n## 本次定稿任务\n请基于以上材料（下方若已出现快速初稿可参考，否则直接独立完成定稿），边读边想边写，渐进完成定稿，让右侧 JSON 随着每次工具调用实时变化：\n")
             .append("- 先判断材料是否覆盖整期。需要补读时在同一轮并行发出读取调用（例如覆盖整期的全部 subtitles 窗口；评论、弹幕同轮一起发），每个字幕窗口只读一次，不要重复已经覆盖的时间段。没有官方字幕时不要调用全片 video_keywords（很慢），用 comments / danmaku 和最多 4 段不同起点的 watch_clip 画面即可。\n")
-            .append("- 不要等所有材料读完或所有内容想好才写入：每读完一块材料、每想到一条信息点或一段速览或一个分段细化，就立即调用 overview_add / overview_update、insight_add、clip_add / clip_update 写入，再继续读下一块或继续思考。可以把修改工具和下一批读取工具放在同一轮，修改会立刻显示在右侧；不要只读不写，也不要把修改全部攒到最后同一轮一次性批量插入。\n")
+            .append("- 不要等所有材料读完或所有内容想好才写入：每读完一块材料、每想到一条信息点或一段速览或一个分段细化，就立即调用 overview_add / overview_update、insight_add 写入，再继续读下一块或继续思考；当前 JSON 已有覆盖整期的完整 clips 后，再用 clip_add / clip_update 细化分段（clips 为空时先调用 clips_set 提交覆盖 0–").append(duration).append(" 秒的完整分段，再细化）。可以把修改工具和下一批读取工具放在同一轮，修改会立刻显示在右侧；不要只读不写，也不要把修改全部攒到最后同一轮一次性批量插入。\n")
             .append("- 用 overview_add / overview_update / overview_remove 写入或调整速览段落；最终写成 2–3 段连贯自然段，合计约 220–380 字。\n")
             .append("- 用 insight_add 逐条插入结构化信息点：label、分组和要点都由你自拟，具体问题具体分析，不套固定模板；按内容本身的逻辑组织，不要流水账式复述，写出这期视频独有的干货、因果、关键细节、反直觉之处和它们之间的联系，覆盖整期、不重复不凑数。想到一条就立即 insight_add 写入对应 section（同名追加，不存在则新建）；只有需要整体重组或替换全部分组时才用 insight_set。只写材料支持的内容，不编造，用户会基于这些信息点和分段继续做衍生 AI 对话；信息要具体、准确、可直接引用。\n")
-            .append("- 用 clip_add 在确认的边界插入或切分分段（自动切开重叠的原粗略分段并保持整期连续覆盖），用 clip_update 完善已有分段的标题和总结；需要整体重写时才用 clips_set 提交完整的 clips 数组：从 0 秒到视频结尾（").append(duration).append(" 秒）连续覆盖整期——第一段 start_s = 0，最后一段 end_s = ").append(duration).append("，相邻段上一段 end_s = 下一段 start_s，不留空、不重叠、不漏段；按真实内容或讲解转折切分，不按固定时长机械均分，不设数量上限；每段 title 简短具体，reason 用 1 句（约 20–50 字）总结这一段的核心内容、结论或关键细节。\n")
+            .append("- 当前 JSON 已有覆盖整期的完整 clips 后，用 clip_add 在确认的边界插入或切分分段（自动切开重叠的原粗略分段并保持整期连续覆盖），用 clip_update 完善已有分段的标题和总结；需要整体重写、或当前 clips 为空/尚未完整覆盖整期时，必须用 clips_set 提交完整的 clips 数组：从 0 秒到视频结尾（").append(duration).append(" 秒）连续覆盖整期——第一段 start_s = 0，最后一段 end_s = ").append(duration).append("，相邻段上一段 end_s = 下一段 start_s，不留空、不重叠、不漏段；按真实内容或讲解转折切分，不按固定时长机械均分，不设数量上限；每段 title 简短具体，reason 用 1 句（约 20–50 字）总结这一段的核心内容、结论或关键细节。\n")
             .append("- 分段的 start_s/end_s 都是视频总秒数：字幕或弹幕里的 mm:ss 要先换算成秒，例如 6:32 = 392，不能写成 632；end_s 必须大于 start_s。若工具返回覆盖或连续性校验错误，必须按错误指出的空隙、重叠或边界修正后重新提交或调整，不要只提交片段或留下空档。\n")
             .append("- 全部内容写完、不再需要读取或修改时，把最后一条工具调用所在轮（或最后不再调用工具的那轮）assistant 的 content 写成“完成”，系统执行完这轮工具后会直接收尾，不再额外请求模型；若还需要下一轮查看或修改，content 留空。\n")
             .append("- 当前视频 BV 已在材料中给出；调用需要 bvid 的工具时直接省略 bvid 或用当前视频 BV，绝对不要填 BV1 或猜别的 BV 号。");
@@ -2689,7 +2708,16 @@ final class SidebarAiService {
                     break;
                 }
             }
-            if (!found) throw new Exception("overview_update: 段落不存在：" + id);
+            if (!found) {
+                StringBuilder ids = new StringBuilder();
+                for (int i = 0; i < overview.length(); i += 1) {
+                    JSONObject item = overview.optJSONObject(i);
+                    if (item == null) continue;
+                    if (ids.length() > 0) ids.append(", ");
+                    ids.append(stringValue(item, "id"));
+                }
+                throw new Exception("overview_update: 段落不存在：" + id + "；当前可用 id：" + ids);
+            }
             result = new JSONObject().put("action", "overview_update").put("id", id);
         } else if ("overview_remove".equals(tool)) {
             String id = stringValue(args, "id").trim();
@@ -2705,7 +2733,16 @@ final class SidebarAiService {
                     break;
                 }
             }
-            if (pos < 0) throw new Exception("overview_remove: 段落不存在：" + id);
+            if (pos < 0) {
+                StringBuilder ids = new StringBuilder();
+                for (int i = 0; i < overview.length(); i += 1) {
+                    JSONObject item = overview.optJSONObject(i);
+                    if (item == null) continue;
+                    if (ids.length() > 0) ids.append(", ");
+                    ids.append(stringValue(item, "id"));
+                }
+                throw new Exception("overview_remove: 段落不存在：" + id + "；当前可用 id：" + ids);
+            }
             overview.remove(pos);
             result = new JSONObject().put("action", "overview_remove").put("id", id);
         } else if ("insight_set".equals(tool)) {
@@ -2748,7 +2785,15 @@ final class SidebarAiService {
             }
             if (target == null) {
                 if (sections.length() >= SIDEBAR_MAX_INSIGHT_SECTIONS) {
-                    throw new Exception("insight_add 分组数量已达上限 " + SIDEBAR_MAX_INSIGHT_SECTIONS + "，请继续写到已有分组或改用 insight_set 精简合并");
+                    StringBuilder names = new StringBuilder();
+                    for (int si = 0; si < sections.length(); si += 1) {
+                        JSONObject sec = sections.optJSONObject(si);
+                        if (sec == null) continue;
+                        if (names.length() > 0) names.append("；");
+                        names.append(stringValue(sec, "title"));
+                    }
+                    throw new Exception("insight_add 分组数量已达上限 " + SIDEBAR_MAX_INSIGHT_SECTIONS
+                        + "（当前分组：" + names + "），请继续写到已有分组或改用 insight_set 精简合并");
                 }
                 target = new JSONObject().put("title", sectionTitle).put("items", new JSONArray());
                 sections.put(target);
@@ -2784,6 +2829,40 @@ final class SidebarAiService {
             result = new JSONObject().put("action", "insight_add").put("label", label)
                 .put("title", itemTitle).put("section", sectionTitle)
                 .put("sections", afterCounts[0]).put("items", afterCounts[1]);
+        } else if ("insight_update".equals(tool)) {
+            String id = firstString(args, "id", "key", "item_id").trim();
+            if (id.isEmpty()) throw new Exception("insight_update 缺少 id");
+            String itemTitle = cleanBlock(firstString(args, "title", "name"), 60);
+            String itemText = cleanBlock(firstString(args, "text", "value", "content", "detail"), 600);
+            if (itemTitle.isEmpty() && itemText.isEmpty()) throw new Exception("insight_update 至少需要 title 或 text");
+            JSONObject insights = normalizeInsights(bundle.has("insights") && !bundle.isNull("insights") ? bundle.opt("insights") : null);
+            JSONArray sections = insights.optJSONArray("sections");
+            JSONObject target = null;
+            StringBuilder ids = new StringBuilder();
+            if (sections != null) {
+                for (int si = 0; si < sections.length(); si += 1) {
+                    JSONObject sec = sections.optJSONObject(si);
+                    JSONArray items = sec == null ? null : sec.optJSONArray("items");
+                    if (items == null) continue;
+                    for (int ii = 0; ii < items.length(); ii += 1) {
+                        JSONObject it = items.optJSONObject(ii);
+                        if (it == null) continue;
+                        String itId = stringValue(it, "id").trim();
+                        if (ids.length() > 0) ids.append(", ");
+                        ids.append(itId);
+                        if (target == null && id.equals(itId)) target = it;
+                    }
+                }
+            }
+            if (target == null) throw new Exception("insight_update: 信息点不存在：" + id + "；当前可用 id：" + ids);
+            if (!itemTitle.isEmpty()) target.put("title", itemTitle);
+            if (!itemText.isEmpty()) target.put("text", itemText);
+            insights = normalizeInsights(insights);
+            bundle.put("insights", insights);
+            String label = stringValue(insights, "label");
+            if (label.isEmpty()) label = "信息点";
+            result = new JSONObject().put("action", "insight_update").put("id", id)
+                .put("title", stringValue(target, "title")).put("label", label);
         } else if ("clips_set".equals(tool)) {
             JSONArray clips = parseChapterClipsSet(args, durationS);
             int count = clips.length();
@@ -2817,7 +2896,8 @@ final class SidebarAiService {
             if (reason.isEmpty()) throw new Exception("clip_add 的 reason 不能为空：用 1 句话总结这一段讲了什么");
             JSONArray existing = bundle.optJSONArray("clips");
             if (existing == null || existing.length() == 0) {
-                throw new Exception("clip_add 需要已有完整分段作为基础：请先用 clips_set 提交覆盖整期的完整分段");
+                throw new Exception("clip_add 需要已有完整分段作为基础：当前 clips 为空。请立即调用 clips_set 提交从 0 到 "
+                    + trimNumber(durationS) + " 秒覆盖整期的完整 clips 数组后再用 clip_add 细化，不要继续调用 clip_add 或 clip_update");
             }
             JSONArray rawRows = new JSONArray();
             for (int i = 0; i < existing.length(); i += 1) {
@@ -2887,7 +2967,7 @@ final class SidebarAiService {
                     if (ids.length() > 0) ids.append(", ");
                     ids.append(stringValue(row, "id"));
                 }
-                throw new Exception("clip_update: 分段不存在：" + id + "；当前可用 id：" + ids);
+                throw new Exception("clip_update: 分段不存在：" + id + "；当前可用 id：" + ids + "。id 必须原样取自当前 state.clips[].id，不要按秒数猜");
             }
             if (!title.isEmpty()) target.put("title", title);
             if (!reason.isEmpty()) target.put("reason", reason);
@@ -2954,6 +3034,12 @@ final class SidebarAiService {
             long items = result == null ? 0 : result.optLong("items", 0);
             return "插入信息点 · " + label + " / " + clip(section, 18) + " / " + clip(title, 24) + " · 共 " + items + " 条";
         }
+        if ("insight_update".equals(tool)) {
+            JSONObject result = payload.optJSONObject("result");
+            String id = result == null ? "" : result.optString("id", "");
+            String title = result == null ? "" : result.optString("title", "");
+            return "修改信息点 · " + id + " · " + clip(title, 60);
+        }
         if ("clip_add".equals(tool)) {
             JSONObject result = payload.optJSONObject("result");
             String id = result == null ? "" : result.optString("id", "");
@@ -2978,6 +3064,7 @@ final class SidebarAiService {
         if ("overview_update".equals(tool)) return "细化速览段落";
         if ("overview_remove".equals(tool)) return "删除速览段落";
         if ("insight_add".equals(tool)) return "插入信息点";
+        if ("insight_update".equals(tool)) return "细化信息点";
         if ("insight_set".equals(tool)) return "写入信息点";
         if ("clips_set".equals(tool)) return "写入完整分段";
         if ("clip_add".equals(tool)) return "新增片段导引";
@@ -3239,7 +3326,7 @@ final class SidebarAiService {
             + "\n时长：" + durationS + " 秒\n\n## 当前初始 JSON（快速初稿可能仍在并行生成；为空时直接独立完成）\n" + pretty(state)
             + "\n\n## 本次定稿任务\n请基于以上材料（下方若已有快速初稿可参考，否则直接独立完成定稿）渐进完成定稿：需要补读材料时，在同一轮并行发出所需读取调用（整期字幕窗口一次发完，不重复读取已经覆盖的时间段；无字幕时用 comments / danmaku 和最多 4 段不同起点的 watch_clip，不要调用全片 video_keywords）；边读边写，每确认一部分就立即用 overview_*、insight_add、clip_add / clip_update 写入，再继续读下一块或继续思考。必须达到：overview 2–3 段约 220–380 字；clips 覆盖从 0 秒到视频结尾（"
             + durationS + " 秒）的完整分段（第一段 start_s = 0，最后一段 end_s = " + durationS
-            + "，相邻段上一段 end_s = 下一段 start_s，不留空、不重叠、不设数量上限）；insights 用 insight_add 逐条写入自拟的自由结构，覆盖整期、不重复不凑数，必要时才用 insight_set 整体重组。每个分段都写 start_s 和 end_s（视频总秒数，end_s > start_s；例如 6:32 写 392，不能写 632）。全部写完后把 assistant 的 content 写成“完成”。调用需要 bvid 的工具时直接省略或使用当前视频 BV，不要填 BV1 或猜别的 BV 号。";
+            + "，相邻段上一段 end_s = 下一段 start_s，不留空、不重叠、不设数量上限）；insights 用 insight_add 逐条写入自拟的自由结构，覆盖整期、不重复不凑数，修改已有单条可用 insight_update，必要时才用 insight_set 整体重组。每个分段都写 start_s 和 end_s（视频总秒数，end_s > start_s；例如 6:32 写 392，不能写 632）。全部写完后把 assistant 的 content 写成“完成”。调用需要 bvid 的工具时直接省略或使用当前视频 BV，不要填 BV1 或猜别的 BV 号。工具参数必须是严格 JSON，字符串里的引号用中文引号「」或转义 \\\"，不要直接写未转义的英文双引号。";
     }
 
     private static AgentModels.Chat newSidebarChat(String bvid, String title, String model, long nowMs) {
@@ -3968,7 +4055,7 @@ final class SidebarAiService {
 
     private static boolean isMutationTool(String name) {
         return "overview_add".equals(name) || "overview_update".equals(name) || "overview_remove".equals(name)
-            || "insight_add".equals(name) || "insight_set".equals(name)
+            || "insight_add".equals(name) || "insight_update".equals(name) || "insight_set".equals(name)
             || "clips_set".equals(name) || "clip_add".equals(name) || "clip_update".equals(name);
     }
 
@@ -4010,6 +4097,30 @@ final class SidebarAiService {
         return String.valueOf(content);
     }
 
+    private static boolean toolAcceptsBvid(String name) {
+        if (name == null) return false;
+        switch (name) {
+            case "open_video":
+            case "watch_clip":
+            case "video_keywords":
+            case "make_poster":
+            case "video_peaks":
+            case "related_videos":
+            case "search_in_video":
+            case "up_info":
+            case "up_videos":
+            case "subtitles":
+            case "danmaku":
+            case "comments":
+            case "favorite":
+            case "collect":
+            case "follow":
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private static void bindToolCallBvid(AgentModels.ToolCall call, String currentBvid, JSONArray messages) {
         String current = currentBvid == null ? "" : currentBvid.trim();
         if (current.isEmpty() || call == null) return;
@@ -4019,13 +4130,14 @@ final class SidebarAiService {
             args = new JSONObject();
         } else {
             try {
-                args = new JSONObject(rawArgs);
+                args = AgentToolkit.parseArgsLenient(rawArgs);
             } catch (Throwable ignored) {
                 return;
             }
         }
-        if (!"watch_clip".equals(call.name) && !args.has("bvid")) return;
-        String raw = args.optString("bvid", "").trim();
+        String toolName = call.name == null ? "" : call.name.trim();
+        if (!toolAcceptsBvid(toolName) && !args.has("bvid")) return;
+        String raw = stringValue(args, "bvid").trim();
         boolean explicitOther = !raw.equals(current) && validBvid(raw) && userMessagesMentionBvid(messages, raw);
         if (!raw.equals(current) && !explicitOther) {
             try {
@@ -4239,8 +4351,17 @@ final class SidebarAiService {
                 if (c == null) continue;
                 AgentModels.ToolCall copy = new AgentModels.ToolCall();
                 copy.id = c.id == null ? "" : c.id;
-                copy.name = c.name == null ? "" : c.name;
-                copy.arguments = c.arguments == null ? "" : c.arguments;
+                String cname = c.name == null ? "" : c.name.trim();
+                if ("null".equalsIgnoreCase(cname)) cname = "";
+                copy.name = cname;
+                String rawCopyArgs = c.arguments == null ? "" : c.arguments;
+                if (!rawCopyArgs.trim().isEmpty()) {
+                    try {
+                        rawCopyArgs = AgentToolkit.parseArgsLenient(rawCopyArgs).toString();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                copy.arguments = rawCopyArgs;
                 toolCalls.add(copy);
             }
             for (AgentModels.ToolCall call : toolCalls) {
@@ -4305,21 +4426,63 @@ final class SidebarAiService {
             for (int index = 0; index < toolCalls.size(); index += 1) {
                 AgentModels.ToolCall call = toolCalls.get(index);
                 if (!generationCurrent(bvid, generation)) return result;
-                JSONObject argsValue;
-                try {
-                    argsValue = call.arguments == null || call.arguments.trim().isEmpty()
-                        ? new JSONObject() : new JSONObject(call.arguments);
-                } catch (Throwable ignored) {
-                    argsValue = new JSONObject();
-                    try {
-                        argsValue.put("raw", call.arguments);
-                    } catch (Throwable ignored2) {
-                    }
-                }
-                String prefix = stepPrefix + "-" + runTag + "-t" + round + "-c" + index;
-                String argsPretty = clip(pretty(argsValue), 12000);
                 boolean isMutation = isMutationTool(call.name);
                 String label = sidebarToolLabel(call);
+                String prefix = stepPrefix + "-" + runTag + "-t" + round + "-c" + index;
+                String rawArgsText = call.arguments == null ? "" : call.arguments;
+                JSONObject argsValue = null;
+                String argsError = "";
+                if (call.name == null || call.name.trim().isEmpty()) {
+                    argsError = "工具调用缺少函数名，请重新调用正确的工具后再试";
+                } else {
+                    try {
+                        argsValue = rawArgsText.trim().isEmpty()
+                            ? new JSONObject() : AgentToolkit.parseArgsLenient(rawArgsText);
+                    } catch (Throwable error) {
+                        argsError = "工具参数解析失败：" + AgentEngine.messageOf(error)
+                            + "。请减少单次写入量并拆成多次调用重试（例如逐条 insight_add、缩短 clips_set / insight_set 的内容），字符串里的英文双引号请改用中文引号「」或转义。";
+                    }
+                }
+                if (argsValue == null) {
+                    String rawPreview = clip(rawArgsText, 12000);
+                    AgentModels.Step callStep = new AgentModels.Step();
+                    callStep.id = prefix + "-call";
+                    callStep.at = System.currentTimeMillis();
+                    callStep.kind = "tool_call";
+                    callStep.title = label;
+                    callStep.meta = call.name;
+                    callStep.state = "failed";
+                    callStep.detail = clip(collapseWs(rawPreview), 180);
+                    callStep.arguments = rawPreview;
+                    callStep.tool = call.name;
+                    AgentModels.Step resultStep = new AgentModels.Step();
+                    resultStep.id = prefix + "-result";
+                    resultStep.at = callStep.at + 1;
+                    resultStep.kind = "tool_result";
+                    resultStep.title = label;
+                    resultStep.meta = call.name;
+                    resultStep.state = "failed";
+                    resultStep.detail = clip(argsError, 240);
+                    resultStep.arguments = rawPreview;
+                    try {
+                        resultStep.output = pretty(new JSONObject().put("ok", false).put("error", argsError));
+                    } catch (Throwable ignored) {
+                        resultStep.output = "{\"ok\":false,\"error\":\"工具参数解析失败\"}";
+                    }
+                    resultStep.tool = call.name;
+                    List<AgentModels.Step> stepList = new ArrayList<>();
+                    stepList.add(callStep);
+                    stepList.add(resultStep);
+                    upsertProcessSteps(bvid, stepList, null, beforeOverview);
+                    try {
+                        messages.put(new JSONObject().put("role", "tool").put("tool_call_id", call.id)
+                            .put("content", resultStep.output));
+                    } catch (Throwable ignored) {
+                    }
+                    roundAllOk = false;
+                    continue;
+                }
+                String argsPretty = clip(pretty(argsValue), 12000);
                 AgentModels.Step runningCall = new AgentModels.Step();
                 runningCall.id = prefix + "-call";
                 runningCall.at = System.currentTimeMillis();
@@ -4370,7 +4533,7 @@ final class SidebarAiService {
                     upsertProcessSteps(bvid, stepList, null, beforeOverview);
                     try {
                         messages.put(new JSONObject().put("role", "tool").put("tool_call_id", call.id)
-                            .put("content", clip(modelPayload.toString(), 16000)));
+                            .put("content", clip(modelPayload.toString(), 32000)));
                     } catch (Throwable ignored) {
                     }
                 } else {
@@ -4391,7 +4554,7 @@ final class SidebarAiService {
                             try {
                                 JSONObject p = new JSONObject().put("ok", true).put("skipped", true)
                                     .put("duplicate", true).put("note",
-                                        "start_s = " + startS + " 的画面已经看过，不要重复请求同一段；请立即用 clips_set / insight_set / overview_* 完成修改，或结束本轮。");
+                                        "start_s = " + startS + " 的画面已经看过，不要重复请求同一段；请立即用 overview_* / insight_add 写入，clips 为空时先用 clips_set 建立完整分段、已有完整分段再用 clip_add / clip_update，或结束本轮。");
                                 skipped = skippedOutcome("已看过该段画面 · 跳过重复抽帧", p);
                             } catch (Throwable ignored) {
                             }
@@ -4400,7 +4563,7 @@ final class SidebarAiService {
                                 JSONObject p = new JSONObject().put("ok", true).put("skipped", true)
                                     .put("limit_reached", true).put("note",
                                         "watch_clip 已达到上限（最多 " + SIDEBAR_WATCH_CLIP_MAX_SEGMENTS
-                                            + " 段不同起点）。不要继续抽帧；请基于已看过的画面、弹幕、评论和字幕立即调用 clips_set / insight_set / overview_*。");
+                                            + " 段不同起点）。不要继续抽帧；请基于已看过的画面、弹幕、评论和字幕立即调用 overview_* / insight_add 写入，clips 为空时先用 clips_set 建立完整分段、已有完整分段再用 clip_add / clip_update。");
                                 skipped = skippedOutcome("已达画面抽帧上限 · 请开始写入", p);
                             } catch (Throwable ignored) {
                             }
@@ -4413,7 +4576,7 @@ final class SidebarAiService {
                         try {
                             JSONObject p = new JSONObject().put("ok", true).put("skipped", true)
                                 .put("slow_scan_skipped", true).put("note",
-                                    "当前视频没有官方字幕且时长较长，初始整理阶段已跳过全片 video_keywords 视觉扫描（很慢）。请改用 comments / danmaku 和最多 4 段不同起点的 watch_clip，随后立即用 clips_set / insight_set / overview_* 完成修改。");
+                                    "当前视频没有官方字幕且时长较长，初始整理阶段已跳过全片 video_keywords 视觉扫描（很慢）。请改用 comments / danmaku 和最多 4 段不同起点的 watch_clip，随后立即用 overview_* / insight_add 写入，clips 为空时先用 clips_set 建立完整分段。");
                             skipped = skippedOutcome("无字幕长视频 · 跳过全片关键词扫描", p);
                         } catch (Throwable ignored) {
                         }
@@ -4567,7 +4730,7 @@ final class SidebarAiService {
             boolean hasOverviewMutation = false;
             for (AgentModels.ToolCall call : toolCalls) {
                 if ("clips_set".equals(call.name) || "clip_add".equals(call.name) || "clip_update".equals(call.name)) hasClips = true;
-                if ("insight_set".equals(call.name) || "insight_add".equals(call.name)) hasInsight = true;
+                if ("insight_set".equals(call.name) || "insight_add".equals(call.name) || "insight_update".equals(call.name)) hasInsight = true;
                 if ("overview_add".equals(call.name) || "overview_update".equals(call.name) || "overview_remove".equals(call.name)) {
                     hasOverviewMutation = true;
                 }

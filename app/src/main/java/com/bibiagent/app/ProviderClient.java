@@ -1448,17 +1448,20 @@ final class ProviderClient {
             int index = row.optInt("index", i);
             while (result.toolCalls.size() <= index) result.toolCalls.add(new ToolCall());
             ToolCall slot = result.toolCalls.get(index);
-            String id = row.optString("id", "");
+            String id = stringValue(row, "id");
             if (!id.isEmpty()) slot.id = id;
             JSONObject fn = row.optJSONObject("function");
             if (fn != null) {
-                String name = fn.optString("name", "");
-                if (!name.isEmpty()) slot.name = name;
+                // Streaming continuations from some OpenAI-compatible proxies include
+                // "name": null on every chunk after the first. org.json's optString()
+                // turns JSON null into the literal "null"; never overwrite a real name.
+                String name = stringValue(fn, "name");
+                if (!name.isEmpty() && !"null".equalsIgnoreCase(name)) slot.name = name;
                 String args = stringValue(fn, "arguments");
                 if (!args.isEmpty()) slot.arguments += args;
             } else {
-                String name = row.optString("name", "");
-                if (!name.isEmpty()) slot.name = name;
+                String name = stringValue(row, "name");
+                if (!name.isEmpty() && !"null".equalsIgnoreCase(name)) slot.name = name;
                 String args = stringValue(row, "arguments");
                 if (!args.isEmpty()) slot.arguments += args;
             }
@@ -1512,11 +1515,13 @@ final class ProviderClient {
                     JSONObject row = calls.optJSONObject(i);
                     if (row == null) continue;
                     ToolCall call = new ToolCall();
-                    call.id = row.optString("id", "call_" + i);
+                    String callId = stringValue(row, "id");
+                    call.id = callId.isEmpty() ? "call_" + i : callId;
                     JSONObject fn = row.optJSONObject("function");
                     if (fn == null) fn = row;
-                    call.name = fn.optString("name", "");
-                    call.arguments = fn.optString("arguments", "");
+                    String callName = stringValue(fn, "name");
+                    call.name = "null".equalsIgnoreCase(callName) ? "" : callName;
+                    call.arguments = stringValue(fn, "arguments");
                     result.toolCalls.add(call);
                 }
             }
@@ -1525,8 +1530,9 @@ final class ProviderClient {
                 if (fn != null) {
                     ToolCall call = new ToolCall();
                     call.id = "call_" + result.toolCalls.size();
-                    call.name = fn.optString("name", "");
-                    call.arguments = fn.optString("arguments", "");
+                    String callName = stringValue(fn, "name");
+                    call.name = "null".equalsIgnoreCase(callName) ? "" : callName;
+                    call.arguments = stringValue(fn, "arguments");
                     result.toolCalls.add(call);
                 }
             }

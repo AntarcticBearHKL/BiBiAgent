@@ -270,14 +270,88 @@ final class AgentToolkit {
     static JSONObject parseArgs(String raw) {
         if (raw == null || raw.trim().isEmpty()) return new JSONObject();
         try {
-            return new JSONObject(raw);
+            return parseArgsLenient(raw);
         } catch (Throwable first) {
             try {
-                return new JSONObject(repairTruncatedJson(raw));
+                return new JSONObject(repairTruncatedJson(repairUnescapedJsonQuotes(raw)));
             } catch (Throwable second) {
                 throw new IllegalArgumentException("工具参数不是 JSON：" + messageOf(second));
             }
         }
+    }
+
+    /**
+     * Parse strict JSON, retrying after escaping unescaped inner double quotes and
+     * raw control characters. Unlike parseArgs it never closes a truncated object.
+     */
+    static JSONObject parseArgsLenient(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return new JSONObject();
+        try {
+            return new JSONObject(raw);
+        } catch (Throwable first) {
+            try {
+                return new JSONObject(repairUnescapedJsonQuotes(raw));
+            } catch (Throwable second) {
+                throw new IllegalArgumentException("工具参数不是合法 JSON（可能输出被截断或含未转义引号）");
+            }
+        }
+    }
+
+    /**
+     * Escape double quotes/newlines that appear inside JSON string values without
+     * a backslash (common in Chinese text such as 做"咕"音). Quotes that are
+     * followed by structural punctuation remain closing quotes.
+     */
+    static String repairUnescapedJsonQuotes(String raw) {
+        if (raw == null) return "";
+        StringBuilder out = new StringBuilder(raw.length() + 16);
+        boolean inString = false;
+        boolean escaped = false;
+        int n = raw.length();
+        for (int i = 0; i < n; i += 1) {
+            char ch = raw.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    out.append(ch);
+                    escaped = false;
+                    continue;
+                }
+                if (ch == '\\') {
+                    out.append(ch);
+                    escaped = true;
+                    continue;
+                }
+                if (ch == '"') {
+                    int j = i + 1;
+                    while (j < n && Character.isWhitespace(raw.charAt(j))) j += 1;
+                    char next = j < n ? raw.charAt(j) : '\0';
+                    if (next == ',' || next == '}' || next == ']' || next == ':' || next == '\0') {
+                        inString = false;
+                        out.append(ch);
+                    } else {
+                        out.append("\\\"");
+                    }
+                    continue;
+                }
+                if (ch == '\n') {
+                    out.append("\\n");
+                    continue;
+                }
+                if (ch == '\r') {
+                    out.append("\\r");
+                    continue;
+                }
+                if (ch == '\t') {
+                    out.append("\\t");
+                    continue;
+                }
+                out.append(ch);
+            } else {
+                if (ch == '"') inString = true;
+                out.append(ch);
+            }
+        }
+        return out.toString();
     }
 
     /** Close open strings/containers in a JSON object cut off by the output limit. */
@@ -821,6 +895,7 @@ final class AgentToolkit {
 
     private AgentModels.ToolOutcome openVideo(AgentModels.ToolState state, JSONObject args) throws Exception {
         String bvid = s(args, "bvid", "").trim();
+        if (bvid.isEmpty() && state != null) bvid = state.openedBvid == null ? "" : state.openedBvid.trim();
         if (bvid.isEmpty()) throw new IllegalStateException("open_video 需要 bvid");
         JSONObject view = fetchView(bvid);
         long cid = view.optLong("cid", 0);
@@ -3086,10 +3161,7 @@ final class AgentToolkit {
         long durationS = Math.max(1, view.optLong("duration_s", 0));
         long startS = Math.max(0, args.optLong("start_s", 0));
         if (startS >= durationS) throw new IllegalStateException("start_s 超出视频时长 " + AgentModels.mmss(durationS));
-        long intervalS = args.optLong("interval_s", 1);
-        if (intervalS < 1 || intervalS > WATCH_CLIP_MAX_INTERVAL_S) {
-            throw new IllegalStateException("interval_s 要在 1–" + WATCH_CLIP_MAX_INTERVAL_S + " 秒之间");
-        }
+        long intervalS = clamp((int) args.optLong("interval_s", 1L), 1, WATCH_CLIP_MAX_INTERVAL_S);
         boolean hasWindow = args.has("window_s") && !args.isNull("window_s");
         long windowS = hasWindow ? args.optLong("window_s", 0) : 0;
         if (hasWindow && windowS <= 0) throw new IllegalStateException("window_s 必须大于 0");
@@ -3305,11 +3377,22 @@ final class AgentToolkit {
         }
         int start = trimmed.indexOf('{');
         int end = trimmed.lastIndexOf('}');
-        if (start < 0 || end <= start) return null;
+        if (start < 0) return null;
+        String body = end > start ? trimmed.substring(start, end + 1) : trimmed.substring(start);
         try {
-            return new JSONObject(trimmed.substring(start, end + 1));
-        } catch (Throwable ignored) {
-            return null;
+            return new JSONObject(body);
+        } catch (Throwable first) {
+            try {
+                return new JSONObject(repairUnescapedJsonQuotes(body));
+            } catch (Throwable second) {
+                try {
+                    // Some model replies are cut off by the output budget; keep the
+                    // complete prefix rather than discarding every parsed segment.
+                    return new JSONObject(repairTruncatedJson(repairUnescapedJsonQuotes(body)));
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
         }
     }
 
@@ -3364,40 +3447,66 @@ final class AgentToolkit {
         }
         if (durationS <= 0) throw new IllegalStateException("视频时长未知，无法分段");
         boolean hasSubs = cues != null && !cues.isEmpty();
-        JSONArray userParts = new JSONArray();
-        StringBuilder prompt = new StringBuilder();
-        prompt.append("请把视频《").append(AgentModels.clip(title, 80)).append("》（bvid ").append(bvid)
-            .append("，时长 ").append(durationS).append(" 秒）按每 ").append(intervalS)
-            .append(" 秒一段切分，提取每段尽可能多的关键词。只返回一个 JSON 对象，格式：")
-            .append("{\"segments\":[{\"start_s\":0,\"end_s\":").append(intervalS)
-            .append(",\"keywords\":[\"…\"],\"groups\":{},\"text\":\"…\"}]}。")
-            .append("segments 必须从 0 秒覆盖到片尾，每段包含 start_s、end_s、keywords（字符串数组）。");
-        if (focusList.length() > 0) {
-            prompt.append("如果有 groups 字段：按这些关注点分组，键名原样使用：").append(focusList.toString()).append("。");
-        }
-        if (includeText) prompt.append("每段还要有 text 字段：用一两句话说明这一段讲了什么。");
-        int clipChars = 0;
+        JSONArray normalized = new JSONArray();
+        long coveredEnd = durationS;
+        String coverageNote = "";
         if (hasSubs) {
-            prompt.append("\n\n以下是官方字幕，按时间顺序（[秒] 文本）：\n");
-            StringBuilder sb = new StringBuilder();
-            for (AgentModels.VideoCue cue : cues) {
-                String line = "[" + Math.round(cue.startS) + "s] " + cue.text + "\n";
-                if (clipChars + line.length() > 14000) break;
-                sb.append(line);
-                clipChars += line.length();
+            // Keep each model call small enough for the output budget. Long videos
+            // are split into chunks instead of asking for hundreds of segments in
+            // one JSON reply (which truncates and fails parsing).
+            long maxSegmentsPerCall = 80L;
+            long chunkSpan = Math.max(1L, maxSegmentsPerCall * intervalS);
+            long chunks = (durationS + chunkSpan - 1) / chunkSpan;
+            if (chunks > 24L) {
+                intervalS = clamp((int) Math.ceil(durationS / (double) (maxSegmentsPerCall * 24L)), 1, 60);
+                chunkSpan = Math.max(1L, maxSegmentsPerCall * intervalS);
+                chunks = (durationS + chunkSpan - 1) / chunkSpan;
+                coverageNote = "视频较长，interval_s 已自动调整为 " + intervalS + " 秒以避免单次输出过长。";
             }
-            prompt.append(sb);
-            if (includeText) prompt.append("注意：text 只写这一段字幕的概括，不要编造画面。");
-            userParts.put(new JSONObject().put("type", "text").put("text", prompt.toString()));
+            for (long rangeStart = 0; rangeStart < durationS; rangeStart += chunkSpan) {
+                long rangeEnd = Math.min(durationS, rangeStart + chunkSpan);
+                boolean anyCue = false;
+                if (cues != null) {
+                    for (AgentModels.VideoCue cue : cues) {
+                        if (cue.endS > rangeStart && cue.startS < rangeEnd) {
+                            anyCue = true;
+                            break;
+                        }
+                    }
+                }
+                if (!anyCue) {
+                    appendEmptyKeywordSegments(normalized, rangeStart, rangeEnd, intervalS, includeText);
+                    continue;
+                }
+                String prompt = keywordPrompt(title, bvid, rangeStart, rangeEnd, intervalS,
+                    includeText, focusList, cues, true);
+                JSONArray messages = new JSONArray();
+                messages.put(new JSONObject().put("role", "system").put("content",
+                    "你是视频内容分析助手。只输出 JSON，不要输出 Markdown 或额外解释。"));
+                messages.put(new JSONObject().put("role", "user").put("content", prompt));
+                AgentModels.Ask answer = callJsonLlm(messages, 8192);
+                JSONObject parsed = extractJsonObject(answer.content);
+                if (parsed == null) {
+                    throw new IllegalStateException("关键词模型返回的不是合法 JSON（区间 " + AgentModels.mmss(rangeStart)
+                        + "–" + AgentModels.mmss(rangeEnd) + "）：" + AgentModels.clip(answer.content, 160));
+                }
+                JSONArray segments = parsed.optJSONArray("segments");
+                if (segments == null) segments = parsed.optJSONArray("data");
+                if (segments == null) throw new IllegalStateException("关键词结果缺少 segments");
+                appendKeywordSegments(normalized, segments, rangeStart, rangeEnd, intervalS, includeText);
+            }
         } else {
-            prompt.append("\n\n这个视频没有官方字幕。下面附上一张按时间顺序排列的画面拼图（6 列 × 5 行，每格左上角是时间戳，每格间隔 ")
-                .append(intervalS).append(" 秒）。请直接看画面和屏幕文字提取关键词")
-                .append(includeText ? "，并在每段写 text 概述画面内容。" : "。");
-            userParts.put(new JSONObject().put("type", "text").put("text", prompt.toString()));
+            // Without subtitles one 6x5 sheet only covers interval_s * 30 seconds.
+            // Ask only for that covered range and report it, instead of demanding
+            // full-video coverage from footage the model never saw.
+            coveredEnd = Math.min(durationS, (long) intervalS * 30L);
+            String prompt = keywordPrompt(title, bvid, 0, coveredEnd, intervalS,
+                includeText, focusList, null, false);
+            JSONArray userParts = new JSONArray();
+            userParts.put(new JSONObject().put("type", "text").put("text", prompt));
             File tempDir = new File(context.getCacheDir(), "agent_keywords");
             if (!tempDir.exists()) tempDir.mkdirs();
-            long span = Math.min(durationS, (long) intervalS * 30);
-            SheetResult sheet = buildSheet(bvid, cid, 0, span, intervalS,
+            SheetResult sheet = buildSheet(bvid, cid, 0, coveredEnd, intervalS,
                 new File(tempDir, "kw-" + System.currentTimeMillis() + ".jpg"), durationS);
             byte[] bytes = readBytes(sheet.file);
             String dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP);
@@ -3405,44 +3514,141 @@ final class AgentToolkit {
                 new JSONObject().put("url", dataUrl).put("detail", "high")));
             //noinspection ResultOfMethodCallIgnored
             sheet.file.delete();
+            JSONArray messages = new JSONArray();
+            messages.put(new JSONObject().put("role", "system").put("content",
+                "你是视频内容分析助手。只输出 JSON，不要输出 Markdown 或额外解释。"));
+            messages.put(new JSONObject().put("role", "user").put("content", userParts));
+            AgentModels.Ask answer = callJsonLlm(messages, 8192);
+            JSONObject parsed = extractJsonObject(answer.content);
+            if (parsed == null) {
+                throw new IllegalStateException("关键词模型返回的不是合法 JSON：" + AgentModels.clip(answer.content, 160));
+            }
+            JSONArray segments = parsed.optJSONArray("segments");
+            if (segments == null) segments = parsed.optJSONArray("data");
+            if (segments == null) throw new IllegalStateException("关键词结果缺少 segments");
+            appendKeywordSegments(normalized, segments, 0, coveredEnd, intervalS, includeText);
+            if (coveredEnd < durationS) {
+                coverageNote = "无字幕视频本次只看了前 " + AgentModels.mmss(coveredEnd) + " 的画面，后续 "
+                    + AgentModels.mmss(coveredEnd) + "–" + AgentModels.mmss(durationS) + " 未抽帧；需要时可用 watch_clip 继续查看。";
+            }
         }
-        JSONArray messages = new JSONArray();
-        messages.put(new JSONObject().put("role", "system").put("content",
-            "你是视频内容分析助手。只输出 JSON，不要输出 Markdown 或额外解释。"));
-        messages.put(new JSONObject().put("role", "user").put("content", userParts));
-        AgentModels.Ask answer = callJsonLlm(messages, 8192);
-        JSONObject parsed = extractJsonObject(answer.content);
-        if (parsed == null) throw new IllegalStateException("关键词模型返回的不是合法 JSON：" + AgentModels.clip(answer.content, 160));
-        JSONArray segments = parsed.optJSONArray("segments");
-        if (segments == null) segments = parsed.optJSONArray("data");
-        if (segments == null) throw new IllegalStateException("关键词结果缺少 segments");
-        JSONArray normalized = new JSONArray();
+        List<JSONObject> ordered = new ArrayList<>();
+        for (int i = 0; i < normalized.length(); i += 1) {
+            JSONObject row = normalized.optJSONObject(i);
+            if (row != null) ordered.add(row);
+        }
+        Collections.sort(ordered, new Comparator<JSONObject>() {
+            @Override
+            public int compare(JSONObject a, JSONObject b) {
+                int startCmp = Long.compare(a.optLong("start_s", 0L), b.optLong("start_s", 0L));
+                return startCmp != 0 ? startCmp : Long.compare(a.optLong("end_s", 0L), b.optLong("end_s", 0L));
+            }
+        });
+        JSONArray unique = new JSONArray();
         int totalKeywords = 0;
+        long lastStart = Long.MIN_VALUE;
+        for (JSONObject row : ordered) {
+            long start = row.optLong("start_s", 0L);
+            if (start == lastStart) continue;
+            lastStart = start;
+            JSONArray keywords = row.optJSONArray("keywords");
+            totalKeywords += keywords == null ? 0 : keywords.length();
+            unique.put(row);
+        }
+        if (unique.length() == 0) throw new IllegalStateException("关键词结果没有可用分段");
+        JSONObject out = new JSONObject();
+        out.put("bvid", bvid);
+        out.put("title", AgentModels.clip(title, 120));
+        out.put("duration_s", durationS);
+        out.put("interval_s", intervalS);
+        out.put("source", hasSubs ? "official_subtitle" : "vision");
+        out.put("focus", focusList);
+        out.put("covered_end_s", coveredEnd);
+        out.put("has_more", coveredEnd < durationS);
+        if (!coverageNote.isEmpty()) out.put("note", coverageNote);
+        out.put("segment_count", unique.length());
+        out.put("segments", unique);
+        return outcome(out, "视频关键字 · " + unique.length() + " 段 · " + totalKeywords + " 个");
+    }
+
+    private static String keywordPrompt(String title, String bvid, long rangeStart, long rangeEnd,
+                                        int intervalS, boolean includeText, JSONArray focusList,
+                                        List<AgentModels.VideoCue> cues, boolean hasSubs) {
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("请把视频《").append(AgentModels.clip(title, 80)).append("》（bvid ").append(bvid)
+            .append("）从 ").append(AgentModels.mmss(rangeStart)).append(" 到 ").append(AgentModels.mmss(rangeEnd))
+            .append("（").append(rangeStart).append("–").append(rangeEnd).append(" 秒）按每 ").append(intervalS)
+            .append(" 秒一段切分，提取每段尽可能多的关键词。只返回一个 JSON 对象，格式：")
+            .append("{\"segments\":[{\"start_s\":").append(rangeStart).append(",\"end_s\":")
+            .append(Math.min(rangeEnd, rangeStart + intervalS))
+            .append(",\"keywords\":[\"…\"],\"groups\":{},\"text\":\"…\"}]}。")
+            .append("segments 必须从 ").append(rangeStart).append(" 秒连续覆盖到 ").append(rangeEnd)
+            .append(" 秒，每段包含 start_s、end_s、keywords（字符串数组），不要超出这个范围；只能依据下面提供的材料，没有依据的部分关键词留空，不要编造。");
+        if (focusList != null && focusList.length() > 0) {
+            prompt.append("如果有 groups 字段：按这些关注点分组，键名原样使用：").append(focusList).append("。");
+        }
+        if (includeText) prompt.append("每段还要有 text 字段：用一两句话说明这一段讲了什么。");
+        if (hasSubs) {
+            prompt.append("\n\n以下是官方字幕，按时间顺序（[秒] 文本）：\n");
+            int clipChars = 0;
+            if (cues != null) {
+                for (AgentModels.VideoCue cue : cues) {
+                    if (cue.endS <= rangeStart || cue.startS >= rangeEnd) continue;
+                    String line = "[" + Math.round(cue.startS) + "s] " + cue.text + "\n";
+                    if (clipChars + line.length() > 14000) break;
+                    prompt.append(line);
+                    clipChars += line.length();
+                }
+            }
+            if (includeText) prompt.append("注意：text 只写这一段字幕的概括，不要编造画面。");
+        } else {
+            prompt.append("\n\n这个视频没有官方字幕。下面附上一张按时间顺序排列的画面拼图（6 列 × 5 行，每格左上角是时间戳，每格间隔 ")
+                .append(intervalS).append(" 秒），只覆盖从 ").append(AgentModels.mmss(rangeStart)).append(" 到 ")
+                .append(AgentModels.mmss(rangeEnd)).append(" 秒（共 ").append(Math.max(0L, rangeEnd - rangeStart))
+                .append(" 秒）。请只根据这张拼图里实际看到的画面和屏幕文字提取关键词")
+                .append(includeText ? "，并在每段写 text 概述画面内容。" : "。");
+        }
+        return prompt.toString();
+    }
+
+    private static void appendKeywordSegments(JSONArray target, JSONArray segments, long rangeStart, long rangeEnd,
+                                               int intervalS, boolean includeText) throws Exception {
+        if (segments == null) return;
         for (int i = 0; i < segments.length(); i += 1) {
             JSONObject row = segments.optJSONObject(i);
             if (row == null) continue;
+            long start = row.optLong("start_s", rangeStart + (long) i * intervalS);
+            long end = row.optLong("end_s", start + intervalS);
+            if (start < rangeStart) start = rangeStart;
+            if (start >= rangeEnd) continue;
+            start = Math.min(start, rangeEnd);
+            if (end <= start) end = Math.min(rangeEnd, start + Math.max(1, intervalS));
+            if (end > rangeEnd) end = rangeEnd;
+            if (end <= start) continue;
             JSONObject item = new JSONObject();
-            long start = row.optLong("start_s", (long) i * intervalS);
-            long end = row.optLong("end_s", Math.min(durationS, start + intervalS));
             item.put("start_s", start);
             item.put("end_s", end);
             JSONArray keywords = row.optJSONArray("keywords");
             if (keywords == null) keywords = new JSONArray();
             item.put("keywords", keywords);
-            totalKeywords += keywords.length();
             if (row.has("groups")) item.put("groups", row.opt("groups"));
             if (includeText) item.put("text", s(row, "text", ""));
-            normalized.put(item);
+            target.put(item);
         }
-        JSONObject out = new JSONObject();
-        out.put("bvid", bvid);
-        out.put("title", AgentModels.clip(title, 120));
-        out.put("interval_s", intervalS);
-        out.put("source", hasSubs ? "official_subtitle" : "vision");
-        out.put("focus", focusList);
-        out.put("segment_count", normalized.length());
-        out.put("segments", normalized);
-        return outcome(out, "视频关键字 · " + normalized.length() + " 段 · " + totalKeywords + " 个");
+    }
+
+    private static void appendEmptyKeywordSegments(JSONArray target, long rangeStart, long rangeEnd,
+                                                   int intervalS, boolean includeText) throws Exception {
+        for (long t = rangeStart; t < rangeEnd; t += Math.max(1, intervalS)) {
+            long end = Math.min(rangeEnd, t + Math.max(1, intervalS));
+            if (end <= t) break;
+            JSONObject item = new JSONObject();
+            item.put("start_s", t);
+            item.put("end_s", end);
+            item.put("keywords", new JSONArray());
+            if (includeText) item.put("text", "");
+            target.put(item);
+        }
     }
 
     // ----------------------------------------------------------- stats/tools
