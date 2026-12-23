@@ -375,7 +375,7 @@ final class FrostedBackdropView extends View {
     }
 
     void setBlurRadiusDp(float value) {
-        this.blurRadiusDp = Math.max(4.0f, Math.min(60.0f, value));
+        this.blurRadiusDp = Math.max(4.0f, Math.min(160.0f, value));
         updateRenderEffect();
     }
 

@@ -321,8 +321,11 @@ final class NativeTheme {
         return dark ? 0x30000000 : 0x30F7F7FA;
     }
 
-    /** Maximum software blur radius used by drawer and player page headers. */
+    /** Maximum software blur radius used by player page headers and glass chrome. */
     static final float MAX_GLASS_BLUR_DP = 60.0f;
+
+    /** Extra-heavy backdrop blur shared by every bottom drawer surface. */
+    static final float DRAWER_BLUR_DP = 120.0f;
 
     static int drawerOutline(Context context) {
         return drawerOutline(context, isDark(context));

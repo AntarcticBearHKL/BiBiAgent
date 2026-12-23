@@ -450,7 +450,7 @@ class ChatDrawerOverlay extends FrameLayout {
         addView(this.sheet, new FrameLayout.LayoutParams(-1, NativeTheme.dp(context, 62.0f), Gravity.BOTTOM));
 
         this.sheetBackdrop = new FrostedBackdropView(context);
-        this.sheetBackdrop.setBlurRadiusDp(30.0f);
+        this.sheetBackdrop.setBlurRadiusDp(NativeTheme.DRAWER_BLUR_DP);
         this.sheetBackdrop.setGpuBlurEnabled(false);
         this.sheetBackdrop.setTint(NativeTheme.drawerTint(context, isDark()));
         this.sheet.addView(this.sheetBackdrop, new FrameLayout.LayoutParams(-1, -1));
@@ -3311,7 +3311,7 @@ class ChatDrawerOverlay extends FrameLayout {
         boolean dark = isDark();
         // Maximize blur for every drawer mode; the video drawer keeps the light
         // dock glass tint so it matches the player pages and bottom controls.
-        sheetBackdrop.setBlurRadiusDp(NativeTheme.MAX_GLASS_BLUR_DP);
+        sheetBackdrop.setBlurRadiusDp(NativeTheme.DRAWER_BLUR_DP);
         if (videoGlassActive() || mode == MODE_VIDEO) {
             sheetBackdrop.setTint(NativeTheme.videoGlassTint(context, dark));
         } else {

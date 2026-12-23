@@ -23,7 +23,7 @@ final class DrawerGlass {
 
     static FrostedBackdropView backdrop(Context context) {
         FrostedBackdropView blur = new FrostedBackdropView(context);
-        blur.setBlurRadiusDp(30.0f);
+        blur.setBlurRadiusDp(NativeTheme.DRAWER_BLUR_DP);
         blur.setGpuBlurEnabled(false);
         blur.setTint(NativeTheme.drawerTint(context, NativeTheme.isDark(context)));
         View source = activitySource(context);

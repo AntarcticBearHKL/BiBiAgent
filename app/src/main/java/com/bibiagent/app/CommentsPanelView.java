@@ -1468,8 +1468,20 @@ final class CommentsPanelView extends FrameLayout {
             }
         }
 
+        private void trackMovement(MotionEvent event) {
+            if (this.tracker == null) return;
+            // The root itself is translated/scaled while dragging, so local event
+            // coordinates feed back into the drag offset. Track raw screen coordinates.
+            MotionEvent copy = MotionEvent.obtain(event);
+            copy.offsetLocation(event.getRawX() - event.getX(), event.getRawY() - event.getY());
+            this.tracker.addMovement(copy);
+            copy.recycle();
+        }
+
         private void updateDrag(MotionEvent event) {
-            float dy = Math.max(0.0f, event.getY() - this.downY);
+            // Read raw Y: getY() is inverse-transformed by this view's own drag
+            // translation/scale, which makes the offset oscillate (visible jitter).
+            float dy = Math.max(0.0f, event.getRawY() - this.downY);
             float progress = Math.min(1.0f, dy / Math.max(1.0f, getHeight()));
             setTranslationY(dy);
             float scale = 1.0f - 0.22f * progress;
@@ -1481,11 +1493,11 @@ final class CommentsPanelView extends FrameLayout {
         private void finishDrag(MotionEvent event) {
             float velocity = 0.0f;
             if (this.tracker != null) {
-                this.tracker.addMovement(event);
+                trackMovement(event);
                 this.tracker.computeCurrentVelocity(1000);
                 velocity = this.tracker.getYVelocity();
             }
-            float dy = Math.max(0.0f, event.getY() - this.downY);
+            float dy = Math.max(0.0f, event.getRawY() - this.downY);
             this.dragging = false;
             recycleTracker();
             if (dy > this.threshold || velocity > this.fling) {
@@ -1544,17 +1556,17 @@ final class CommentsPanelView extends FrameLayout {
                     setScaleX(1.0f);
                     setScaleY(1.0f);
                     setAlpha(1.0f);
-                    this.downX = event.getX();
-                    this.downY = event.getY();
+                    this.downX = event.getRawX();
+                    this.downY = event.getRawY();
                     this.dragging = false;
                     recycleTracker();
                     this.tracker = VelocityTracker.obtain();
-                    this.tracker.addMovement(event);
+                    trackMovement(event);
                     return super.dispatchTouchEvent(event);
                 case MotionEvent.ACTION_MOVE:
-                    if (this.tracker != null) this.tracker.addMovement(event);
-                    float dx = event.getX() - this.downX;
-                    float dy = event.getY() - this.downY;
+                    trackMovement(event);
+                    float dx = event.getRawX() - this.downX;
+                    float dy = event.getRawY() - this.downY;
                     if (!this.dragging && dy > this.slop && dy > Math.abs(dx) * 1.15f
                         && (this.host == null || this.host.canDismiss())) {
                         beginDrag(event);

@@ -492,7 +492,7 @@ final class FishView extends FrameLayout {
         sheetParams.gravity = Gravity.BOTTOM;
         addView(drawerSheet, sheetParams);
         FrostedBackdropView drawerBlur = new FrostedBackdropView(context);
-        drawerBlur.setBlurRadiusDp(30.0f);
+        drawerBlur.setBlurRadiusDp(NativeTheme.DRAWER_BLUR_DP);
         drawerBlur.setGpuBlurEnabled(false);
         drawerBlur.setTint(NativeTheme.drawerTint(context, NativeTheme.isDark(context)));
         drawerBlur.setSource(threadScroll);

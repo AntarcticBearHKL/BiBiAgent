@@ -704,7 +704,7 @@ final class PlayerOverlay extends FrameLayout {
         // strip and the bottom buttons read as one continuous frosted control.
         this.dockBlur = new FrostedBackdropView(context);
         this.dockBlur.setClickable(false);
-        this.dockBlur.setBlurRadiusDp(24.0f);
+        this.dockBlur.setBlurRadiusDp(NativeTheme.DRAWER_BLUR_DP);
         this.dockBlur.setGpuBlurEnabled(false);
         this.dockBlur.setTint(NativeTheme.dockGlassTint(context));
         LinearLayout dockRow = new LinearLayout(context);
