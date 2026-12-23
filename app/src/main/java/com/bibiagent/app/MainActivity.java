@@ -303,6 +303,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         this.content.setBackgroundColor(NativeTheme.background(this));
         this.root.addView(this.content, new FrameLayout.LayoutParams(-1, -1));
         this.tabBar = new GlassTabBarView(this);
+        this.tabBar.setForcedDark(HomeFeedLayout.isImmersive(this));
         this.homeDrawerHost = new ChatDrawerOverlay.Host() {
             @Override
             public void onDrawerModeChanged(int mode) {
@@ -511,6 +512,11 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
     }
 
     private boolean shouldForceDarkDrawer() {
+        if (this.feed == null && this.currentView == null) {
+            return HomeFeedLayout.isImmersive(this)
+                && this.overlay == null && this.myView == null && !hasModuleOverlay()
+                && this.loginGateView == null && !this.playerOpening;
+        }
         return this.overlay == null
             && this.searchVisible == false
             && this.myView == null
