@@ -1253,6 +1253,7 @@ final class PlayerOverlay extends FrameLayout {
         ChatDrawerOverlay drawer = this.chatDrawer;
         this.chatDrawer = null;
         if (drawer.isExpanded()) drawer.closeDrawer();
+        drawer.clearSuppressedRestore();
         drawer.setHost(null);
         if (restoreHome && drawer instanceof GlassTabBarView) {
             ((GlassTabBarView) drawer).detachPlayerPeek();

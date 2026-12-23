@@ -300,9 +300,20 @@ class ChatDrawerOverlay extends FrameLayout {
     private boolean pollInFlight;
     private boolean pollHasResult;
     private boolean restoringOpenState;
+    private OpenState suppressedOpenState;
+    private boolean sheetRelayoutPosted;
     private boolean suppressChatAutoScroll;
     private int restoredChatScrollY;
     private long restoreViewportUntilMs;
+    private final Runnable sheetRelayoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            sheetRelayoutPosted = false;
+            if (killed) return;
+            sheet.forceLayout();
+            sheet.requestLayout();
+        }
+    };
     private int restoreHistoryPos = RecyclerView.NO_POSITION;
     private int restoreHistoryOffset;
     private int restoreFavoritesPos = RecyclerView.NO_POSITION;
@@ -742,8 +753,14 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     void setHost(Host value) {
+        if (this.host != value) this.suppressedOpenState = null;
         this.host = value;
         applyBackdropStyle();
+    }
+
+    /** Drop any pending restore of a drawer that was hidden by a fullscreen/landscape video. */
+    void clearSuppressedRestore() {
+        this.suppressedOpenState = null;
     }
 
     void setFavoritesSource(FavoritesSource value) {
@@ -872,6 +889,7 @@ class ChatDrawerOverlay extends FrameLayout {
     void prepareHomePeekRestore() {
         this.peekHidden = false;
         this.peekAllowedByHost = true;
+        this.suppressedOpenState = null;
     }
 
     void syncPeekAfterViewSwap(boolean animate) {
@@ -903,8 +921,13 @@ class ChatDrawerOverlay extends FrameLayout {
     private void updatePeekVisibility(boolean animate) {
         boolean visible = peekAllowedByHost && !peekHidden;
         if (!visible && (isExpandedMode(mode) || peekDragPreview)) {
-            // Entering fullscreen (or another peek-suppressed state) discards any
-            // expanded drawer immediately so it never stretches over the video.
+            // Entering fullscreen/landscape hides the expanded drawer immediately so it
+            // never stretches over the video. Remember where the user was so returning
+            // to the half-screen video can reopen the same panel in place.
+            if (isExpandedMode(mode)) {
+                OpenState snapshot = captureOpenState();
+                if (snapshot != null) this.suppressedOpenState = snapshot;
+            }
             if (sheetAnimator != null) {
                 sheetAnimator.cancel();
                 sheetAnimator = null;
@@ -929,6 +952,12 @@ class ChatDrawerOverlay extends FrameLayout {
         }
         if (visible) {
             if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
+            if (suppressedOpenState != null && mode == MODE_HIDDEN) {
+                OpenState restore = suppressedOpenState;
+                suppressedOpenState = null;
+                restoreOpenStateImmediate(restore);
+                return;
+            }
             if (mode == MODE_HIDDEN) {
                 setMode(MODE_COLLAPSED, animate);
             } else if (sheet.getTranslationY() > 0.5f || sheet.getAlpha() < 0.999f) {
@@ -3092,6 +3121,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
     void setMode(int nextMode, boolean animate) {
         if (killed) return;
+        if (nextMode != MODE_HIDDEN && !restoringOpenState) suppressedOpenState = null;
         abortPeekDragPreview();
         if (nextMode == MODE_COLLAPSED && (!peekAllowedByHost || peekHidden)) nextMode = MODE_HIDDEN;
         int previous = mode;
@@ -3339,6 +3369,19 @@ class ChatDrawerOverlay extends FrameLayout {
             // Extend the sheet background past the bottom edge so stroke anti-aliasing
             // or the gesture-nav inset can never show a thin seam above the screen edge.
             sheet.setLayoutParams(lp);
+        }
+        // A rotation can swap visibility and sheet height during the same layout pass:
+        // the layout parameters then already look up to date while the sheet still
+        // holds its pre-rotation measured height and expanded frame. Force a fresh
+        // measure/layout on the next frame whenever the sheet bounds are stale.
+        if (sheet.getVisibility() == VISIBLE && (sheet.getMeasuredHeight() != layoutHeight
+            || sheet.getHeight() != layoutHeight || sheet.getWidth() != getWidth())) {
+            sheet.forceLayout();
+            sheet.requestLayout();
+            if (!sheetRelayoutPosted) {
+                sheetRelayoutPosted = true;
+                sheet.post(sheetRelayoutRunnable);
+            }
         }
         updateShadowForSheet();
     }
