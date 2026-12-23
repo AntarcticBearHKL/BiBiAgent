@@ -153,6 +153,7 @@ class ChatDrawerOverlay extends FrameLayout {
     });
     private final FrameLayout peekSlot;
     private View peekView;
+    private int peekContentHeight = -1;
     private final FrameLayout panelHost;
     private final LinearLayout historyPanel;
     private final LinearLayout chatPanel;
@@ -662,7 +663,7 @@ class ChatDrawerOverlay extends FrameLayout {
         askInputRow.addView(this.askSend, new LinearLayout.LayoutParams(dp(32), dp(32)));
         askFoot.addView(askInputRow, new LinearLayout.LayoutParams(-1, -2));
         TextView askTip = new TextView(context);
-        askTip.setText("进阶分析未完成时先排队，完成后在本视频唯一对话中自动处理");
+        askTip.setText("不用等速览和分析完成，提问会立刻处理；分析完成后上下文自动补全");
         askTip.setTextColor(drawerSubtle());
         askTip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f);
         askTip.setGravity(Gravity.CENTER);
@@ -670,7 +671,7 @@ class ChatDrawerOverlay extends FrameLayout {
         tipLp.topMargin = dp(7);
         askFoot.addView(askTip, tipLp);
 
-        // video-scoped AI window: AI 速览 / AI 进阶分析 / AI 时间轴 / AI 问话
+        // video-scoped AI window: 速览 / 分析 / 时间轴 / 提问
         this.videoPanel = new VideoAiPanel(context, new VideoAiPanel.Callbacks() {
             @Override
             public AgentEngine engine() {
@@ -715,6 +716,7 @@ class ChatDrawerOverlay extends FrameLayout {
 
     void setHost(Host value) {
         this.host = value;
+        applyBackdropStyle();
     }
 
     void setFavoritesSource(FavoritesSource value) {
@@ -743,7 +745,10 @@ class ChatDrawerOverlay extends FrameLayout {
      */
     void setPeekView(View view, boolean animate) {
         final View previous = this.peekView;
-        if (previous == view) return;
+        if (previous == view) {
+            restorePeekSlotLayout();
+            return;
+        }
         if (this.peekSwapAnimator != null) {
             this.peekSwapAnimator.cancel();
             this.peekSwapAnimator = null;
@@ -756,19 +761,27 @@ class ChatDrawerOverlay extends FrameLayout {
             previous.setAlpha(1f);
             previous.setTranslationY(0f);
         }
-        this.peekView = view;
         if (view == null) {
+            this.peekView = null;
+            this.peekContentHeight = -1;
             if (previous != null && previous.getParent() == this.peekSlot) this.peekSlot.removeView(previous);
+            restorePeekSlotLayout();
             return;
         }
         ViewParent parent = view.getParent();
         if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(view);
+        final int oldHeight = peekHeightFor(previous);
+        final int newContentHeight = measurePeekContentHeight(view);
+        final int newHeight = NativeTheme.dp(context, 28.0f) + navInset + newContentHeight;
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2);
         boolean canAnimate = animate && previous != null && previous.getParent() == this.peekSlot
             && mode == MODE_COLLAPSED && sheet.getVisibility() == VISIBLE && getWidth() > 0
             && sheetAnimator == null;
         if (!canAnimate) {
             if (previous != null && previous.getParent() == this.peekSlot) this.peekSlot.removeView(previous);
+            this.peekView = view;
+            this.peekContentHeight = newContentHeight;
+            restorePeekSlotLayout();
             this.peekSlot.addView(view, lp);
             this.peekSlot.post(new Runnable() {
                 @Override
@@ -780,11 +793,12 @@ class ChatDrawerOverlay extends FrameLayout {
             });
             return;
         }
-        final int oldHeight = peekHeightFor(previous);
         view.setAlpha(0f);
         view.setTranslationY(dp(5f));
         this.peekSlot.addView(view, lp);
-        final int newHeight = peekHeightFor(view);
+        this.peekView = view;
+        this.peekContentHeight = newContentHeight;
+        restorePeekSlotLayout();
         final float shift = dp(6f);
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(230L);
@@ -1623,7 +1637,7 @@ class ChatDrawerOverlay extends FrameLayout {
         panel.addView(this.chatScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         this.chatPending = new TextView(context);
-        this.chatPending.setText("视频进阶分析进行中 · 完成后自动回答");
+        this.chatPending.setText("");
         this.chatPending.setTextColor(accent());
         this.chatPending.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         this.chatPending.setGravity(Gravity.CENTER);
@@ -2360,8 +2374,9 @@ class ChatDrawerOverlay extends FrameLayout {
     private void restorePeekSlotLayout() {
         if (peekSlot == null) return;
         ViewGroup.LayoutParams lp = peekSlot.getLayoutParams();
-        if (lp != null && lp.height != -2) {
-            lp.height = -2;
+        int targetHeight = peekContentHeight > 0 ? peekContentHeight : -2;
+        if (lp != null && lp.height != targetHeight) {
+            lp.height = targetHeight;
             peekSlot.setLayoutParams(lp);
         }
     }
@@ -2534,6 +2549,7 @@ class ChatDrawerOverlay extends FrameLayout {
     }
 
     private void applyModePanels(int value) {
+        applyBackdropStyle();
         cancelPanelAnimator();
         peekSlot.animate().cancel();
         boolean collapsed = value == MODE_COLLAPSED;
@@ -3077,21 +3093,42 @@ class ChatDrawerOverlay extends FrameLayout {
         return peekHeightFor(peekView);
     }
 
+    private static void forceLayoutTree(View view) {
+        if (view == null) return;
+        view.forceLayout();
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i += 1) {
+                forceLayoutTree(group.getChildAt(i));
+            }
+        }
+    }
+
+    /**
+     * Measure a peek view's intrinsic height once when it is swapped in. The
+     * peek slot is then pinned to that height so widening the sheet while a peek
+     * drag/open animation runs can never stretch the inner peek view (which used
+     * to leave the closed drawer stuck at a half-open height with a blank gap).
+     */
+    private int measurePeekContentHeight(View peek) {
+        if (peek == null) return NativeTheme.dp(context, 68.0f);
+        int width = Math.max(1, getWidth() > 0 ? getWidth() : context.getResources().getDisplayMetrics().widthPixels);
+        forceLayoutTree(peek);
+        peek.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+        int measured = peek.getMeasuredHeight();
+        if (measured <= 0 && peek.getLayoutParams() != null && peek.getLayoutParams().height > 0) {
+            measured = peek.getLayoutParams().height;
+        }
+        if (measured <= 0) measured = NativeTheme.dp(context, 68.0f);
+        return measured;
+    }
+
     private int peekHeightFor(View peek) {
         int h = NativeTheme.dp(context, 28.0f) + navInset;
-        if (peek != null) {
-            peek.measure(MeasureSpec.makeMeasureSpec(Math.max(1, getWidth() > 0 ? getWidth() : context.getResources().getDisplayMetrics().widthPixels), MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-            int measured = peek.getMeasuredHeight();
-            if (measured <= 0 && peek.getLayoutParams() != null && peek.getLayoutParams().height > 0) {
-                measured = peek.getLayoutParams().height;
-            }
-            if (measured <= 0) measured = NativeTheme.dp(context, 68.0f);
-            h += measured;
-        } else {
-            h += NativeTheme.dp(context, 68.0f);
-        }
-        return h;
+        if (peek == null) return h + NativeTheme.dp(context, 68.0f);
+        if (peek == this.peekView && this.peekContentHeight > 0) return h + this.peekContentHeight;
+        return h + measurePeekContentHeight(peek);
     }
 
     private int historyHeight() {
@@ -3140,15 +3177,41 @@ class ChatDrawerOverlay extends FrameLayout {
         applyDrawerTheme();
     }
 
+    /** True while the drawer is attached to an active player window. */
+    private boolean videoGlassActive() {
+        if (host == null) return false;
+        try {
+            String bvid = host.currentVideoBvid();
+            return bvid != null && !bvid.trim().isEmpty();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * One glass material for the whole video drawer: use the exact same blur
+     * radius and tint as the player's bottom 3-button dock so the peek/dock,
+     * expanded sheet and rounded corners read as one continuous frosted panel.
+     */
+    private void applyBackdropStyle() {
+        if (sheetBackdrop == null) return;
+        boolean dark = isDark();
+        if (videoGlassActive()) {
+            sheetBackdrop.setBlurRadiusDp(24.0f);
+            sheetBackdrop.setTint(dark ? 0x30000000 : 0x30F7F7FA);
+        } else {
+            sheetBackdrop.setBlurRadiusDp(30.0f);
+            sheetBackdrop.setTint(NativeTheme.drawerTint(context, dark));
+        }
+    }
+
     private void applyDrawerTheme() {
         boolean dark = isDark();
         if (sheetBgDrawable != null) {
             sheetBgDrawable.setColor(NativeTheme.drawerSheet(context, dark));
             sheetBgDrawable.setStroke(0, 0);
         }
-        if (sheetBackdrop != null) {
-            sheetBackdrop.setTint(NativeTheme.drawerTint(context, dark));
-        }
+        applyBackdropStyle();
         if (gripBarView != null) {
             gripBarView.setBackground(NativeTheme.rounded(dark ? 0x40FFFFFF : 0x2E111827, dp(2)));
         }
@@ -4165,9 +4228,7 @@ class ChatDrawerOverlay extends FrameLayout {
             changed = true;
         }
         updateChatHeader();
-        boolean ready = isVideoAnalysisReady(sidebarBvid(dbChatId, meta));
-        chatPending.setVisibility(sidebar && !ready ? VISIBLE : GONE);
-        chatPending.setText(ready ? "" : "视频进阶分析进行中 · 完成后自动回复");
+        chatPending.setVisibility(GONE);
         if (changed) {
             chatScroll.post(new Runnable() {
                 @Override
@@ -4983,10 +5044,8 @@ class ChatDrawerOverlay extends FrameLayout {
         }
         boolean sidebar = isSidebarChat(dbChatId);
         if (sidebar) {
-            String bvid = sidebarBvid(dbChatId, dbMeta);
-            boolean ready = isVideoAnalysisReady(bvid);
-            chatSub.setText(ready ? "● 视频唯一对话 · 视频上下文已就绪" : "● 视频唯一对话 · 进阶分析进行中，完成后自动回答");
-            chatSub.setTextColor(ready ? accent() : drawerMuted());
+            chatSub.setText("● 视频唯一对话 · 可随时提问");
+            chatSub.setTextColor(accent());
             chatInput.setHint("问这个视频的任何问题…");
         } else {
             chatSub.setText("对话历史 · 继续追问");
@@ -4998,9 +5057,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private void updatePhaseUi() {
         updateChatHeader();
         if (mode == MODE_CHAT) {
-            boolean sidebar = isSidebarChat(dbChatId);
-            boolean ready = !sidebar || isVideoAnalysisReady(sidebarBvid(dbChatId, dbMeta));
-            chatPending.setVisibility(sidebar && !ready ? VISIBLE : GONE);
+            chatPending.setVisibility(GONE);
         }
         if (mode == MODE_ASK) updateAskStatus();
     }
@@ -5030,32 +5087,17 @@ class ChatDrawerOverlay extends FrameLayout {
 
     private void updateAskStatus() {
         if (askStatusMain == null) return;
-        String phase = engine == null || engine.sidebar() == null ? "missing" : engine.sidebar().phaseOf(askBvid);
-        boolean loopActive = engine != null && engine.sidebar() != null && engine.sidebar().isLoopActive(askBvid);
-        boolean ready = "ready".equals(phase) && !loopActive;
         if (askFramePath.isEmpty()) {
             askStatusMain.setText("正在截取圈选画面…");
             askStatusSub.setText("马上把圈住的这一帧作为图片输入，不用重新画。");
             askProgress.setProgress(18);
-        } else if (ready) {
-            askStatusMain.setText("视频分析已完成 · 可以直接提问");
-            askStatusSub.setText("已带上这个视频的完整上下文；发送后回答会直接进入本视频唯一对话。");
-            askProgress.setProgress(100);
-        } else if ("enriching".equals(phase)) {
-            askStatusMain.setText("视频进阶分析进行中 · 2 / 3");
-            askStatusSub.setText("完成后自动发送这条提问并带视频上下文回答，不用重新画圈。");
-            askProgress.setProgress(66);
-        } else if ("draft".equals(phase)) {
-            askStatusMain.setText("视频进阶分析进行中 · 1 / 3");
-            askStatusSub.setText("完成后自动发送这条提问并带视频上下文回答，不用重新画圈。");
-            askProgress.setProgress(36);
-        } else {
-            askStatusMain.setText("正在准备当前视频的上下文…");
-            askStatusSub.setText("分析完成后会在本视频唯一对话中自动处理这条提问。");
-            askProgress.setProgress(10);
+            askStatusMain.setTextColor(accent());
+            return;
         }
-        boolean waiting = !ready;
-        askStatusMain.setTextColor(waiting ? accent() : (isDark() ? 0xFF7ED6A8 : 0xFF1F7A58));
+        askStatusMain.setText("视频已就绪 · 可以直接提问");
+        askStatusSub.setText("不用等速览和分析完成，提问会立刻处理；分析结果完成后会自动补进后续上下文。");
+        askProgress.setProgress(100);
+        askStatusMain.setTextColor(isDark() ? 0xFF7ED6A8 : 0xFF1F7A58);
     }
 
     private void submitAsk(String rawQuestion) {

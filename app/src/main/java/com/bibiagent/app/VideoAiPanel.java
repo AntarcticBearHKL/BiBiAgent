@@ -37,10 +37,14 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -48,22 +52,24 @@ import java.util.concurrent.ThreadFactory;
 /**
  * Video-scoped AI window shown inside the shared bottom drawer.
  *
- * One video -> one window with four tabs (and their persisted records):
- *   0 AI 速览      overview blocks written by the sidebar agent
- *   1 AI 进阶分析  live process + insights + clips
- *   2 AI 时间轴    clips mapped onto a timeline track/list
- *   3 AI 问话      video Q&A transcript + composer
+ * One video -> one window with four content tabs:
+ *   0 速览    overview paragraphs written incrementally by the quick analysis
+ *   1 分析    structured insights written incrementally by the analysis process
+ *   2 时间轴  full-video chapters/clips, tap to seek
+ *   3 提问    immediate Q&A transcript + composer (never waits for the two analyses)
  *
- * All content is read from the video's own sidebar conversation and bundle
- * (SQLite / ai_sidebar cache), so re-opening a video restores immediately.
+ * The top-right icon switches to the raw agent conversation (process steps) and
+ * back; the default view is always the content tabs. Incomplete tabs show a
+ * skeleton screen instead of status text, and content is diffed into stable rows
+ * so incremental inserts animate without rebuilding the list or jumping scroll.
  */
 final class VideoAiPanel extends LinearLayout {
     static final int TAB_OVERVIEW = 0;
     static final int TAB_ADVANCED = 1;
     static final int TAB_TIMELINE = 2;
     static final int TAB_ASK = 3;
-    private static final String[] TAB_LABELS = {"AI 速览", "AI 进阶分析", "AI 时间轴", "AI 问话"};
-    private static final long POLL_MS = 380L;
+    private static final String[] TAB_LABELS = {"速览", "分析", "时间轴", "提问"};
+    private static final long POLL_MS = 360L;
     private static final int CACHE_LIMIT = 8;
 
     interface Callbacks {
@@ -82,7 +88,202 @@ final class VideoAiPanel extends LinearLayout {
         JSONObject bundle;
         AgentModels.Chat chat;
         boolean analyzing;
+        boolean askActive;
         String sig = "";
+    }
+
+    private static final class RowEntry {
+        String key;
+        String sig;
+        View view;
+    }
+
+    private interface RowBinder<T> {
+        String keyOf(T item);
+        String sigOf(T item);
+        View createView(T item);
+        void bindView(View view, T item);
+    }
+
+    /** Generic keyed incremental list: reuses row views, updates in place, animates only new rows. */
+    private final class IncrementalList<T> {
+        private final LinearLayout box;
+        private final LinkedHashMap<String, RowEntry> entries = new LinkedHashMap<>();
+        private boolean builtOnce;
+
+        IncrementalList(LinearLayout box) {
+            this.box = box;
+        }
+
+        boolean render(List<T> items, boolean allowAnimate, RowBinder<T> binder) {
+            LinkedHashMap<String, T> desired = new LinkedHashMap<>();
+            if (items != null) {
+                for (int i = 0; i < items.size(); i += 1) {
+                    T item = items.get(i);
+                    if (item == null) continue;
+                    String key = binder.keyOf(item);
+                    if (key == null || key.isEmpty()) key = "row-" + i;
+                    String unique = key;
+                    int n = 2;
+                    while (desired.containsKey(unique)) {
+                        unique = key + "#" + n;
+                        n += 1;
+                    }
+                    desired.put(unique, item);
+                }
+            }
+            boolean changed = false;
+            Iterator<Map.Entry<String, RowEntry>> it = entries.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, RowEntry> e = it.next();
+                if (!desired.containsKey(e.getKey())) {
+                    RowEntry entry = e.getValue();
+                    if (entry != null && entry.view != null && entry.view.getParent() == box) {
+                        box.removeView(entry.view);
+                    }
+                    it.remove();
+                    changed = true;
+                }
+            }
+            boolean animate = allowAnimate && builtOnce && box.isShown();
+            int index = 0;
+            for (Map.Entry<String, T> de : desired.entrySet()) {
+                String key = de.getKey();
+                T item = de.getValue();
+                RowEntry entry = entries.get(key);
+                boolean isNew = false;
+                if (entry == null) {
+                    View v = binder.createView(item);
+                    if (v == null) continue;
+                    entry = new RowEntry();
+                    entry.key = key;
+                    entry.sig = binder.sigOf(item);
+                    entry.view = v;
+                    entries.put(key, entry);
+                    isNew = true;
+                } else {
+                    String sig = binder.sigOf(item);
+                    if (sig == null) sig = "";
+                    if (!sig.equals(entry.sig)) {
+                        binder.bindView(entry.view, item);
+                        entry.sig = sig;
+                        changed = true;
+                    }
+                }
+                int at = box.indexOfChild(entry.view);
+                if (at != index) {
+                    ViewGroup.LayoutParams lp = entry.view.getLayoutParams();
+                    if (entry.view.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) entry.view.getParent()).removeView(entry.view);
+                    }
+                    int insertAt = Math.min(index, box.getChildCount());
+                    if (lp != null) box.addView(entry.view, insertAt, lp);
+                    else box.addView(entry.view, insertAt);
+                    changed = true;
+                }
+                if (isNew) {
+                    changed = true;
+                    if (animate) animateInsert(entry.view, false);
+                }
+                index += 1;
+            }
+            builtOnce = true;
+            return changed;
+        }
+
+        void clear() {
+            box.removeAllViews();
+            entries.clear();
+            builtOnce = false;
+        }
+
+        int count() {
+            return entries.size();
+        }
+    }
+
+    private static final class OverviewRow {
+        final String key;
+        final String text;
+
+        OverviewRow(String key, String text) {
+            this.key = key;
+            this.text = text;
+        }
+    }
+
+    private static final class InsightRow {
+        static final int TYPE_MAIN = 0;
+        static final int TYPE_SECTION = 1;
+        static final int TYPE_POINT = 2;
+        final int type;
+        final String key;
+        final String a;
+        final String b;
+
+        InsightRow(int type, String key, String a, String b) {
+            this.type = type;
+            this.key = key;
+            this.a = a == null ? "" : a;
+            this.b = b == null ? "" : b;
+        }
+    }
+
+    private static final class TimelineRowData {
+        final String key;
+        final String sig;
+        final double start;
+        final double end;
+        final String title;
+        final String reason;
+        final int color;
+
+        TimelineRowData(String key, String sig, double start, double end,
+                        String title, String reason, int color) {
+            this.key = key;
+            this.sig = sig;
+            this.start = start;
+            this.end = end;
+            this.title = title;
+            this.reason = reason;
+            this.color = color;
+        }
+    }
+
+    private static final class AskRowData {
+        final String key;
+        final String sig;
+        final AgentModels.Step step;
+        final boolean user;
+
+        AskRowData(String key, String sig, AgentModels.Step step, boolean user) {
+            this.key = key;
+            this.sig = sig;
+            this.step = step;
+            this.user = user;
+        }
+    }
+
+    private static final class ProcessRowData {
+        final String key;
+        final String sig;
+        final AgentModels.Step step;
+
+        ProcessRowData(String key, String sig, AgentModels.Step step) {
+            this.key = key;
+            this.sig = sig;
+            this.step = step;
+        }
+    }
+
+    private static final class EmptyState {
+        final LinearLayout root;
+        final TextView button;
+
+        EmptyState(LinearLayout root, TextView button) {
+            this.root = root;
+            this.button = button;
+        }
     }
 
     private final Context context;
@@ -115,29 +316,60 @@ final class VideoAiPanel extends LinearLayout {
 
     // header + tabs
     private final LinearLayout topBar;
+    private final FrameLayout tabRowWrap;
+    private final LinearLayout tabRow;
+    private final TextView conversationTitle;
+    private final ImageView conversationToggle;
     private final TextView[] tabViews = new TextView[4];
-    private FrameLayout tabRowWrap;
-    private View tabIndicator;
+    private final View tabIndicator;
     private ValueAnimator tabStyleAnimator;
     private final android.animation.ArgbEvaluator argbEvaluator = new android.animation.ArgbEvaluator();
 
-    // tab containers
+    // body + tab containers
+    private final FrameLayout bodyHost;
     private final FrameLayout tabHost;
     private final ScrollView overviewScroll;
-    private final LinearLayout overviewBox;
+    private final LinearLayout overviewContent;
+    private final LinearLayout overviewItems;
+    private final VideoAiSkeletonView overviewSkeleton;
+    private final EmptyState overviewEmpty;
     private final ScrollView advancedScroll;
-    private final LinearLayout advancedBox;
+    private final LinearLayout advancedContent;
+    private final LinearLayout advancedItems;
+    private final VideoAiSkeletonView advancedSkeleton;
+    private final EmptyState advancedEmpty;
     private final ScrollView timelineScroll;
-    private final LinearLayout timelineBox;
+    private final LinearLayout timelineContent;
+    private final LinearLayout timelineHead;
+    private final TextView timelineSummary;
+    private final TextView timelineHint;
+    private final LinearLayout timelineTrack;
+    private final LinearLayout timelineItems;
+    private final VideoAiSkeletonView timelineSkeleton;
+    private final EmptyState timelineEmpty;
     private final LinearLayout askTab;
     private final ScrollView askScroll;
-    private final LinearLayout askBox;
-    private final TextView askPending;
+    private final LinearLayout askContent;
+    private final LinearLayout askItems;
+    private final VideoAiSkeletonView askPendingSkeleton;
+    private final EmptyState askEmpty;
     private final EditText askInput;
     private final TextView askSend;
     private FrostedInputBox askInputBox;
-    private View backdropSource;
+    private final ScrollView conversationScroll;
+    private final LinearLayout conversationContent;
+    private final LinearLayout conversationItems;
+    private final VideoAiSkeletonView conversationSkeleton;
+    private final EmptyState conversationEmpty;
+
+    private final IncrementalList<OverviewRow> overviewList;
+    private final IncrementalList<InsightRow> advancedList;
+    private final IncrementalList<TimelineRowData> timelineList;
+    private final IncrementalList<AskRowData> askList;
+    private final IncrementalList<ProcessRowData> conversationList;
+
     private final ScrollView[] scrollViews = new ScrollView[4];
+    private View backdropSource;
     private ValueAnimator tabContentAnimator;
 
     // state
@@ -152,10 +384,13 @@ final class VideoAiPanel extends LinearLayout {
     private boolean loading;
     private boolean starting;
     private boolean sending;
-    private boolean askAtBottom = true;
+    private boolean askAutoFollow = true;
+    private boolean askPendingVisible;
+    private boolean showConversation;
+    private String timelineTrackSig = "";
     private Snapshot snap;
-    private final String[] renderedSigs = {"", "", "", ""};
     private final int[] scrollY = {0, 0, 0, 0};
+    private int conversationScrollY;
 
     private final Runnable pollRunnable = new Runnable() {
         @Override
@@ -172,27 +407,27 @@ final class VideoAiPanel extends LinearLayout {
         setBackgroundColor(0);
         setClickable(true);
 
-        // ----- drawer switcher only (no title header / close button)
+        // ----- switched tab strip + top-right conversation toggle icon
         this.topBar = new LinearLayout(context);
-        this.topBar.setOrientation(VERTICAL);
+        this.topBar.setOrientation(HORIZONTAL);
+        this.topBar.setGravity(Gravity.CENTER_VERTICAL);
         this.topBar.setBackgroundColor(0);
+        this.topBar.setPadding(dp(13), dp(8), dp(10), dp(8));
 
         this.tabRowWrap = new FrameLayout(context);
-        this.tabRowWrap.setPadding(dp(13), dp(8), dp(13), dp(8));
         this.tabIndicator = new View(context);
-        GradientDrawable indicatorBg = NativeTheme.rounded(NativeTheme.tabPill(context), dp(10));
-        this.tabIndicator.setBackground(indicatorBg);
+        this.tabIndicator.setBackground(NativeTheme.rounded(NativeTheme.tabPill(context), dp(10)));
         this.tabRowWrap.addView(this.tabIndicator,
             new FrameLayout.LayoutParams(0, dp(42), Gravity.TOP | Gravity.START));
-        LinearLayout tabRow = new LinearLayout(context);
-        tabRow.setOrientation(HORIZONTAL);
+        this.tabRow = new LinearLayout(context);
+        this.tabRow.setOrientation(HORIZONTAL);
         for (int i = 0; i < 4; i += 1) {
             final int index = i;
             TextView tabView = new TextView(context);
             tabView.setText(TAB_LABELS[i]);
             tabView.setGravity(Gravity.CENTER);
             tabView.setSingleLine(true);
-            tabView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.0f);
+            tabView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.4f);
             tabView.setContentDescription(TAB_LABELS[i]);
             tabView.setOnClickListener(new OnClickListener() {
                 @Override
@@ -204,10 +439,10 @@ final class VideoAiPanel extends LinearLayout {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
             lp.leftMargin = dp(2);
             lp.rightMargin = dp(2);
-            tabRow.addView(tabView, lp);
+            this.tabRow.addView(tabView, lp);
             this.tabViews[i] = tabView;
         }
-        this.tabRowWrap.addView(tabRow, new FrameLayout.LayoutParams(-1, dp(42)));
+        this.tabRowWrap.addView(this.tabRow, new FrameLayout.LayoutParams(-1, dp(42)));
         this.tabRowWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
@@ -215,74 +450,187 @@ final class VideoAiPanel extends LinearLayout {
                 if ((right - left) != (oldRight - oldLeft)) positionTabIndicator(tab, false);
             }
         });
-        this.topBar.addView(this.tabRowWrap, new LinearLayout.LayoutParams(-1, -2));
+        this.topBar.addView(this.tabRowWrap, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        this.conversationTitle = new TextView(context);
+        this.conversationTitle.setText("对话内容");
+        this.conversationTitle.setTextColor(NativeTheme.foreground(context));
+        this.conversationTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        this.conversationTitle.setTypeface(NativeTheme.titleTypeface());
+        this.conversationTitle.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        this.conversationTitle.setPadding(dp(8), 0, 0, 0);
+        this.conversationTitle.setVisibility(GONE);
+        this.topBar.addView(this.conversationTitle, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        this.conversationToggle = new ImageView(context);
+        this.conversationToggle.setImageResource(R.drawable.ic_video_ai_conversation);
+        this.conversationToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        this.conversationToggle.setPadding(dp(8), dp(8), dp(8), dp(8));
+        this.conversationToggle.setContentDescription("查看对话内容");
+        this.conversationToggle.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                setConversationMode(!showConversation);
+            }
+        });
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        toggleLp.leftMargin = dp(6);
+        this.topBar.addView(this.conversationToggle, toggleLp);
         addView(this.topBar, new LinearLayout.LayoutParams(-1, -2));
 
         View line = new View(context);
         line.setBackgroundColor(NativeTheme.hairline(context));
         addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.6f))));
 
-        // ----- tab body
+        // ----- body host: content tabs + conversation view
+        this.bodyHost = new FrameLayout(context);
         this.tabHost = new FrameLayout(context);
-        addView(this.tabHost, new LinearLayout.LayoutParams(-1, 0, 1f));
+        this.bodyHost.addView(this.tabHost, new FrameLayout.LayoutParams(-1, -1));
+        addView(this.bodyHost, new LinearLayout.LayoutParams(-1, 0, 1f));
 
+        // 0) 速览
         this.overviewScroll = makeScroll();
-        this.overviewBox = new LinearLayout(context);
-        this.overviewBox.setOrientation(VERTICAL);
-        this.overviewBox.setPadding(dp(16), dp(12), dp(16), dp(20));
-        this.overviewScroll.addView(this.overviewBox, new ScrollView.LayoutParams(-1, -2));
+        this.overviewScroll.setOnScrollChangeListener(new OnScrollChangeListener() {
+            @Override
+            public void onScrollChange(View view, int scrollX, int scrollYValue, int oldScrollX, int oldScrollY) {
+                scrollY[TAB_OVERVIEW] = scrollYValue;
+            }
+        });
+        this.overviewContent = new LinearLayout(context);
+        this.overviewContent.setOrientation(VERTICAL);
+        this.overviewContent.setPadding(dp(16), dp(12), dp(16), dp(20));
+        this.overviewItems = new LinearLayout(context);
+        this.overviewItems.setOrientation(VERTICAL);
+        this.overviewContent.addView(this.overviewItems, new LinearLayout.LayoutParams(-1, -2));
+        this.overviewSkeleton = new VideoAiSkeletonView(context);
+        this.overviewSkeleton.setMode(VideoAiSkeletonView.MODE_OVERVIEW);
+        this.overviewSkeleton.setVisibility(GONE);
+        LinearLayout.LayoutParams skLp = new LinearLayout.LayoutParams(-1, -2);
+        skLp.topMargin = dp(2);
+        this.overviewContent.addView(this.overviewSkeleton, skLp);
+        this.overviewEmpty = buildEmptyState("这个视频还没有速览",
+            "分析会边读边写速览，想到一段就插入一段。");
+        this.overviewEmpty.root.setVisibility(GONE);
+        this.overviewContent.addView(this.overviewEmpty.root, new LinearLayout.LayoutParams(-1, -2));
+        this.overviewScroll.addView(this.overviewContent, new ScrollView.LayoutParams(-1, -2));
         this.tabHost.addView(this.overviewScroll, new FrameLayout.LayoutParams(-1, -1));
         this.scrollViews[TAB_OVERVIEW] = this.overviewScroll;
 
+        // 1) 分析
         this.advancedScroll = makeScroll();
-        this.advancedBox = new LinearLayout(context);
-        this.advancedBox.setOrientation(VERTICAL);
-        this.advancedBox.setPadding(dp(16), dp(12), dp(16), dp(20));
-        this.advancedScroll.addView(this.advancedBox, new ScrollView.LayoutParams(-1, -2));
+        this.advancedScroll.setOnScrollChangeListener(new OnScrollChangeListener() {
+            @Override
+            public void onScrollChange(View view, int scrollX, int scrollYValue, int oldScrollX, int oldScrollY) {
+                scrollY[TAB_ADVANCED] = scrollYValue;
+            }
+        });
+        this.advancedContent = new LinearLayout(context);
+        this.advancedContent.setOrientation(VERTICAL);
+        this.advancedContent.setPadding(dp(16), dp(12), dp(16), dp(20));
+        this.advancedItems = new LinearLayout(context);
+        this.advancedItems.setOrientation(VERTICAL);
+        this.advancedContent.addView(this.advancedItems, new LinearLayout.LayoutParams(-1, -2));
+        this.advancedSkeleton = new VideoAiSkeletonView(context);
+        this.advancedSkeleton.setMode(VideoAiSkeletonView.MODE_ANALYSIS);
+        this.advancedSkeleton.setVisibility(GONE);
+        LinearLayout.LayoutParams askLp = new LinearLayout.LayoutParams(-1, -2);
+        askLp.topMargin = dp(2);
+        this.advancedContent.addView(this.advancedSkeleton, askLp);
+        this.advancedEmpty = buildEmptyState("还没有分析",
+            "分析会边读边写信息点，想到一条就插入一条。");
+        this.advancedEmpty.root.setVisibility(GONE);
+        this.advancedContent.addView(this.advancedEmpty.root, new LinearLayout.LayoutParams(-1, -2));
+        this.advancedScroll.addView(this.advancedContent, new ScrollView.LayoutParams(-1, -2));
         this.tabHost.addView(this.advancedScroll, new FrameLayout.LayoutParams(-1, -1));
         this.scrollViews[TAB_ADVANCED] = this.advancedScroll;
 
+        // 2) 时间轴
         this.timelineScroll = makeScroll();
-        this.timelineBox = new LinearLayout(context);
-        this.timelineBox.setOrientation(VERTICAL);
-        this.timelineBox.setPadding(dp(16), dp(12), dp(16), dp(20));
-        this.timelineScroll.addView(this.timelineBox, new ScrollView.LayoutParams(-1, -2));
+        this.timelineScroll.setOnScrollChangeListener(new OnScrollChangeListener() {
+            @Override
+            public void onScrollChange(View view, int scrollX, int scrollYValue, int oldScrollX, int oldScrollY) {
+                scrollY[TAB_TIMELINE] = scrollYValue;
+            }
+        });
+        this.timelineContent = new LinearLayout(context);
+        this.timelineContent.setOrientation(VERTICAL);
+        this.timelineContent.setPadding(dp(16), dp(12), dp(16), dp(20));
+        this.timelineHead = new LinearLayout(context);
+        this.timelineHead.setOrientation(VERTICAL);
+        LinearLayout summaryRow = new LinearLayout(context);
+        summaryRow.setOrientation(HORIZONTAL);
+        summaryRow.setGravity(Gravity.CENTER_VERTICAL);
+        this.timelineSummary = new TextView(context);
+        this.timelineSummary.setTextColor(dim());
+        this.timelineSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
+        this.timelineSummary.setTypeface(NativeTheme.bodyTypeface());
+        summaryRow.addView(this.timelineSummary, new LinearLayout.LayoutParams(0, -2, 1f));
+        this.timelineHint = new TextView(context);
+        this.timelineHint.setText("点击片段跳转");
+        this.timelineHint.setTextColor(accent());
+        this.timelineHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        this.timelineHint.setTypeface(NativeTheme.titleTypeface());
+        summaryRow.addView(this.timelineHint, new LinearLayout.LayoutParams(-2, -2));
+        this.timelineHead.addView(summaryRow, new LinearLayout.LayoutParams(-1, -2));
+        this.timelineTrack = new LinearLayout(context);
+        this.timelineTrack.setOrientation(HORIZONTAL);
+        LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(-1, dp(9));
+        trackLp.topMargin = dp(9);
+        trackLp.bottomMargin = dp(6);
+        this.timelineHead.addView(this.timelineTrack, trackLp);
+        this.timelineHead.setVisibility(GONE);
+        this.timelineContent.addView(this.timelineHead, new LinearLayout.LayoutParams(-1, -2));
+        this.timelineItems = new LinearLayout(context);
+        this.timelineItems.setOrientation(VERTICAL);
+        this.timelineContent.addView(this.timelineItems, new LinearLayout.LayoutParams(-1, -2));
+        this.timelineSkeleton = new VideoAiSkeletonView(context);
+        this.timelineSkeleton.setMode(VideoAiSkeletonView.MODE_TIMELINE);
+        this.timelineSkeleton.setVisibility(GONE);
+        LinearLayout.LayoutParams tlLp = new LinearLayout.LayoutParams(-1, -2);
+        tlLp.topMargin = dp(2);
+        this.timelineContent.addView(this.timelineSkeleton, tlLp);
+        this.timelineEmpty = buildEmptyState("还没有时间轴",
+            "分析会随进度生成整期分段，点一下就能跳转。");
+        this.timelineEmpty.root.setVisibility(GONE);
+        this.timelineContent.addView(this.timelineEmpty.root, new LinearLayout.LayoutParams(-1, -2));
+        this.timelineScroll.addView(this.timelineContent, new ScrollView.LayoutParams(-1, -2));
         this.tabHost.addView(this.timelineScroll, new FrameLayout.LayoutParams(-1, -1));
         this.scrollViews[TAB_TIMELINE] = this.timelineScroll;
 
-        // ask tab = scroll transcript + pending banner + composer
+        // 3) 提问
         this.askTab = new LinearLayout(context);
         this.askTab.setOrientation(VERTICAL);
         this.askScroll = makeScroll();
-        this.askBox = new LinearLayout(context);
-        this.askBox.setOrientation(VERTICAL);
-        this.askBox.setPadding(dp(16), dp(10), dp(16), dp(12));
-        this.askScroll.addView(this.askBox, new ScrollView.LayoutParams(-1, -2));
         this.askScroll.setOnScrollChangeListener(new OnScrollChangeListener() {
             @Override
             public void onScrollChange(View view, int scrollX, int scrollYValue, int oldScrollX, int oldScrollY) {
+                scrollY[TAB_ASK] = scrollYValue;
                 if (!askScroll.canScrollVertically(1)) {
-                    askAtBottom = true;
+                    askAutoFollow = true;
                 } else if (scrollYValue < oldScrollY) {
-                    askAtBottom = false;
+                    askAutoFollow = false;
                 }
             }
         });
+        this.askContent = new LinearLayout(context);
+        this.askContent.setOrientation(VERTICAL);
+        this.askContent.setPadding(dp(16), dp(10), dp(16), dp(12));
+        this.askItems = new LinearLayout(context);
+        this.askItems.setOrientation(VERTICAL);
+        this.askContent.addView(this.askItems, new LinearLayout.LayoutParams(-1, -2));
+        this.askPendingSkeleton = new VideoAiSkeletonView(context);
+        this.askPendingSkeleton.setMode(VideoAiSkeletonView.MODE_ASK);
+        this.askPendingSkeleton.setVisibility(GONE);
+        LinearLayout.LayoutParams pendingLp = new LinearLayout.LayoutParams(-1, -2);
+        pendingLp.topMargin = dp(2);
+        this.askContent.addView(this.askPendingSkeleton, pendingLp);
+        this.askEmpty = buildAskEmptyState();
+        this.askEmpty.root.setVisibility(GONE);
+        this.askContent.addView(this.askEmpty.root, new LinearLayout.LayoutParams(-1, -2));
+        this.askScroll.addView(this.askContent, new ScrollView.LayoutParams(-1, -2));
         this.askTab.addView(this.askScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         this.scrollViews[TAB_ASK] = this.askScroll;
-
-        this.askPending = new TextView(context);
-        this.askPending.setTextColor(accent());
-        this.askPending.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        this.askPending.setGravity(Gravity.CENTER);
-        this.askPending.setPadding(dp(10), dp(6), dp(10), dp(6));
-        this.askPending.setBackground(NativeTheme.rounded(dark() ? 0x33FB7299 : 0x14FB7299, dp(10)));
-        this.askPending.setVisibility(GONE);
-        LinearLayout.LayoutParams pendingLp = new LinearLayout.LayoutParams(-1, -2);
-        pendingLp.leftMargin = dp(16);
-        pendingLp.rightMargin = dp(16);
-        pendingLp.bottomMargin = dp(6);
-        this.askTab.addView(this.askPending, pendingLp);
 
         LinearLayout composer = new LinearLayout(context);
         composer.setOrientation(HORIZONTAL);
@@ -332,8 +680,44 @@ final class VideoAiPanel extends LinearLayout {
         this.askTab.addView(composer, new LinearLayout.LayoutParams(-1, -2));
         this.tabHost.addView(this.askTab, new FrameLayout.LayoutParams(-1, -1));
 
+        // conversation (对话内容) view toggled from the top-right icon
+        this.conversationScroll = makeScroll();
+        this.conversationScroll.setOnScrollChangeListener(new OnScrollChangeListener() {
+            @Override
+            public void onScrollChange(View view, int scrollX, int scrollYValue, int oldScrollX, int oldScrollY) {
+                conversationScrollY = scrollYValue;
+            }
+        });
+        this.conversationContent = new LinearLayout(context);
+        this.conversationContent.setOrientation(VERTICAL);
+        this.conversationContent.setPadding(dp(16), dp(12), dp(16), dp(20));
+        this.conversationItems = new LinearLayout(context);
+        this.conversationItems.setOrientation(VERTICAL);
+        this.conversationContent.addView(this.conversationItems, new LinearLayout.LayoutParams(-1, -2));
+        this.conversationSkeleton = new VideoAiSkeletonView(context);
+        this.conversationSkeleton.setMode(VideoAiSkeletonView.MODE_ANALYSIS);
+        this.conversationSkeleton.setVisibility(GONE);
+        LinearLayout.LayoutParams convSkLp = new LinearLayout.LayoutParams(-1, -2);
+        convSkLp.topMargin = dp(2);
+        this.conversationContent.addView(this.conversationSkeleton, convSkLp);
+        this.conversationEmpty = buildEmptyState("还没有对话内容",
+            "分析开始后，思考与工具调用会实时显示在这里。");
+        this.conversationEmpty.root.setVisibility(GONE);
+        this.conversationContent.addView(this.conversationEmpty.root, new LinearLayout.LayoutParams(-1, -2));
+        this.conversationScroll.addView(this.conversationContent, new ScrollView.LayoutParams(-1, -2));
+        this.conversationScroll.setVisibility(GONE);
+        this.bodyHost.addView(this.conversationScroll, new FrameLayout.LayoutParams(-1, -1));
+
+        this.overviewList = new IncrementalList<OverviewRow>(this.overviewItems);
+        this.advancedList = new IncrementalList<InsightRow>(this.advancedItems);
+        this.timelineList = new IncrementalList<TimelineRowData>(this.timelineItems);
+        this.askList = new IncrementalList<AskRowData>(this.askItems);
+        this.conversationList = new IncrementalList<ProcessRowData>(this.conversationItems);
+
         styleTabs();
+        styleConversationToggle();
         applyTabVisibility();
+        applyBodyVisibility();
     }
 
     private ScrollView makeScroll() {
@@ -344,6 +728,104 @@ final class VideoAiPanel extends LinearLayout {
         return scroll;
     }
 
+    // ---------------------------------------------------------------- empty states
+
+    private EmptyState buildEmptyState(String titleText, String descText) {
+        LinearLayout wrap = new LinearLayout(context);
+        wrap.setOrientation(VERTICAL);
+        wrap.setPadding(0, dp(16), 0, 0);
+        TextView t = new TextView(context);
+        t.setText(titleText);
+        t.setTextColor(NativeTheme.foreground(context));
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        t.setTypeface(NativeTheme.titleTypeface());
+        wrap.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        TextView d = new TextView(context);
+        d.setText(descText);
+        d.setTextColor(dim());
+        d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
+        d.setTypeface(NativeTheme.bodyTypeface());
+        applyLineHeight(d, 11.8f, 1.65f);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(-1, -2);
+        dLp.topMargin = dp(6);
+        wrap.addView(d, dLp);
+        TextView btn = new TextView(context);
+        btn.setText("开始分析");
+        btn.setTextColor(accent());
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        btn.setTypeface(NativeTheme.titleTypeface());
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(dp(14), 0, dp(14), 0);
+        GradientDrawable bg = NativeTheme.rounded(accentSoft(), dp(15));
+        bg.setStroke(Math.max(1, dp(0.7f)), dark() ? 0x55FB7299 : 0x33FB7299);
+        btn.setBackground(bg);
+        btn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                startAnalyze(false);
+            }
+        });
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, dp(34));
+        bLp.topMargin = dp(14);
+        wrap.addView(btn, bLp);
+        return new EmptyState(wrap, btn);
+    }
+
+    private EmptyState buildAskEmptyState() {
+        LinearLayout wrap = new LinearLayout(context);
+        wrap.setOrientation(VERTICAL);
+        wrap.setPadding(0, dp(8), 0, dp(6));
+        TextView kicker = new TextView(context);
+        kicker.setText("✦ 提问");
+        kicker.setTextColor(accent());
+        kicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        kicker.setTypeface(NativeTheme.titleTypeface());
+        wrap.addView(kicker, new LinearLayout.LayoutParams(-1, -2));
+        TextView title = new TextView(context);
+        title.setText("向这个视频提问");
+        title.setTextColor(NativeTheme.foreground(context));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        title.setTypeface(NativeTheme.titleTypeface());
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
+        titleLp.topMargin = dp(7);
+        wrap.addView(title, titleLp);
+        TextView desc = new TextView(context);
+        desc.setText("不用等速览和分析完成，现在就可以提问；分析完成后会自动把对应的上下文带进后续回答。");
+        desc.setTextColor(dim());
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        desc.setTypeface(NativeTheme.bodyTypeface());
+        applyLineHeight(desc, 12f, 1.65f);
+        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
+        descLp.topMargin = dp(6);
+        wrap.addView(desc, descLp);
+        String[] suggestions = {"这个视频讲了什么？", "最精彩的是哪一段？", "帮我总结核心观点"};
+        for (int i = 0; i < suggestions.length; i += 1) {
+            final String q = suggestions[i];
+            TextView chip = new TextView(context);
+            chip.setText(q);
+            chip.setTextColor(NativeTheme.foreground(context));
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
+            chip.setTypeface(NativeTheme.bodyTypeface());
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setPadding(dp(12), 0, dp(12), 0);
+            GradientDrawable bg = NativeTheme.rounded(card2(), dp(12));
+            bg.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context));
+            chip.setBackground(bg);
+            chip.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Haptics.tap(v);
+                    sendAskText(q);
+                }
+            });
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-1, dp(38));
+            chipLp.topMargin = dp(i == 0 ? 14 : 8);
+            wrap.addView(chip, chipLp);
+        }
+        return new EmptyState(wrap, null);
+    }
+
     // ---------------------------------------------------------------- public API
 
     /** Shows the window for a video. [forcedTab] < 0 restores the saved tab of that video. */
@@ -351,7 +833,7 @@ final class VideoAiPanel extends LinearLayout {
         if (killed) return;
         String id = rawBvid == null ? "" : rawBvid.trim();
         if (id.isEmpty()) return;
-        boolean same = bound && id.equals(bvid);
+        boolean same = id.equals(bvid);
         String nextTitle = title == null ? "" : title.trim();
         String nextCover = cover == null ? "" : cover.trim();
         if (same) {
@@ -359,18 +841,22 @@ final class VideoAiPanel extends LinearLayout {
             if (!nextCover.isEmpty()) fallbackCover = nextCover;
         }
         boolean forceTab = forcedTab >= TAB_OVERVIEW && forcedTab <= TAB_ASK;
+        if (showConversation) {
+            showConversation = false;
+            styleConversationToggle();
+            applyBodyVisibility();
+        }
         if (same) {
+            bound = true;
             if (forceTab) {
                 tab = forcedTab;
-                if (tab == TAB_ASK) askAtBottom = true;
+                if (tab == TAB_ASK) askAutoFollow = true;
                 saveTab();
                 styleTabs();
                 applyTabVisibility();
-                int keep = tab;
-                renderedSigs[keep] = "";
-                renderActiveTab();
-                if (keep == TAB_ASK) restoreAskScroll();
             }
+            renderAllTabs(false);
+            postRestoreScroll();
             schedulePoll(0);
             return;
         }
@@ -387,16 +873,26 @@ final class VideoAiPanel extends LinearLayout {
         this.loading = this.snap == null;
         this.starting = false;
         this.sending = false;
-        this.askAtBottom = true;
+        this.askAutoFollow = true;
+        this.askPendingVisible = false;
         this.askInput.setText("");
-        for (int i = 0; i < 4; i += 1) {
-            renderedSigs[i] = "";
-            scrollY[i] = 0;
-        }
+        this.timelineTrackSig = "";
+        this.conversationScrollY = 0;
+        for (int i = 0; i < 4; i += 1) scrollY[i] = 0;
+        this.overviewList.clear();
+        this.advancedList.clear();
+        this.timelineList.clear();
+        this.askList.clear();
+        this.conversationList.clear();
+        this.timelineHead.setVisibility(GONE);
+        this.timelineTrack.removeAllViews();
         styleTabs();
+        styleConversationToggle();
         applyTabVisibility();
+        applyBodyVisibility();
         renderHeader();
-        renderActiveTab();
+        renderAllTabs(false);
+        postRestoreScroll();
         schedulePoll(0);
     }
 
@@ -414,6 +910,10 @@ final class VideoAiPanel extends LinearLayout {
             tabStyleAnimator.cancel();
             tabStyleAnimator = null;
         }
+        if (tabContentAnimator != null) {
+            tabContentAnimator.cancel();
+            tabContentAnimator = null;
+        }
         pollPool.shutdownNow();
         actionPool.shutdownNow();
     }
@@ -424,6 +924,62 @@ final class VideoAiPanel extends LinearLayout {
 
     View dragHeader() {
         return topBar;
+    }
+
+    void setBackdropSource(View source) {
+        this.backdropSource = source;
+        if (this.askInputBox != null) {
+            this.askInputBox.setSource(source);
+        }
+    }
+
+    // ---------------------------------------------------------------- header / toggle
+
+    private void renderHeader() {
+        // Switcher/tabs live directly at the top; no title header or close button.
+    }
+
+    private void setConversationMode(boolean value) {
+        if (this.showConversation == value) {
+            styleConversationToggle();
+            applyBodyVisibility();
+            return;
+        }
+        this.showConversation = value;
+        styleConversationToggle();
+        applyBodyVisibility();
+        View entering = value ? conversationScroll : tabHost;
+        entering.setAlpha(0f);
+        entering.animate().alpha(1f).setDuration(170L)
+            .setInterpolator(DrawerMotion.easeOut()).start();
+        if (value) {
+            renderConversationTab(false);
+            conversationScroll.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!killed && showConversation) conversationScroll.scrollTo(0, conversationScrollY);
+                }
+            });
+        } else {
+            postRestoreScroll();
+        }
+    }
+
+    private void styleConversationToggle() {
+        boolean on = showConversation;
+        conversationToggle.setColorFilter(on ? accent() : tabMuted());
+        GradientDrawable bg = NativeTheme.rounded(
+            on ? NativeTheme.tabPill(context) : (dark() ? 0x14FFFFFF : 0x0D000000), dp(10));
+        if (on) bg.setStroke(Math.max(1, dp(0.6f)), dark() ? 0x55FB7299 : 0x33FB7299);
+        conversationToggle.setBackground(bg);
+        conversationToggle.setContentDescription(on ? "查看速览和分析内容" : "查看对话内容");
+        conversationTitle.setVisibility(on ? VISIBLE : GONE);
+        tabRowWrap.setVisibility(on ? GONE : VISIBLE);
+    }
+
+    private void applyBodyVisibility() {
+        conversationScroll.setVisibility(showConversation ? VISIBLE : GONE);
+        tabHost.setVisibility(showConversation ? GONE : VISIBLE);
     }
 
     // ---------------------------------------------------------------- tabs / polling
@@ -454,7 +1010,7 @@ final class VideoAiPanel extends LinearLayout {
         tabIndicator.animate().cancel();
         if (animate) {
             tabIndicator.animate().translationX(targetX)
-                .setDuration(240L).setInterpolator(DrawerMotion.easeOut()).start();
+                .setDuration(220L).setInterpolator(DrawerMotion.easeOut()).start();
         } else {
             tabIndicator.setTranslationX(targetX);
         }
@@ -482,7 +1038,7 @@ final class VideoAiPanel extends LinearLayout {
             if (on && animate) {
                 v.setScaleX(0.94f);
                 v.setScaleY(0.94f);
-                v.animate().scaleX(1f).scaleY(1f).setDuration(240L)
+                v.animate().scaleX(1f).scaleY(1f).setDuration(230L)
                     .setInterpolator(new android.view.animation.OvershootInterpolator(1.8f)).start();
             } else {
                 v.setScaleX(1f);
@@ -497,7 +1053,7 @@ final class VideoAiPanel extends LinearLayout {
             return;
         }
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(230L);
+        animator.setDuration(220L);
         animator.setInterpolator(DrawerMotion.easeOut());
         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
@@ -538,32 +1094,25 @@ final class VideoAiPanel extends LinearLayout {
 
     private void switchTab(int index, boolean userAction) {
         if (index < 0 || index > 3 || index == tab) return;
+        if (showConversation) {
+            showConversation = false;
+            styleConversationToggle();
+            applyBodyVisibility();
+        }
         int oldTab = tab;
         ScrollView current = scrollViews[tab];
         if (current != null) scrollY[tab] = current.getScrollY();
         if (tab == TAB_ASK && askScroll != null) {
-            askAtBottom = !askScroll.canScrollVertically(1);
+            askAutoFollow = !askScroll.canScrollVertically(1);
         }
         cancelTabContentAnimation();
         tab = index;
         if (userAction) saveTab();
         styleTabs(true);
         applyTabVisibility();
-        renderActiveTab();
+        renderAllTabs(false);
+        postRestoreScroll();
         animateTabContent(oldTab, tab, index > oldTab);
-        ScrollView next = scrollViews[tab];
-        if (next != null) {
-            final int targetY = scrollY[tab];
-            final boolean toBottom = tab == TAB_ASK && askAtBottom;
-            next.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (killed) return;
-                    if (toBottom) askScroll.fullScroll(View.FOCUS_DOWN);
-                    else next.scrollTo(0, targetY);
-                }
-            });
-        }
     }
 
     private void cancelTabContentAnimation() {
@@ -598,7 +1147,7 @@ final class VideoAiPanel extends LinearLayout {
             outgoing.setTranslationX(0f);
         }
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(220L);
+        animator.setDuration(200L);
         animator.setInterpolator(DrawerMotion.easeOut());
         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
@@ -612,16 +1161,16 @@ final class VideoAiPanel extends LinearLayout {
                 }
             }
         });
-        animator.addListener(new android.animation.AnimatorListenerAdapter() {
+        animator.addListener(new AnimatorListenerAdapter() {
             private boolean cancelled;
 
             @Override
-            public void onAnimationCancel(android.animation.Animator animation) {
+            public void onAnimationCancel(Animator animation) {
                 cancelled = true;
             }
 
             @Override
-            public void onAnimationEnd(android.animation.Animator animation) {
+            public void onAnimationEnd(Animator animation) {
                 if (tabContentAnimator == animation) tabContentAnimator = null;
                 incoming.setAlpha(1f);
                 incoming.setTranslationX(0f);
@@ -636,12 +1185,33 @@ final class VideoAiPanel extends LinearLayout {
         animator.start();
     }
 
-    private void renderActiveTab() {
-        if (!bound) return;
-        if (tab == TAB_OVERVIEW) renderOverview();
-        else if (tab == TAB_ADVANCED) renderAdvanced();
-        else if (tab == TAB_TIMELINE) renderTimeline();
-        else renderAsk();
+    private void postRestoreScroll() {
+        final int targetTab = tab;
+        final ScrollView scroll = scrollViews[targetTab];
+        if (scroll == null) return;
+        scroll.post(new Runnable() {
+            @Override
+            public void run() {
+                if (killed || !bound || tab != targetTab) return;
+                if (targetTab == TAB_ASK) {
+                    if (askAutoFollow) askScroll.fullScroll(View.FOCUS_DOWN);
+                    else askScroll.scrollTo(0, Math.min(scrollY[TAB_ASK],
+                        Math.max(0, askContent.getHeight() - askScroll.getHeight())));
+                } else {
+                    scroll.scrollTo(0, scrollY[targetTab]);
+                }
+            }
+        });
+    }
+
+    private void scrollAskToBottom() {
+        askScroll.post(new Runnable() {
+            @Override
+            public void run() {
+                if (killed || !bound) return;
+                if (tab == TAB_ASK && !showConversation) askScroll.fullScroll(View.FOCUS_DOWN);
+            }
+        });
     }
 
     private int savedTab(String id) {
@@ -727,17 +1297,22 @@ final class VideoAiPanel extends LinearLayout {
         out.durationS = bundle == null ? (previous == null ? 0.0 : previous.durationS)
             : bundle.optDouble("duration_s", previous == null ? 0.0 : previous.durationS);
         boolean loop = false;
+        boolean initialLoop = false;
+        boolean askActive = false;
         try {
             loop = eng.sidebar() != null && eng.sidebar().isLoopActive(id);
+            initialLoop = eng.sidebar() != null && eng.sidebar().isInitialLoopActive(id);
+            askActive = eng.sidebar() != null && eng.sidebar().isAskActive(id);
         } catch (Throwable ignored) {
         }
         String phase = bundle == null ? "" : safe(bundle.optString("phase", ""));
-        out.analyzing = loop || "draft".equals(phase) || "enriching".equals(phase);
-        out.sig = snapshotSig(chat, bundle, out.analyzing);
+        out.analyzing = loop || initialLoop || "draft".equals(phase) || "enriching".equals(phase);
+        out.askActive = askActive;
+        out.sig = snapshotSig(chat, bundle, out.analyzing, askActive);
         return out;
     }
 
-    private static String snapshotSig(AgentModels.Chat chat, JSONObject bundle, boolean analyzing) {
+    private static String snapshotSig(AgentModels.Chat chat, JSONObject bundle, boolean analyzing, boolean askActive) {
         StringBuilder sb = new StringBuilder();
         if (chat != null) {
             sb.append(chat.updatedAt).append('|').append(safe(chat.openedTitle)).append('|');
@@ -749,7 +1324,7 @@ final class VideoAiPanel extends LinearLayout {
         } else {
             sb.append("no-chat");
         }
-        sb.append('|').append(analyzing ? '1' : '0').append('|');
+        sb.append('|').append(analyzing ? '1' : '0').append('|').append(askActive ? '1' : '0').append('|');
         if (bundle != null) {
             sb.append(bundle.optLong("revision", 0L)).append('|')
                 .append(bundle.optLong("process_revision", 0L)).append('|')
@@ -764,8 +1339,7 @@ final class VideoAiPanel extends LinearLayout {
     private void applySnapshot(Snapshot fresh) {
         if (fresh == null) {
             loading = false;
-            renderHeader();
-            renderActiveTab();
+            renderAllTabs(false);
             return;
         }
         cache.put(bvid, fresh);
@@ -774,63 +1348,110 @@ final class VideoAiPanel extends LinearLayout {
         loading = false;
         boolean changed = old == null || !fresh.sig.equals(old.sig);
         renderHeader();
-        if (changed) renderActiveTab();
+        if (changed) renderAllTabs(true);
     }
 
-    // ---------------------------------------------------------------- header
+    // ---------------------------------------------------------------- incremental rendering
 
-    private void renderHeader() {
-        // The drawer switcher sits directly at the top; the old title/meta/close header is intentionally omitted.
+    private void renderAllTabs(boolean animate) {
+        if (!bound) return;
+        renderOverviewTab(animate);
+        renderAdvancedTab(animate);
+        renderTimelineTab(animate);
+        renderAskTab(animate);
+        renderConversationTab(animate);
     }
 
-    // ---------------------------------------------------------------- tab 0: overview
+    private void renderActiveTab() {
+        renderAllTabs(false);
+    }
 
-    private void renderOverview() {
-        boolean hasSnap = snap != null;
-        JSONObject bundle = hasSnap ? snap.bundle : null;
-        List<String> blocks = overviewBlocks(bundle);
-        String fallback = hasSnap ? overviewFallbackText(snap.chat) : "";
-        if (blocks.isEmpty() && !fallback.isEmpty()) blocks = splitParagraphs(fallback);
-        boolean busy = starting || (hasSnap && snap.analyzing);
-        String phase = bundle == null ? "" : safe(bundle.optString("phase", ""));
-        String warning = bundle == null ? "" : safe(bundle.optString("agent_warning", "")).trim();
-        String sig = "o|" + hasSnap + "|" + busy + "|" + loading + "|" + phase + "|" + warning.hashCode()
-            + "|" + blocks.hashCode();
-        if (sig.equals(renderedSigs[TAB_OVERVIEW])) return;
-        renderedSigs[TAB_OVERVIEW] = sig;
+    private boolean busyNow() {
+        return starting || loading || (snap != null && snap.analyzing);
+    }
 
-        overviewBox.removeAllViews();
-        if (!hasSnap) {
-            addLoadingView(overviewBox, loading ? "正在加载这个视频的 AI 记录…" : "还没有 AI 记录");
-            restoreTabScroll(TAB_OVERVIEW);
-            return;
-        }
-        if (!warning.isEmpty()) addWarningCard(overviewBox, warning);
-        if (busy) {
-            addStatusLine(overviewBox, "draft".equals(phase) ? "AI 正在写速览…" : "AI 正在完善速览…", accent());
-        }
-        if (!blocks.isEmpty()) {
-            for (int i = 0; i < blocks.size(); i += 1) {
-                String text = blocks.get(i);
-                if (text == null || text.trim().isEmpty()) continue;
-                TextView para = new TextView(context);
-                para.setText(text.trim());
-                para.setTextColor(NativeTheme.foreground(context));
-                para.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-                para.setTypeface(NativeTheme.bodyTypeface());
-                applyLineHeight(para, 13.5f, 1.8f);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-                if (overviewBox.getChildCount() > 0) lp.topMargin = dp(15);
-                overviewBox.addView(para, lp);
+    private static void setVisible(View view, boolean visible) {
+        if (view == null) return;
+        int target = visible ? VISIBLE : GONE;
+        if (view.getVisibility() != target) view.setVisibility(target);
+    }
+
+    private void animateInsert(View view, boolean strong) {
+        if (view == null) return;
+        view.animate().cancel();
+        view.setAlpha(0f);
+        view.setTranslationY(dp(strong ? 12f : 8f));
+        view.animate().alpha(1f).translationY(0f)
+            .setDuration(strong ? 260L : 210L)
+            .setInterpolator(DrawerMotion.easeOut())
+            .start();
+    }
+
+    // ---------------------------------------------------------------- tab 0: 速览
+
+    private void renderOverviewTab(boolean animate) {
+        JSONObject bundle = snap == null ? null : snap.bundle;
+        List<OverviewRow> rows = new ArrayList<>();
+        if (bundle != null) {
+            JSONArray arr = bundle.optJSONArray("overview");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i += 1) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    String text = safe(item.optString("text", "")).trim();
+                    if (text.isEmpty()) continue;
+                    String id = safe(item.optString("id", "")).trim();
+                    if (id.isEmpty()) id = "s" + (rows.size() + 1);
+                    rows.add(new OverviewRow(id, text));
+                }
             }
-        } else if (busy) {
-            addSkeletonLines(overviewBox, 4);
-        } else {
-            addEmptyState(overviewBox, "这个视频还没有 AI 速览",
-                "AI 会先读字幕和弹幕，生成一份速览；进阶分析完成后再补充信息点与片段。", true);
         }
-        restoreTabScroll(TAB_OVERVIEW);
+        if (rows.isEmpty() && snap != null) {
+            String fallback = overviewFallbackText(snap.chat);
+            if (!fallback.isEmpty()) {
+                List<String> parts = splitParagraphs(fallback);
+                for (int i = 0; i < parts.size(); i += 1) {
+                    rows.add(new OverviewRow("s" + (i + 1), parts.get(i)));
+                }
+            }
+        }
+        overviewList.render(rows, animate, overviewBinder);
+        boolean empty = rows.isEmpty();
+        boolean busy = busyNow();
+        setVisible(overviewSkeleton, empty && busy);
+        setVisible(overviewEmpty.root, empty && !busy);
     }
+
+    private final RowBinder<OverviewRow> overviewBinder = new RowBinder<OverviewRow>() {
+        @Override
+        public String keyOf(OverviewRow item) {
+            return item.key;
+        }
+
+        @Override
+        public String sigOf(OverviewRow item) {
+            return item.text;
+        }
+
+        @Override
+        public View createView(OverviewRow item) {
+            TextView para = new TextView(context);
+            para.setTextColor(NativeTheme.foreground(context));
+            para.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            para.setTypeface(NativeTheme.bodyTypeface());
+            applyLineHeight(para, 13.5f, 1.8f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(14);
+            para.setLayoutParams(lp);
+            bindView(para, item);
+            return para;
+        }
+
+        @Override
+        public void bindView(View view, OverviewRow item) {
+            ((TextView) view).setText(item.text);
+        }
+    };
 
     private static List<String> overviewBlocks(JSONObject bundle) {
         List<String> out = new ArrayList<>();
@@ -872,371 +1493,233 @@ final class VideoAiPanel extends LinearLayout {
         return out;
     }
 
-    // ---------------------------------------------------------------- tab 1: advanced
+    // ---------------------------------------------------------------- tab 1: 分析 (insights only)
 
-    private void renderAdvanced() {
-        boolean hasSnap = snap != null;
-        JSONObject bundle = hasSnap ? snap.bundle : null;
-        List<AgentModels.Step> steps = hasSnap && snap.chat != null ? snap.chat.steps : new ArrayList<AgentModels.Step>();
-        List<AgentModels.Step> process = new ArrayList<>();
-        if (steps != null) {
-            for (int i = 0; i < steps.size(); i += 1) {
-                AgentModels.Step s = steps.get(i);
-                if (s != null && isAdvancedStep(s)) process.add(s);
-            }
-        }
+    private void renderAdvancedTab(boolean animate) {
+        JSONObject bundle = snap == null ? null : snap.bundle;
         JSONObject insights = bundle == null ? null : bundle.optJSONObject("insights");
-        boolean hasInsights = hasInsightsContent(insights);
-        List<JSONObject> clips = clipsOf(bundle);
-        boolean busy = starting || (hasSnap && snap.analyzing);
-        String phase = bundle == null ? "" : safe(bundle.optString("phase", ""));
-        String warning = bundle == null ? "" : safe(bundle.optString("agent_warning", "")).trim();
-        int processHash = 0;
-        for (int i = 0; i < process.size(); i += 1) processHash = processHash * 31 + stepHash(process.get(i));
-        int clipsHash = clipsHash(clips);
-        int insightHash = hasInsights ? insights.toString().hashCode() : 0;
-        String sig = "a|" + hasSnap + "|" + busy + "|" + loading + "|" + phase + "|" + warning.hashCode()
-            + "|" + process.size() + ":" + processHash + "|" + insightHash + "|" + clips.size() + ":" + clipsHash;
-        if (sig.equals(renderedSigs[TAB_ADVANCED])) return;
-        renderedSigs[TAB_ADVANCED] = sig;
-
-        advancedBox.removeAllViews();
-        if (!hasSnap) {
-            addLoadingView(advancedBox, loading ? "正在加载这个视频的 AI 记录…" : "还没有 AI 记录");
-            restoreTabScroll(TAB_ADVANCED);
-            return;
-        }
-        if (!warning.isEmpty()) addWarningCard(advancedBox, warning);
-        String status;
-        int statusColor;
-        if (busy) {
-            status = "进阶分析进行中 · 片段与信息点会边想边写";
-            statusColor = accent();
-        } else if (bundle != null && "ready".equals(phase)) {
-            status = "进阶分析已完成";
-            statusColor = success();
-        } else if (hasInsights || !clips.isEmpty() || !process.isEmpty()) {
-            status = "已有阶段结果";
-            statusColor = dim();
-        } else {
-            status = "";
-            statusColor = dim();
-        }
-        if (!status.isEmpty()) addStatusLine(advancedBox, status, statusColor);
-
-        boolean added = false;
-        if (!process.isEmpty()) {
-            addSectionHeader(advancedBox, "生成过程", process.size() + " 步", added);
-            added = true;
-            for (int i = 0; i < process.size(); i += 1) {
-                addProcessCard(advancedBox, process.get(i), i == 0);
-            }
-        }
-        if (hasInsights) {
-            addSectionHeader(advancedBox, sectionLabel(insights, "信息点"), safe(insights.optString("title", "")), added);
-            added = true;
-            addInsightsBody(advancedBox, insights);
-        }
-        if (!clips.isEmpty()) {
-            addSectionHeader(advancedBox, "片段导引", clips.size() + " 段", added);
-            added = true;
-            for (int i = 0; i < clips.size(); i += 1) {
-                addClipCard(advancedBox, clips.get(i), i == 0);
-            }
-        }
-        if (!added) {
-            if (busy) {
-                addSkeletonLines(advancedBox, 4);
-            } else {
-                addEmptyState(advancedBox, "还没有进阶分析",
-                    "分析完成后会在这里列出生成过程、信息点和片段导引。", true);
-            }
-        }
-        restoreTabScroll(TAB_ADVANCED);
-    }
-
-    private static boolean isProcessKind(String kind) {
-        return "prompt".equals(kind) || "thinking".equals(kind) || "tool_call".equals(kind)
-            || "tool_result".equals(kind) || "error".equals(kind);
-    }
-
-    /** Analysis process rows shown in the advanced tab (exclude follow-up Q&A rows). */
-    private static boolean isAdvancedStep(AgentModels.Step s) {
-        if (s == null) return false;
-        String id = safe(s.id);
-        if (id.startsWith("side-follow-")) return false;
-        if ("side-draft".equals(id) || "side-overview".equals(id)) return true;
-        return isProcessKind(s.kind);
-    }
-
-    private static boolean hasInsightsContent(JSONObject insights) {
-        if (insights == null) return false;
-        JSONArray sections = insights.optJSONArray("sections");
-        if (sections == null) return false;
-        for (int s = 0; s < sections.length(); s += 1) {
-            JSONObject sec = sections.optJSONObject(s);
-            if (sec == null) continue;
-            JSONArray items = sec.optJSONArray("items");
-            if (items != null && items.length() > 0) return true;
-        }
-        return false;
-    }
-
-    private static String sectionLabel(JSONObject insights, String fallback) {
-        String label = insights == null ? "" : safe(insights.optString("label", "")).trim();
-        return label.isEmpty() ? fallback : label;
-    }
-
-    private void addInsightsBody(LinearLayout box, JSONObject insights) {
-        JSONArray sections = insights.optJSONArray("sections");
-        if (sections == null) return;
-        for (int s = 0; s < sections.length(); s += 1) {
-            JSONObject sec = sections.optJSONObject(s);
-            if (sec == null) continue;
-            JSONArray items = sec.optJSONArray("items");
-            if (items == null || items.length() == 0) continue;
-            String secTitle = safe(sec.optString("title", "")).trim();
-            if (!secTitle.isEmpty()) {
-                TextView st = new TextView(context);
-                st.setText(secTitle);
-                st.setTextColor(faint());
-                st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
-                st.setTypeface(NativeTheme.titleTypeface());
-                st.setLetterSpacing(0.03f);
-                LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-1, -2);
-                stLp.topMargin = dp(s == 0 ? 2 : 14);
-                stLp.bottomMargin = dp(5);
-                box.addView(st, stLp);
-            }
-            for (int i = 0; i < items.length(); i += 1) {
-                JSONObject item = items.optJSONObject(i);
-                if (item == null) continue;
-                String title = safe(item.optString("title", "")).trim();
-                String text = safe(item.optString("text", "")).trim();
-                if (title.isEmpty() && text.isEmpty()) continue;
-                SpannableStringBuilder sb = new SpannableStringBuilder();
-                int bulletStart = sb.length();
-                sb.append("•  ");
-                sb.setSpan(new ForegroundColorSpan(accent()), bulletStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                if (!title.isEmpty()) {
-                    int start = sb.length();
-                    sb.append(title);
-                    sb.setSpan(new StyleSpan(Typeface.BOLD), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    sb.setSpan(new ForegroundColorSpan(NativeTheme.foreground(context)), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        List<InsightRow> rows = new ArrayList<>();
+        if (insights != null) {
+            JSONArray sections = insights.optJSONArray("sections");
+            boolean hasItems = false;
+            if (sections != null) {
+                for (int s = 0; s < sections.length(); s += 1) {
+                    JSONObject sec = sections.optJSONObject(s);
+                    if (sec == null) continue;
+                    JSONArray items = sec.optJSONArray("items");
+                    if (items != null && items.length() > 0) {
+                        hasItems = true;
+                        break;
+                    }
                 }
-                if (!title.isEmpty() && !text.isEmpty()) {
-                    int start = sb.length();
-                    sb.append("：");
-                    sb.setSpan(new ForegroundColorSpan(faint()), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (hasItems) {
+                String label = safe(insights.optString("label", "")).trim();
+                if (label.isEmpty()) label = "信息点";
+                String title = safe(insights.optString("title", "")).trim();
+                rows.add(new InsightRow(InsightRow.TYPE_MAIN, "__insight_head", label, title));
+                for (int s = 0; s < sections.length(); s += 1) {
+                    JSONObject sec = sections.optJSONObject(s);
+                    if (sec == null) continue;
+                    JSONArray items = sec.optJSONArray("items");
+                    if (items == null || items.length() == 0) continue;
+                    String secTitle = safe(sec.optString("title", "")).trim();
+                    String secKey = secTitle.isEmpty() ? "section-" + s : secTitle;
+                    rows.add(new InsightRow(InsightRow.TYPE_SECTION, "sec:" + secKey, secTitle, ""));
+                    Map<String, Integer> occ = new HashMap<>();
+                    for (int i = 0; i < items.length(); i += 1) {
+                        JSONObject item = items.optJSONObject(i);
+                        if (item == null) continue;
+                        String titleText = safe(item.optString("title", "")).trim();
+                        String text = safe(item.optString("text", "")).trim();
+                        if (titleText.isEmpty() && text.isEmpty()) continue;
+                        String baseKey = "pt:" + secKey + ":" + titleText;
+                        Integer count = occ.get(baseKey);
+                        int n = count == null ? 0 : count.intValue();
+                        occ.put(baseKey, n + 1);
+                        rows.add(new InsightRow(InsightRow.TYPE_POINT, baseKey + ":" + n, titleText, text));
+                    }
                 }
-                if (!text.isEmpty()) {
-                    int start = sb.length();
-                    sb.append(text);
-                    sb.setSpan(new ForegroundColorSpan(dim()), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                }
-                TextView body = new TextView(context);
-                body.setText(sb);
-                body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
-                body.setTypeface(NativeTheme.bodyTypeface());
-                applyLineHeight(body, 12.6f, 1.65f);
+            }
+        }
+        advancedList.render(rows, animate, insightBinder);
+        boolean empty = rows.isEmpty();
+        boolean busy = busyNow();
+        setVisible(advancedSkeleton, empty && busy);
+        setVisible(advancedEmpty.root, empty && !busy);
+    }
+
+    private final RowBinder<InsightRow> insightBinder = new RowBinder<InsightRow>() {
+        @Override
+        public String keyOf(InsightRow item) {
+            return item.key;
+        }
+
+        @Override
+        public String sigOf(InsightRow item) {
+            return item.type + "|" + item.a + "|" + item.b;
+        }
+
+        @Override
+        public View createView(InsightRow item) {
+            if (item.type == InsightRow.TYPE_MAIN) {
+                InsightMainView view = new InsightMainView();
+                bindView(view, item);
+                return view;
+            }
+            TextView tv = new TextView(context);
+            if (item.type == InsightRow.TYPE_SECTION) {
+                tv.setTextColor(faint());
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
+                tv.setTypeface(NativeTheme.titleTypeface());
+                tv.setLetterSpacing(0.03f);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-                if (i > 0) lp.topMargin = dp(7);
-                box.addView(body, lp);
+                lp.topMargin = dp(12);
+                lp.bottomMargin = dp(5);
+                tv.setLayoutParams(lp);
+            } else {
+                tv.setTextColor(NativeTheme.foreground(context));
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
+                tv.setTypeface(NativeTheme.bodyTypeface());
+                applyLineHeight(tv, 12.6f, 1.65f);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.bottomMargin = dp(7);
+                tv.setLayoutParams(lp);
             }
+            bindView(tv, item);
+            return tv;
+        }
+
+        @Override
+        public void bindView(View view, InsightRow item) {
+            if (view instanceof InsightMainView) {
+                ((InsightMainView) view).bind(item.a, item.b);
+                return;
+            }
+            TextView tv = (TextView) view;
+            if (item.type == InsightRow.TYPE_SECTION) {
+                tv.setText(item.a);
+                return;
+            }
+            SpannableStringBuilder sb = new SpannableStringBuilder();
+            int bulletStart = sb.length();
+            sb.append("•  ");
+            sb.setSpan(new ForegroundColorSpan(accent()), bulletStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (!item.a.isEmpty()) {
+                int start = sb.length();
+                sb.append(item.a);
+                sb.setSpan(new StyleSpan(Typeface.BOLD), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(NativeTheme.foreground(context)), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (!item.a.isEmpty() && !item.b.isEmpty()) {
+                int start = sb.length();
+                sb.append("：");
+                sb.setSpan(new ForegroundColorSpan(faint()), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (!item.b.isEmpty()) {
+                int start = sb.length();
+                sb.append(item.b);
+                sb.setSpan(new ForegroundColorSpan(dim()), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            tv.setText(sb);
+        }
+    };
+
+    private final class InsightMainView extends LinearLayout {
+        final TextView label;
+        final TextView title;
+
+        InsightMainView() {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.BOTTOM);
+            setBaselineAligned(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(2);
+            lp.bottomMargin = dp(2);
+            setLayoutParams(lp);
+            label = new TextView(context);
+            label.setTextColor(NativeTheme.foreground(context));
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            label.setTypeface(NativeTheme.titleTypeface());
+            label.setSingleLine(true);
+            label.setIncludeFontPadding(false);
+            addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+            title = new TextView(context);
+            title.setTextColor(faint());
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.3f);
+            title.setTypeface(NativeTheme.bodyTypeface());
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            title.setMaxWidth(dp(190));
+            title.setGravity(Gravity.END);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+            tlp.leftMargin = dp(8);
+            addView(title, tlp);
+        }
+
+        void bind(String labelText, String titleText) {
+            label.setText(labelText);
+            boolean showTitle = titleText != null && !titleText.trim().isEmpty();
+            title.setText(showTitle ? titleText.trim() : "");
+            setVisible(title, showTitle);
         }
     }
 
-    private void addProcessCard(LinearLayout box, AgentModels.Step step, boolean first) {
-        if (step == null) return;
-        String kind = safe(step.kind);
-        String stepId = safe(step.id);
-        boolean running = "running".equals(step.state);
-        boolean failed = "failed".equals(step.state);
-        String title = safe(step.title).trim();
-        if ("side-draft".equals(stepId)) title = "初始对话 · 初稿";
-        else if ("side-overview".equals(stepId)) title = "进阶主线 · 定稿";
-        if (title.isEmpty()) {
-            if ("prompt".equals(kind)) title = "提示词";
-            else if ("thinking".equals(kind)) title = "思考";
-            else if ("tool_call".equals(kind) || "tool_result".equals(kind)) {
-                title = safe(step.tool).trim();
-                if (title.isEmpty()) title = "工具";
-            } else title = "过程";
-        }
-        StringBuilder head = new StringBuilder(title);
-        String meta = safe(step.meta).trim();
-        if (!meta.isEmpty() && !meta.equals(title)) head.append(" · ").append(meta);
-        if (running) head.append(" · 进行中");
-        else if (failed) head.append(" · 失败");
-        if (step.ms > 0 && !running) head.append(" · ").append(step.ms).append("ms");
-        if (step.tokens > 0 && !running) head.append(" · ").append(step.tokens).append(" tok");
+    // ---------------------------------------------------------------- tab 2: 时间轴
 
-        LinearLayout card = new LinearLayout(context);
-        card.setOrientation(VERTICAL);
-        card.setPadding(dp(10), dp(8), dp(10), dp(8));
-        card.setBackground(NativeTheme.rounded(card2(), dp(10)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        if (!first) lp.topMargin = dp(7);
-        box.addView(card, lp);
-
-        TextView header = new TextView(context);
-        header.setText(head.toString());
-        header.setTextColor(failed ? danger() : (running ? accent() : dim()));
-        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        header.setTypeface(NativeTheme.titleTypeface());
-        header.setSingleLine(true);
-        header.setEllipsize(TextUtils.TruncateAt.END);
-        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
-
-        String bodyText;
-        if ("prompt".equals(kind) || "thinking".equals(kind)) {
-            bodyText = nonEmpty(step.thinking, step.detail);
-        } else if ("tool_call".equals(kind)) {
-            bodyText = nonEmpty(step.arguments, step.detail);
-        } else if ("tool_result".equals(kind)) {
-            bodyText = nonEmpty(step.output, step.detail);
-            if (bodyText.trim().isEmpty()) bodyText = step.thinking;
-        } else {
-            bodyText = nonEmpty(step.thinking, nonEmpty(step.detail, step.output));
-        }
-        bodyText = bodyText == null ? "" : bodyText.trim();
-        if (!bodyText.isEmpty()) {
-            TextView body = new TextView(context);
-            body.setText(clipText(bodyText, running ? 1600 : 1200));
-            body.setTextColor(failed ? danger() : (running ? NativeTheme.foreground(context) : dim()));
-            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-            body.setTypeface(NativeTheme.bodyTypeface());
-            applyLineHeight(body, 11f, 1.5f);
-            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
-            bodyLp.topMargin = dp(3);
-            card.addView(body, bodyLp);
-        }
-    }
-
-    private void addClipCard(LinearLayout box, JSONObject clip, boolean first) {
-        if (clip == null) return;
-        final double start = clip.optDouble("start_s", 0.0);
-        final double end = clip.optDouble("end_s", start);
-        String title = safe(clip.optString("title", "")).trim();
-        if (title.isEmpty()) title = "重点片段";
-        String reason = safe(clip.optString("reason", "")).trim();
-        LinearLayout card = new LinearLayout(context);
-        card.setOrientation(VERTICAL);
-        card.setPadding(dp(10), dp(9), dp(10), dp(9));
-        card.setBackground(NativeTheme.rounded(card2(), dp(11)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        if (!first) lp.topMargin = dp(8);
-        if (callbacks != null && callbacks.canSeek(bvid)) {
-            card.setClickable(true);
-            card.setOnClickListener(new OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    Haptics.tap(v);
-                    if (callbacks != null) callbacks.onSeekRequested(bvid, start);
-                }
-            });
-        }
-        box.addView(card, lp);
-
-        LinearLayout headRow = new LinearLayout(context);
-        headRow.setOrientation(HORIZONTAL);
-        headRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView range = new TextView(context);
-        range.setText(fmt(start) + "–" + fmt(end));
-        range.setTextColor(accent());
-        range.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        range.setTypeface(NativeTheme.numberTypeface());
-        range.setSingleLine(true);
-        headRow.addView(range, new LinearLayout.LayoutParams(-2, -2));
-        TextView titleView = new TextView(context);
-        titleView.setText(title);
-        titleView.setTextColor(NativeTheme.foreground(context));
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
-        titleView.setTypeface(NativeTheme.titleTypeface());
-        titleView.setSingleLine(true);
-        titleView.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        titleLp.leftMargin = dp(8);
-        headRow.addView(titleView, titleLp);
-        card.addView(headRow, new LinearLayout.LayoutParams(-1, -2));
-
-        if (!reason.isEmpty()) {
-            TextView body = new TextView(context);
-            body.setText(reason);
-            body.setTextColor(dim());
-            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
-            body.setTypeface(NativeTheme.bodyTypeface());
-            applyLineHeight(body, 11.2f, 1.55f);
-            body.setMaxLines(3);
-            body.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
-            bodyLp.topMargin = dp(4);
-            card.addView(body, bodyLp);
-        }
-    }
-
-    // ---------------------------------------------------------------- tab 2: timeline
-
-    private void renderTimeline() {
-        boolean hasSnap = snap != null;
-        JSONObject bundle = hasSnap ? snap.bundle : null;
+    private void renderTimelineTab(boolean animate) {
+        JSONObject bundle = snap == null ? null : snap.bundle;
         final List<JSONObject> clips = clipsOf(bundle);
         double duration = bundle == null ? 0.0 : bundle.optDouble("duration_s", 0.0);
         for (int i = 0; i < clips.size(); i += 1) {
-            JSONObject c = clips.get(i);
-            duration = Math.max(duration, c.optDouble("end_s", 0.0));
+            duration = Math.max(duration, clips.get(i).optDouble("end_s", 0.0));
         }
-        boolean busy = starting || (hasSnap && snap.analyzing);
-        String sig = "t|" + hasSnap + "|" + busy + "|" + loading + "|" + clipsHash(clips) + "|" + Math.round(duration)
-            + "|" + (callbacks != null && callbacks.canSeek(bvid));
-        if (sig.equals(renderedSigs[TAB_TIMELINE])) return;
-        renderedSigs[TAB_TIMELINE] = sig;
-
-        timelineBox.removeAllViews();
-        if (!hasSnap) {
-            addLoadingView(timelineBox, loading ? "正在加载这个视频的 AI 记录…" : "还没有 AI 记录");
-            restoreTabScroll(TAB_TIMELINE);
+        boolean hasClips = !clips.isEmpty();
+        boolean busy = busyNow();
+        setVisible(timelineHead, hasClips);
+        setVisible(timelineSkeleton, !hasClips && busy);
+        setVisible(timelineEmpty.root, !hasClips && !busy);
+        if (!hasClips) {
+            timelineList.render(new ArrayList<TimelineRowData>(), animate, timelineBinder);
             return;
         }
-        if (clips.isEmpty()) {
-            if (busy) {
-                addStatusLine(timelineBox, "AI 正在生成时间轴…", accent());
-                addSkeletonLines(timelineBox, 4);
-            } else {
-                addEmptyState(timelineBox, "时间轴会在进阶分析后生成",
-                    "有了片段导引后，这里会按时间排好每一段，点一下就能跳转。", true);
-            }
-            restoreTabScroll(TAB_TIMELINE);
-            return;
-        }
+        timelineSummary.setText("共 " + clips.size() + " 段 · 总时长 " + fmt(duration));
+        boolean canSeek = callbacks != null && callbacks.canSeek(bvid);
+        setVisible(timelineHint, canSeek);
 
-        LinearLayout summary = new LinearLayout(context);
-        summary.setOrientation(HORIZONTAL);
-        summary.setGravity(Gravity.CENTER_VERTICAL);
-        TextView count = new TextView(context);
-        count.setText("共 " + clips.size() + " 段 · 总时长 " + fmt(duration));
-        count.setTextColor(dim());
-        count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
-        count.setTypeface(NativeTheme.bodyTypeface());
-        summary.addView(count, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (callbacks != null && callbacks.canSeek(bvid)) {
-            TextView hint = new TextView(context);
-            hint.setText("点击片段跳转");
-            hint.setTextColor(accent());
-            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-            hint.setTypeface(NativeTheme.titleTypeface());
-            summary.addView(hint, new LinearLayout.LayoutParams(-2, -2));
-        }
-        timelineBox.addView(summary, new LinearLayout.LayoutParams(-1, -2));
-
-        // proportional track bar
-        LinearLayout track = new LinearLayout(context);
-        track.setOrientation(HORIZONTAL);
-        LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(-1, dp(9));
-        trackLp.topMargin = dp(9);
-        trackLp.bottomMargin = dp(6);
-        timelineBox.addView(track, trackLp);
         int[] palette = timelinePalette();
+        List<TimelineRowData> rows = new ArrayList<>();
+        Set<String> usedKeys = new HashSet<>();
+        StringBuilder trackSig = new StringBuilder();
+        for (int i = 0; i < clips.size(); i += 1) {
+            JSONObject c = clips.get(i);
+            double start = c.optDouble("start_s", 0.0);
+            double end = c.optDouble("end_s", start);
+            String title = safe(c.optString("title", "")).trim();
+            if (title.isEmpty()) title = "重点片段";
+            String reason = safe(c.optString("reason", "")).trim();
+            String baseKey = "c:" + Math.round(start * 10.0);
+            String key = baseKey;
+            int n = 2;
+            while (!usedKeys.add(key)) {
+                key = baseKey + "#" + n;
+                n += 1;
+            }
+            int color = palette[i % palette.length];
+            String sig = start + "|" + end + "|" + title + "|" + reason + "|" + color;
+            rows.add(new TimelineRowData(key, sig, start, end, title, reason, color));
+            trackSig.append(start).append('-').append(end).append(';');
+        }
+        if (!trackSig.toString().equals(timelineTrackSig)) {
+            timelineTrackSig = trackSig.toString();
+            rebuildTimelineTrack(clips, duration, palette);
+        }
+        timelineList.render(rows, animate, timelineBinder);
+    }
+
+    private void rebuildTimelineTrack(List<JSONObject> clips, double duration, int[] palette) {
+        timelineTrack.removeAllViews();
         double total = Math.max(1.0, duration);
         for (int i = 0; i < clips.size(); i += 1) {
             JSONObject c = clips.get(i);
@@ -1247,92 +1730,112 @@ final class VideoAiPanel extends LinearLayout {
             segLp.leftMargin = dp(1);
             segLp.rightMargin = dp(1);
             segLp.gravity = Gravity.CENTER_VERTICAL;
-            track.addView(seg, segLp);
+            timelineTrack.addView(seg, segLp);
+        }
+    }
+
+    private final RowBinder<TimelineRowData> timelineBinder = new RowBinder<TimelineRowData>() {
+        @Override
+        public String keyOf(TimelineRowData item) {
+            return item.key;
         }
 
-        for (int i = 0; i < clips.size(); i += 1) {
-            final JSONObject c = clips.get(i);
-            final double start = c.optDouble("start_s", 0.0);
-            double end = c.optDouble("end_s", start);
-            String title = safe(c.optString("title", "")).trim();
-            if (title.isEmpty()) title = "重点片段";
-            String reason = safe(c.optString("reason", "")).trim();
-            final int color = palette[i % palette.length];
+        @Override
+        public String sigOf(TimelineRowData item) {
+            return item.sig;
+        }
 
-            LinearLayout row = new LinearLayout(context);
-            row.setOrientation(HORIZONTAL);
-            row.setPadding(0, dp(7), 0, dp(7));
-            if (callbacks != null && callbacks.canSeek(bvid)) {
-                row.setClickable(true);
-                row.setOnClickListener(new OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        Haptics.tap(v);
-                        if (callbacks != null) callbacks.onSeekRequested(bvid, start);
-                    }
-                });
-            }
-            timelineBox.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        @Override
+        public View createView(TimelineRowData item) {
+            TimelineRowView view = new TimelineRowView();
+            view.bind(item);
+            return view;
+        }
 
-            TextView timeLabel = new TextView(context);
-            timeLabel.setText(fmt(start));
+        @Override
+        public void bindView(View view, TimelineRowData item) {
+            ((TimelineRowView) view).bind(item);
+        }
+    };
+
+    private final class TimelineRowView extends LinearLayout {
+        final TextView timeLabel;
+        final View dot;
+        final TextView titleView;
+        final TextView range;
+        final TextView body;
+        double currentStart;
+
+        TimelineRowView() {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setPadding(0, dp(7), 0, dp(7));
+            setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+            timeLabel = new TextView(context);
             timeLabel.setTextColor(dim());
             timeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f);
             timeLabel.setTypeface(NativeTheme.numberTypeface());
             timeLabel.setSingleLine(true);
             timeLabel.setPadding(0, dp(3), 0, 0);
-            row.addView(timeLabel, new LinearLayout.LayoutParams(dp(40), -2));
-
+            addView(timeLabel, new LinearLayout.LayoutParams(dp(40), -2));
             FrameLayout dotWrap = new FrameLayout(context);
-            View dot = new View(context);
-            dot.setBackground(NativeTheme.circle(color));
-            FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(8), dp(8), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            dot = new View(context);
+            FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(8), dp(8),
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             dotLp.topMargin = dp(6);
             dotWrap.addView(dot, dotLp);
-            row.addView(dotWrap, new LinearLayout.LayoutParams(dp(16), dp(22)));
-
+            addView(dotWrap, new LinearLayout.LayoutParams(dp(16), dp(22)));
             LinearLayout card = new LinearLayout(context);
             card.setOrientation(VERTICAL);
             card.setPadding(dp(11), dp(9), dp(11), dp(9));
             card.setBackground(NativeTheme.rounded(card2(), dp(12)));
-            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(0, -2, 1f);
-            row.addView(card, cardLp);
-
-            LinearLayout head = new LinearLayout(context);
-            head.setOrientation(VERTICAL);
-            TextView titleView = new TextView(context);
-            titleView.setText(title);
+            addView(card, new LinearLayout.LayoutParams(0, -2, 1f));
+            titleView = new TextView(context);
             titleView.setTextColor(NativeTheme.foreground(context));
             titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
             titleView.setTypeface(NativeTheme.titleTypeface());
             titleView.setMaxLines(2);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
-            head.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
-            TextView range = new TextView(context);
-            range.setText(fmt(start) + " – " + fmt(end));
+            card.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+            range = new TextView(context);
             range.setTextColor(faint());
             range.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
             range.setTypeface(NativeTheme.numberTypeface());
             LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(-1, -2);
             rangeLp.topMargin = dp(2);
-            head.addView(range, rangeLp);
-            card.addView(head, new LinearLayout.LayoutParams(-1, -2));
-
-            if (!reason.isEmpty()) {
-                TextView body = new TextView(context);
-                body.setText(reason);
-                body.setTextColor(dim());
-                body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
-                body.setTypeface(NativeTheme.bodyTypeface());
-                applyLineHeight(body, 11.2f, 1.55f);
-                body.setMaxLines(3);
-                body.setEllipsize(TextUtils.TruncateAt.END);
-                LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
-                bodyLp.topMargin = dp(5);
-                card.addView(body, bodyLp);
-            }
+            card.addView(range, rangeLp);
+            body = new TextView(context);
+            body.setTextColor(dim());
+            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+            body.setTypeface(NativeTheme.bodyTypeface());
+            applyLineHeight(body, 11.2f, 1.55f);
+            body.setMaxLines(3);
+            body.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
+            bodyLp.topMargin = dp(5);
+            card.addView(body, bodyLp);
+            setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (callbacks == null || !callbacks.canSeek(bvid)) return;
+                    Haptics.tap(v);
+                    callbacks.onSeekRequested(bvid, currentStart);
+                }
+            });
         }
-        restoreTabScroll(TAB_TIMELINE);
+
+        void bind(TimelineRowData item) {
+            currentStart = item.start;
+            timeLabel.setText(fmt(item.start));
+            dot.setBackground(NativeTheme.circle(item.color));
+            titleView.setText(item.title);
+            range.setText(fmt(item.start) + " – " + fmt(item.end));
+            boolean hasReason = item.reason != null && !item.reason.isEmpty();
+            body.setText(hasReason ? item.reason : "");
+            setVisible(body, hasReason);
+            boolean canSeek = callbacks != null && callbacks.canSeek(bvid);
+            setClickable(canSeek);
+        }
     }
 
     private int[] timelinePalette() {
@@ -1342,194 +1845,156 @@ final class VideoAiPanel extends LinearLayout {
         return new int[]{0xFFFB7299, 0xFF7A5AF8, 0xFFC98A12, 0xFF2D8761, 0xFFE2553D};
     }
 
-    // ---------------------------------------------------------------- tab 3: ask
+    // ---------------------------------------------------------------- tab 3: 提问
 
-    private static boolean isAskEntry(AgentModels.Step s) {
+    private boolean isAskEntry(AgentModels.Step s) {
         if (s == null || s.kind == null) return false;
         String id = s.id == null ? "" : s.id;
         if ("user".equals(s.kind)) return id.startsWith("side-user-");
         if ("assistant".equals(s.kind)) return id.startsWith("side-reply-");
-        return isProcessKind(s.kind) && id.startsWith("side-follow-");
+        return false;
     }
 
-    private List<AgentModels.Step> askEntries() {
-        List<AgentModels.Step> out = new ArrayList<>();
-        if (snap == null || snap.chat == null || snap.chat.steps == null) return out;
-        for (int i = 0; i < snap.chat.steps.size(); i += 1) {
-            AgentModels.Step s = snap.chat.steps.get(i);
-            if (isAskEntry(s)) out.add(s);
-        }
-        return out;
-    }
-
-    private void renderAsk() {
-        boolean hasSnap = snap != null;
-        JSONObject bundle = hasSnap ? snap.bundle : null;
-        List<AgentModels.Step> entries = askEntries();
-        boolean busy = starting || (hasSnap && snap.analyzing);
-        boolean canAsk = bundle != null;
-        StringBuilder esig = new StringBuilder();
-        for (int i = 0; i < entries.size(); i += 1) {
-            AgentModels.Step s = entries.get(i);
-            esig.append(stepHash(s)).append(':').append(s.kind).append(',');
-        }
-        String sig = "q|" + hasSnap + "|" + busy + "|" + sending + "|" + starting + "|" + loading
-            + "|" + canAsk + "|" + esig;
-        if (sig.equals(renderedSigs[TAB_ASK])) return;
-        renderedSigs[TAB_ASK] = sig;
-
-        if (askScroll != null && askScroll.getHeight() > 0) {
-            if (!askScroll.canScrollVertically(1)) askAtBottom = true;
-            else if (!askAtBottom) scrollY[TAB_ASK] = askScroll.getScrollY();
-        }
-        askBox.removeAllViews();
-        if (!hasSnap) {
-            addLoadingView(askBox, loading ? "正在加载这个视频的 AI 记录…" : "还没有 AI 记录");
-            updateAskComposer(busy, canAsk);
-            restoreAskScroll();
-            return;
-        }
-        if (entries.isEmpty()) {
-            addAskEmptyState();
-        } else {
-            for (int i = 0; i < entries.size(); i += 1) {
-                AgentModels.Step step = entries.get(i);
-                String kind = safe(step.kind);
+    private void renderAskTab(boolean animate) {
+        List<AskRowData> rows = new ArrayList<>();
+        if (snap != null && snap.chat != null && snap.chat.steps != null) {
+            for (int i = 0; i < snap.chat.steps.size(); i += 1) {
+                AgentModels.Step step = snap.chat.steps.get(i);
+                if (!isAskEntry(step)) continue;
                 String id = safe(step.id);
-                if ("user".equals(kind)) {
-                    addUserQuestion(step, i == 0);
-                } else if ("assistant".equals(kind) && id.startsWith("side-reply-")) {
-                    addAssistantAnswer(step, false);
-                } else {
-                    addProcessCard(askBox, step, false);
+                boolean user = "user".equals(step.kind);
+                if (!user) {
+                    String text = nonEmpty(step.thinking, step.detail).trim();
+                    if (text.isEmpty()) continue;
                 }
+                String key = (user ? "u:" : "a:") + id;
+                rows.add(new AskRowData(key, stepHash(step) + ":" + step.kind, step, user));
             }
         }
-        updateAskComposer(busy, canAsk);
-        restoreAskScroll();
+        boolean wasAtBottom = askAutoFollow || !askScroll.canScrollVertically(1);
+        boolean trailingQuestion = !rows.isEmpty() && rows.get(rows.size() - 1).user;
+        int beforeCount = askList.count();
+        boolean changed = askList.render(rows, animate, askBinder);
+        int afterCount = askList.count();
+        boolean newRows = afterCount > beforeCount;
+        boolean pending = sending || trailingQuestion
+            || (rows.isEmpty() && snap != null && snap.askActive);
+        boolean pendingChanged = pending != askPendingVisible;
+        askPendingVisible = pending;
+        setVisible(askPendingSkeleton, pending);
+        setVisible(askEmpty.root, rows.isEmpty() && !pending);
+        updateAskComposer();
+        if (wasAtBottom && (newRows || pendingChanged || (changed && pending))) {
+            askAutoFollow = true;
+            scrollAskToBottom();
+        }
     }
 
-    private void updateAskComposer(boolean busy, boolean canAsk) {
-        if (askPending != null) {
-            if (busy) {
-                askPending.setVisibility(VISIBLE);
-                askPending.setText("视频分析进行中 · 完成后会自动回答排队的提问");
-            } else {
-                askPending.setVisibility(GONE);
-            }
-        }
+    private void updateAskComposer() {
         if (askInput != null) {
-            askInput.setEnabled(canAsk);
+            askInput.setEnabled(true);
             askInput.setTextColor(NativeTheme.foreground(context));
-            askInput.setHint(canAsk ? "问这个视频的任何问题…" : "AI 分析完成后可以提问");
+            askInput.setHint("问这个视频的任何问题…");
         }
         if (askSend != null) {
-            askSend.setAlpha((canAsk && !sending) ? 1f : 0.45f);
+            askSend.setAlpha(sending ? 0.5f : 1f);
         }
     }
 
-    private void restoreAskScroll() {
-        final boolean toBottom = askAtBottom;
-        askScroll.post(new Runnable() {
-            @Override
-            public void run() {
-                if (killed) return;
-                if (toBottom) askScroll.fullScroll(View.FOCUS_DOWN);
-                else askScroll.scrollTo(0, Math.min(scrollY[TAB_ASK], Math.max(0, askBox.getHeight() - askScroll.getHeight())));
+    private final RowBinder<AskRowData> askBinder = new RowBinder<AskRowData>() {
+        @Override
+        public String keyOf(AskRowData item) {
+            return item.key;
+        }
+
+        @Override
+        public String sigOf(AskRowData item) {
+            return item.sig;
+        }
+
+        @Override
+        public View createView(AskRowData item) {
+            if (item.user) {
+                AskUserView view = new AskUserView();
+                bindAskUser(view, item.step);
+                return view;
             }
-        });
-    }
-
-    private void addAskEmptyState() {
-        LinearLayout wrap = new LinearLayout(context);
-        wrap.setOrientation(VERTICAL);
-        wrap.setPadding(0, dp(8), 0, dp(6));
-        TextView kicker = new TextView(context);
-        kicker.setText("✦ AI 问话");
-        kicker.setTextColor(accent());
-        kicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        kicker.setTypeface(NativeTheme.titleTypeface());
-        wrap.addView(kicker, new LinearLayout.LayoutParams(-1, -2));
-        TextView title = new TextView(context);
-        title.setText("向这个视频提问");
-        title.setTextColor(NativeTheme.foreground(context));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
-        title.setTypeface(NativeTheme.titleTypeface());
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
-        titleLp.topMargin = dp(7);
-        wrap.addView(title, titleLp);
-        TextView desc = new TextView(context);
-        desc.setText("AI 会带着这个视频的完整上下文回答，所有问答都留在这条视频的记录里。");
-        desc.setTextColor(dim());
-        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        desc.setTypeface(NativeTheme.bodyTypeface());
-        applyLineHeight(desc, 12f, 1.65f);
-        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
-        descLp.topMargin = dp(6);
-        wrap.addView(desc, descLp);
-        String[] suggestions = {"这个视频讲了什么？", "最精彩的是哪一段？", "帮我总结核心观点"};
-        for (int i = 0; i < suggestions.length; i += 1) {
-            final String q = suggestions[i];
-            TextView chip = new TextView(context);
-            chip.setText(q);
-            chip.setTextColor(NativeTheme.foreground(context));
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
-            chip.setTypeface(NativeTheme.bodyTypeface());
-            chip.setGravity(Gravity.CENTER_VERTICAL);
-            chip.setPadding(dp(12), 0, dp(12), 0);
-            GradientDrawable bg = NativeTheme.rounded(card2(), dp(12));
-            bg.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context));
-            chip.setBackground(bg);
-            chip.setOnClickListener(new OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    Haptics.tap(v);
-                    sendAskText(q);
-                }
-            });
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-1, dp(38));
-            chipLp.topMargin = dp(i == 0 ? 14 : 8);
-            wrap.addView(chip, chipLp);
+            AskAnswerView view = new AskAnswerView();
+            view.bind(item.step);
+            return view;
         }
-        askBox.addView(wrap, new LinearLayout.LayoutParams(-1, -2));
-    }
 
-    private void addUserQuestion(AgentModels.Step step, boolean first) {
-        LinearLayout wrap = new LinearLayout(context);
-        wrap.setOrientation(VERTICAL);
-        wrap.setGravity(Gravity.END);
-        LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(-1, -2);
-        wrapLp.bottomMargin = dp(11);
-        if (!first) wrapLp.topMargin = dp(3);
-        askBox.addView(wrap, wrapLp);
-
-        if (step.images != null && !step.images.isEmpty()) {
-            AgentStore store = null;
-            AgentEngine eng = callbacks == null ? null : callbacks.engine();
-            if (eng != null) store = eng.storeRef();
-            if (store != null) {
-                for (int i = 0; i < step.images.size(); i += 1) {
-                    AgentModels.ImageRef ref = step.images.get(i);
-                    if (ref == null) continue;
-                    File file = store.imageFile(chatId, ref);
-                    if (file == null || !file.exists()) continue;
-                    ImageView image = new ImageView(context);
-                    image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    GradientDrawable bg = NativeTheme.rounded(dark() ? 0xFF24262D : 0xFFEDE8DF, dp(11));
-                    bg.setStroke(Math.max(1, dp(1.2f)), dark() ? 0x99FB7299 : 0x88FB7299);
-                    image.setBackground(bg);
-                    image.setClipToOutline(true);
-                    Glide.with(context).load(file).centerCrop().into(image);
-                    LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(dp(156), dp(56));
-                    imgLp.gravity = Gravity.END;
-                    imgLp.bottomMargin = dp(6);
-                    wrap.addView(image, imgLp);
-                }
-            }
+        @Override
+        public void bindView(View view, AskRowData item) {
+            if (item.user) bindAskUser((AskUserView) view, item.step);
+            else ((AskAnswerView) view).bind(item.step);
         }
+    };
+
+    private void bindAskUser(AskUserView view, AgentModels.Step step) {
         String text = nonEmpty(step.thinking, step.detail).trim();
-        if (!text.isEmpty()) {
-            TextView bubble = new TextView(context);
+        boolean showText = !text.isEmpty();
+        setVisible(view.bubble, showText);
+        if (showText) view.bubble.setText(formatInline(text));
+        StringBuilder sig = new StringBuilder();
+        if (step.images != null) {
+            for (int i = 0; i < step.images.size(); i += 1) {
+                AgentModels.ImageRef ref = step.images.get(i);
+                if (ref == null) continue;
+                sig.append(ref.key).append('|').append(ref.path).append(';');
+            }
+        }
+        if (sig.toString().equals(view.imagesSig)) return;
+        view.imagesSig = sig.toString();
+        view.images.removeAllViews();
+        if (step.images == null || step.images.isEmpty()) {
+            setVisible(view.images, false);
+            return;
+        }
+        AgentEngine eng = callbacks == null ? null : callbacks.engine();
+        AgentStore store = eng == null ? null : eng.storeRef();
+        boolean any = false;
+        if (store != null) {
+            for (int i = 0; i < step.images.size(); i += 1) {
+                AgentModels.ImageRef ref = step.images.get(i);
+                if (ref == null) continue;
+                File file = store.imageFile(chatId, ref);
+                if (file == null || !file.exists()) continue;
+                ImageView image = new ImageView(context);
+                image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                GradientDrawable bg = NativeTheme.rounded(dark() ? 0xFF24262D : 0xFFEDE8DF, dp(11));
+                bg.setStroke(Math.max(1, dp(1.2f)), dark() ? 0x99FB7299 : 0x88FB7299);
+                image.setBackground(bg);
+                image.setClipToOutline(true);
+                Glide.with(context).load(file).centerCrop().into(image);
+                LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(dp(156), dp(56));
+                imgLp.gravity = Gravity.END;
+                imgLp.bottomMargin = dp(6);
+                view.images.addView(image, imgLp);
+                any = true;
+            }
+        }
+        setVisible(view.images, any);
+    }
+
+    private final class AskUserView extends LinearLayout {
+        final LinearLayout images;
+        final TextView bubble;
+        String imagesSig = "";
+
+        AskUserView() {
+            super(context);
+            setOrientation(VERTICAL);
+            setGravity(Gravity.END);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(3);
+            lp.bottomMargin = dp(11);
+            setLayoutParams(lp);
+            images = new LinearLayout(context);
+            images.setOrientation(VERTICAL);
+            images.setVisibility(GONE);
+            addView(images, new LinearLayout.LayoutParams(-1, -2));
+            bubble = new TextView(context);
             bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
             bubble.setLineSpacing(dp(2f), 1.35f);
             bubble.setTextColor(dark() ? 0xFFFFD1DE : 0xFF5A2434);
@@ -1539,39 +2004,46 @@ final class VideoAiPanel extends LinearLayout {
             bg.setCornerRadii(new float[]{r, r, r, r, dp(4), dp(4), r, r});
             bubble.setBackground(bg);
             bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
-            bubble.setText(formatInline(text));
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, -2);
-            bLp.gravity = Gravity.END;
-            wrap.addView(bubble, bLp);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+            blp.gravity = Gravity.END;
+            addView(bubble, blp);
         }
     }
 
-    private void addAssistantAnswer(AgentModels.Step step, boolean compact) {
-        String text = nonEmpty(step.thinking, step.detail).trim();
-        if (text.isEmpty()) return;
-        LinearLayout wrap = new LinearLayout(context);
-        wrap.setOrientation(VERTICAL);
-        LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(-1, -2);
-        wrapLp.bottomMargin = dp(12);
-        askBox.addView(wrap, wrapLp);
-        TextView label = new TextView(context);
-        label.setText("✦ AI");
-        label.setTextColor(accent());
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        label.setTypeface(NativeTheme.titleTypeface());
-        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-1, -2);
-        labelLp.bottomMargin = dp(5);
-        wrap.addView(label, labelLp);
-        TextView card = new TextView(context);
-        GradientDrawable bg = NativeTheme.rounded(NativeTheme.card(context), dp(16));
-        bg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context));
-        card.setBackground(bg);
-        card.setPadding(dp(12), dp(11), dp(12), dp(11));
-        card.setTextColor(dim());
-        card.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        card.setLineSpacing(dp(2.2f), 1.25f);
-        card.setText(formatMarkdown(text));
-        wrap.addView(card, new LinearLayout.LayoutParams(-1, -2));
+    private final class AskAnswerView extends LinearLayout {
+        final TextView card;
+
+        AskAnswerView() {
+            super(context);
+            setOrientation(VERTICAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(12);
+            setLayoutParams(lp);
+            TextView label = new TextView(context);
+            label.setText("✦ AI");
+            label.setTextColor(accent());
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            label.setTypeface(NativeTheme.titleTypeface());
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-1, -2);
+            labelLp.bottomMargin = dp(5);
+            addView(label, labelLp);
+            card = new TextView(context);
+            GradientDrawable bg = NativeTheme.rounded(NativeTheme.card(context), dp(16));
+            bg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context));
+            card.setBackground(bg);
+            card.setPadding(dp(12), dp(11), dp(12), dp(11));
+            card.setTextColor(dim());
+            card.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            card.setLineSpacing(dp(2.2f), 1.25f);
+            card.setMaxLines(Integer.MAX_VALUE);
+            card.setEllipsize(null);
+            addView(card, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        void bind(AgentModels.Step step) {
+            String text = nonEmpty(step.thinking, step.detail).trim();
+            card.setText(formatMarkdown(text));
+        }
     }
 
     private void sendAskFromInput() {
@@ -1587,16 +2059,13 @@ final class VideoAiPanel extends LinearLayout {
         if (sending) return false;
         AgentEngine eng = callbacks == null ? null : callbacks.engine();
         if (eng == null || eng.sidebar() == null) return false;
-        if (snap == null || snap.bundle == null) {
-            Toast.makeText(context, "视频分析完成后才能提问", Toast.LENGTH_SHORT).show();
-            return false;
-        }
         final String id = bvid;
         final String question = q;
         sending = true;
+        askAutoFollow = true;
         hideKeyboard();
-        updateAskComposer(snap != null && snap.analyzing, true);
-        askSend.setAlpha(0.45f);
+        updateAskComposer();
+        scrollAskToBottom();
         actionPool.execute(new Runnable() {
             @Override
             public void run() {
@@ -1617,11 +2086,11 @@ final class VideoAiPanel extends LinearLayout {
                         if (!error.isEmpty()) {
                             Toast.makeText(context, error, Toast.LENGTH_SHORT).show();
                         }
-                        askAtBottom = true;
-                        renderedSigs[TAB_ASK] = "";
+                        askAutoFollow = true;
                         if (bound) {
-                            renderActiveTab();
+                            renderAllTabs(false);
                             renderHeader();
+                            scrollAskToBottom();
                             schedulePoll(0);
                         }
                     }
@@ -1631,135 +2100,135 @@ final class VideoAiPanel extends LinearLayout {
         return true;
     }
 
-    // ---------------------------------------------------------------- shared UI helpers
+    // ---------------------------------------------------------------- conversation (对话内容)
 
-    private void addSectionHeader(LinearLayout box, String title, String right, boolean hasPrior) {
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(HORIZONTAL);
-        row.setGravity(Gravity.BOTTOM);
-        row.setBaselineAligned(true);
-        TextView t = new TextView(context);
-        t.setText(title);
-        t.setTextColor(NativeTheme.foreground(context));
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        t.setTypeface(NativeTheme.titleTypeface());
-        t.setSingleLine(true);
-        t.setIncludeFontPadding(false);
-        row.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
-        String r = right == null ? "" : right.trim();
-        if (!r.isEmpty()) {
-            TextView rt = new TextView(context);
-            rt.setText(r);
-            rt.setTextColor(faint());
-            rt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.3f);
-            rt.setTypeface(NativeTheme.bodyTypeface());
-            rt.setSingleLine(true);
-            rt.setEllipsize(TextUtils.TruncateAt.END);
-            rt.setMaxWidth(dp(190));
-            rt.setGravity(Gravity.END);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-2, -2);
-            rlp.leftMargin = dp(8);
-            row.addView(rt, rlp);
+    private void renderConversationTab(boolean animate) {
+        List<ProcessRowData> rows = new ArrayList<>();
+        if (snap != null && snap.chat != null && snap.chat.steps != null) {
+            for (int i = 0; i < snap.chat.steps.size(); i += 1) {
+                AgentModels.Step step = snap.chat.steps.get(i);
+                if (step == null) continue;
+                String kind = safe(step.kind);
+                if (!isProcessKind(kind)) continue;
+                String id = safe(step.id);
+                if (id.startsWith("side-enrich-warning-")) continue;
+                if (id.isEmpty()) id = "step-" + i;
+                rows.add(new ProcessRowData(id, stepHash(step) + ":" + kind, step));
+            }
         }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(hasPrior ? 18 : 4);
-        lp.bottomMargin = dp(9);
-        box.addView(row, lp);
+        conversationList.render(rows, animate, processBinder);
+        boolean empty = rows.isEmpty();
+        boolean busy = busyNow();
+        setVisible(conversationSkeleton, empty && busy);
+        setVisible(conversationEmpty.root, empty && !busy);
     }
 
-    private void addStatusLine(LinearLayout box, String text, int color) {
-        TextView tv = new TextView(context);
-        tv.setText(text);
-        tv.setTextColor(color);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
-        tv.setTypeface(NativeTheme.titleTypeface());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(10);
-        box.addView(tv, lp);
+    private final RowBinder<ProcessRowData> processBinder = new RowBinder<ProcessRowData>() {
+        @Override
+        public String keyOf(ProcessRowData item) {
+            return item.key;
+        }
+
+        @Override
+        public String sigOf(ProcessRowData item) {
+            return item.sig;
+        }
+
+        @Override
+        public View createView(ProcessRowData item) {
+            ProcessCardView view = new ProcessCardView();
+            view.bind(item.step);
+            return view;
+        }
+
+        @Override
+        public void bindView(View view, ProcessRowData item) {
+            ((ProcessCardView) view).bind(item.step);
+        }
+    };
+
+    private static boolean isProcessKind(String kind) {
+        return "prompt".equals(kind) || "thinking".equals(kind) || "tool_call".equals(kind)
+            || "tool_result".equals(kind) || "error".equals(kind);
     }
 
-    private void addWarningCard(LinearLayout box, String warning) {
-        TextView tv = new TextView(context);
-        tv.setText(warning);
-        tv.setTextColor(danger());
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
-        tv.setTypeface(NativeTheme.bodyTypeface());
-        tv.setLineSpacing(dp(1.2f), 1.3f);
-        tv.setPadding(dp(11), dp(8), dp(11), dp(8));
-        GradientDrawable bg = NativeTheme.rounded(dark() ? 0x26E5484D : 0x12E5484D, dp(10));
-        tv.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(11);
-        box.addView(tv, lp);
-    }
+    private final class ProcessCardView extends LinearLayout {
+        final TextView header;
+        final TextView body;
 
-    private void addLoadingView(LinearLayout box, String text) {
-        TextView tv = new TextView(context);
-        tv.setText(text);
-        tv.setTextColor(dim());
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
-        tv.setTypeface(NativeTheme.bodyTypeface());
-        tv.setGravity(Gravity.CENTER);
-        tv.setPadding(0, dp(42), 0, dp(18));
-        box.addView(tv, new LinearLayout.LayoutParams(-1, -2));
-    }
+        ProcessCardView() {
+            super(context);
+            setOrientation(VERTICAL);
+            setPadding(dp(10), dp(8), dp(10), dp(8));
+            setBackground(NativeTheme.rounded(card2(), dp(10)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(8);
+            setLayoutParams(lp);
+            header = new TextView(context);
+            header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            header.setTypeface(NativeTheme.titleTypeface());
+            header.setSingleLine(true);
+            header.setEllipsize(TextUtils.TruncateAt.END);
+            addView(header, new LinearLayout.LayoutParams(-1, -2));
+            body = new TextView(context);
+            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            body.setTypeface(NativeTheme.bodyTypeface());
+            applyLineHeight(body, 11f, 1.5f);
+            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
+            bodyLp.topMargin = dp(3);
+            addView(body, bodyLp);
+        }
 
-    private void addSkeletonLines(LinearLayout box, int count) {
-        for (int i = 0; i < count; i += 1) {
-            View line = new View(context);
-            line.setBackground(NativeTheme.rounded(card2(), dp(5)));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(11));
-            lp.topMargin = dp(i == 0 ? 2 : 10);
-            if (i == count - 1) lp.rightMargin = dp(90);
-            else if (i == 0) lp.rightMargin = dp(28);
-            box.addView(line, lp);
+        void bind(AgentModels.Step step) {
+            if (step == null) return;
+            String kind = safe(step.kind);
+            String stepId = safe(step.id);
+            boolean running = "running".equals(step.state);
+            boolean failed = "failed".equals(step.state);
+            String title = safe(step.title).trim();
+            if ("side-draft".equals(stepId)) title = "初始对话 · 初稿";
+            else if ("side-overview".equals(stepId)) title = "进阶主线 · 定稿";
+            if (title.isEmpty()) {
+                if ("prompt".equals(kind)) title = "提示词";
+                else if ("thinking".equals(kind)) title = "思考";
+                else if ("tool_call".equals(kind) || "tool_result".equals(kind)) {
+                    title = safe(step.tool).trim();
+                    if (title.isEmpty()) title = "工具";
+                } else title = "过程";
+            }
+            StringBuilder head = new StringBuilder(title);
+            String meta = safe(step.meta).trim();
+            if (!meta.isEmpty() && !meta.equals(title)) head.append(" · ").append(meta);
+            if (running) head.append(" · 进行中");
+            else if (failed) head.append(" · 失败");
+            if (step.ms > 0 && !running) head.append(" · ").append(step.ms).append("ms");
+            if (step.tokens > 0 && !running) head.append(" · ").append(step.tokens).append(" tok");
+            header.setText(head.toString());
+            header.setTextColor(failed ? danger() : (running ? accent() : dim()));
+
+            String bodyText;
+            if ("prompt".equals(kind) || "thinking".equals(kind)) {
+                bodyText = nonEmpty(step.thinking, step.detail);
+            } else if ("tool_call".equals(kind)) {
+                bodyText = nonEmpty(step.arguments, step.detail);
+            } else if ("tool_result".equals(kind)) {
+                bodyText = nonEmpty(step.output, step.detail);
+                if (bodyText.trim().isEmpty()) bodyText = step.thinking;
+            } else {
+                bodyText = nonEmpty(step.thinking, nonEmpty(step.detail, step.output));
+            }
+            bodyText = bodyText == null ? "" : bodyText.trim();
+            boolean showBody = !bodyText.isEmpty();
+            setVisible(body, showBody);
+            if (showBody) {
+                String clipped = clipText(bodyText, running ? 1600 : 1200);
+                if (!clipped.contentEquals(body.getText())) body.setText(clipped);
+                body.setTextColor(failed ? danger() : (running ? NativeTheme.foreground(context) : dim()));
+            }
         }
     }
 
-    private void addEmptyState(LinearLayout box, String title, String desc, boolean showStart) {
-        LinearLayout wrap = new LinearLayout(context);
-        wrap.setOrientation(VERTICAL);
-        wrap.setPadding(0, dp(10), 0, 0);
-        TextView t = new TextView(context);
-        t.setText(title);
-        t.setTextColor(NativeTheme.foreground(context));
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        t.setTypeface(NativeTheme.titleTypeface());
-        wrap.addView(t, new LinearLayout.LayoutParams(-1, -2));
-        TextView d = new TextView(context);
-        d.setText(desc);
-        d.setTextColor(dim());
-        d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
-        d.setTypeface(NativeTheme.bodyTypeface());
-        applyLineHeight(d, 11.8f, 1.65f);
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(-1, -2);
-        dLp.topMargin = dp(6);
-        wrap.addView(d, dLp);
-        boolean canStart = showStart && !(snap != null && snap.analyzing) && !starting && callbacks != null && callbacks.engine() != null;
-        if (canStart) {
-            TextView btn = new TextView(context);
-            btn.setText(starting ? "正在开始分析…" : "开始分析");
-            btn.setTextColor(accent());
-            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            btn.setTypeface(NativeTheme.titleTypeface());
-            btn.setGravity(Gravity.CENTER);
-            btn.setPadding(dp(14), 0, dp(14), 0);
-            GradientDrawable bg = NativeTheme.rounded(accentSoft(), dp(15));
-            bg.setStroke(Math.max(1, dp(0.7f)), dark() ? 0x55FB7299 : 0x33FB7299);
-            btn.setBackground(bg);
-            btn.setOnClickListener(new OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    Haptics.tap(v);
-                    startAnalyze(false);
-                }
-            });
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, dp(34));
-            bLp.topMargin = dp(14);
-            wrap.addView(btn, bLp);
-        }
-        box.addView(wrap, new LinearLayout.LayoutParams(-1, -2));
-    }
+    // ---------------------------------------------------------------- actions
 
     private void startAnalyze(final boolean force) {
         if (starting) return;
@@ -1768,11 +2237,7 @@ final class VideoAiPanel extends LinearLayout {
         final String id = bvid;
         starting = true;
         renderHeader();
-        renderedSigs[0] = "";
-        renderedSigs[1] = "";
-        renderedSigs[2] = "";
-        renderedSigs[3] = "";
-        renderActiveTab();
+        renderAllTabs(false);
         actionPool.execute(new Runnable() {
             @Override
             public void run() {
@@ -1790,32 +2255,17 @@ final class VideoAiPanel extends LinearLayout {
                     public void run() {
                         if (killed) return;
                         starting = false;
+                        loading = false;
                         if (!error.isEmpty()) {
                             Toast.makeText(context, error, Toast.LENGTH_SHORT).show();
                         }
                         if (bound) {
-                            renderedSigs[TAB_ADVANCED] = "";
-                            renderedSigs[TAB_OVERVIEW] = "";
-                            renderedSigs[TAB_TIMELINE] = "";
                             renderHeader();
-                            renderActiveTab();
+                            renderAllTabs(false);
                             schedulePoll(0);
                         }
                     }
                 });
-            }
-        });
-    }
-
-    private void restoreTabScroll(int index) {
-        final ScrollView scroll = scrollViews[index];
-        if (scroll == null) return;
-        final int y = scrollY[index];
-        scroll.post(new Runnable() {
-            @Override
-            public void run() {
-                if (killed) return;
-                scroll.scrollTo(0, y);
             }
         });
     }
@@ -1848,20 +2298,6 @@ final class VideoAiPanel extends LinearLayout {
             }
         });
         return out;
-    }
-
-    private static int clipsHash(List<JSONObject> clips) {
-        if (clips == null) return 0;
-        int h = 17;
-        for (int i = 0; i < clips.size(); i += 1) {
-            JSONObject c = clips.get(i);
-            if (c == null) continue;
-            h = 31 * h + safe(c.optString("title", "")).hashCode();
-            h = 31 * h + safe(c.optString("reason", "")).hashCode();
-            h = 31 * h + Double.valueOf(c.optDouble("start_s", 0.0)).hashCode();
-            h = 31 * h + Double.valueOf(c.optDouble("end_s", 0.0)).hashCode();
-        }
-        return h;
     }
 
     private static int stepHash(AgentModels.Step s) {
@@ -1906,6 +2342,8 @@ final class VideoAiPanel extends LinearLayout {
         return String.format(Locale.US, "%d:%02d", m, s);
     }
 
+    // ---------------------------------------------------------------- theme helpers
+
     private int dp(float value) {
         return NativeTheme.dp(context, value);
     }
@@ -1915,7 +2353,7 @@ final class VideoAiPanel extends LinearLayout {
     }
 
     private int accent() {
-        return dark() ? 0xFFFB7299 : 0xFFFB7299;
+        return 0xFFFB7299;
     }
 
     private int accentSoft() {
@@ -1934,23 +2372,12 @@ final class VideoAiPanel extends LinearLayout {
         return dark() ? 0xFFDCE0E8 : 0xFF2C3442;
     }
 
-    void setBackdropSource(View source) {
-        this.backdropSource = source;
-        if (this.askInputBox != null) {
-            this.askInputBox.setSource(source);
-        }
-    }
-
     private int card2() {
         return dark() ? 0xFF22242B : 0xFFF4F5F8;
     }
 
     private int danger() {
         return dark() ? 0xFFFF7F78 : 0xFFD54848;
-    }
-
-    private int success() {
-        return dark() ? 0xFF6AD3A2 : 0xFF2C8B62;
     }
 
     private void applyLineHeight(TextView view, float sp, float multiplier) {

@@ -1228,11 +1228,20 @@ final class SidebarAiService {
         user.append("标题：").append(opened.title).append("\n");
         user.append("UP：").append(opened.upName).append("\n");
         user.append("分区：").append(opened.tname).append(" · 时长：").append(mmss(opened.durationS)).append("\n");
-        user.append("\n## 当前 JSON（右侧正在显示的内容）\n");
+        if (opened.desc != null && !opened.desc.trim().isEmpty()) {
+            user.append("简介：").append(clip(opened.desc, 700)).append("\n");
+        }
+        if (!opened.cues.isEmpty()) {
+            user.append("\n## 官方字幕节选（按时间顺序，只取少量样本）\n");
+            user.append(sampleCueLines(opened.cues, 40, 2600));
+        } else {
+            user.append("\n## 官方字幕\n无官方字幕；如问题涉及口播内容，可结合简介/速览或调用工具查看。\n");
+        }
+        user.append("\n## 当前 JSON（右侧正在显示的内容；速览和分析可能仍在并行写入）\n");
         user.append(pretty(state));
         JSONArray context = bundle == null ? null : bundle.optJSONArray("context");
         if (context != null && context.length() > 0) {
-            user.append("\n\n## 已完成对话上下文（只包含已完成的回复）\n");
+            user.append("\n\n## 已完成对话与内容上下文（含已完成的速览/分析和历史问答）\n");
             user.append(clip(pretty(context), 9000));
         }
         user.append("\n\n## 用户补充\n");
@@ -1242,7 +1251,11 @@ final class SidebarAiService {
             user.append("用户随这条提问附上了一张从当前视频截取的圈选画面（").append(imageLabel.trim())
                 .append("），图片上已保留用户画出的圈选笔迹，并已作为图片附在本消息中。请先看这张图片再回答或处理，不要忽略图片，也不要声称看不到图片。");
         }
-        user.append("\n\n请按上面的规则处理用户补充；需要回复时只用 1 句以内尽可能简短的 Markdown 中文回复用户，不要展开或解释过程。");
+        user.append(
+            "\n\n## 提问处理\n"
+                + "- 这是用户对当前视频的提问/补充，请立刻处理，不要等待速览或分析完成；当前 JSON 可能还是空的或只有部分内容，可以先用视频简介、字幕节选、已有上下文回答，必要时调用工具补充证据。\n"
+                + "- 如果只是提问且不需要修改右侧内容，直接给出简洁准确的回答；需要修改右侧 JSON 时再调用对应工具。\n"
+                + "- 速览和分析完成后，系统会把它们的结果直接插入上下文，供后续提问使用。");
         return user.toString();
     }
 
@@ -1681,6 +1694,27 @@ final class SidebarAiService {
         synchronized (lock) {
             Long generation = enriching.get(key);
             return generation != null && generationCurrent(key, generation);
+        }
+    }
+
+    /** True while the parallel quick/速览 task is still alive for this video. */
+    boolean isInitialLoopActive(String bvid) {
+        if (bvid == null) return false;
+        String key = bvid.trim();
+        if (key.isEmpty()) return false;
+        synchronized (lock) {
+            return generations.containsKey(initialKey(key));
+        }
+    }
+
+    /** True while at least one Q&A (third LLM call) task is running for this video. */
+    boolean isAskActive(String bvid) {
+        if (bvid == null) return false;
+        String key = bvid.trim();
+        if (key.isEmpty()) return false;
+        synchronized (lock) {
+            Integer count = activeAsks.get(key);
+            return count != null && count > 0;
         }
     }
 
@@ -2231,10 +2265,9 @@ final class SidebarAiService {
         String path = imagePath == null ? "" : imagePath.trim();
         if (path.isEmpty() || !new File(path).exists()) throw new Exception("圈选画面不存在");
         ProviderStore.Config config = requireConfig();
+        ensureSidebarChat(id, config);
         JSONObject cached = cachedBundle(id);
-        if (cached == null) cached = analyze(id, false);
-        String entryId = chatIdFor(id);
-        if (chatForSidebar(id) == null) {
+        if (cached != null && chatForSidebar(id) == null) {
             recordOverview(cached, modelLabel(config), null, null, 0L);
         }
         long now = System.currentTimeMillis();
@@ -2252,15 +2285,7 @@ final class SidebarAiService {
         user.images.add(new AgentModels.ImageRef("frame-" + now, caption, path, 0, 0, new File(path).length()));
         appendConversationMessage(id, user, "user");
         queuePendingSay(id, clean, path, caption);
-        boolean active;
-        synchronized (lock) {
-            active = enriching.containsKey(id);
-        }
-        if (active || !"ready".equals(phaseOf(id))) {
-            schedulePendingWatch(id, config);
-        } else {
-            startPendingFollowupsAsync(id, config);
-        }
+        startPendingFollowupsAsync(id, config);
         focusSidebarConversation(id);
     }
 
@@ -4651,6 +4676,8 @@ final class SidebarAiService {
         setAgentWarning(bvid, generation, warning);
         JSONObject updated = setPhase(bvid, generation, "ready");
         if (updated == null) return;
+        injectFinishedContext(bvid, "overview", overviewText(updated));
+        injectFinishedContext(bvid, "analysis", analysisContextText(updated));
         JSONObject mergedSnapshot = publishMergedAndPersist(bvid);
         String model = stringValue(updated, "model").trim();
         if (model.isEmpty()) model = modelLabel(config);
@@ -5361,6 +5388,8 @@ final class SidebarAiService {
         engine.notifySidebarHistoryChanged(chatIdFor(bvid));
         notifyProcessChanged(bvid);
         setPhase(bvid, generation, "ready");
+        JSONObject settled = taskBundle(bvid);
+        injectFinishedContext(bvid, "overview", overviewText(settled != null ? settled : bundle));
         publishMergedAndPersist(bvid);
     }
 
@@ -5376,10 +5405,8 @@ final class SidebarAiService {
     private void dispatchPendingFollowupsConcurrent(OpenedVideo opened, final String bvid, final ProviderStore.Config config) {
         final String key = bvid == null ? "" : bvid.trim();
         JSONObject merged = cachedBundle(key);
-        String phase = merged == null ? "" : stringValue(merged, "phase").trim();
-        synchronized (lock) {
-            if (enriching.containsKey(key) && !"ready".equals(phase)) return;
-        }
+        // Q&A is the third LLM call and starts immediately; it never waits for
+        // either of the two parallel analyses to finish.
         List<PendingSay> pending = takePendingSays(key);
         if (pending.isEmpty()) return;
         JSONObject snapshot = merged != null ? merged : new JSONObject();
@@ -5425,6 +5452,7 @@ final class SidebarAiService {
 
     private void finishAskTask(String bvid, String askKey, long generation) {
         int remaining = 0;
+        boolean analysisBusy;
         synchronized (lock) {
             Long current = generations.get(askKey);
             if (current != null && current == generation) generations.remove(askKey);
@@ -5435,8 +5463,9 @@ final class SidebarAiService {
             remaining = count == null ? 0 : Math.max(0, count - 1);
             if (remaining <= 0) activeAsks.remove(bvid);
             else activeAsks.put(bvid, remaining);
+            analysisBusy = enriching.containsKey(bvid) || generations.containsKey(initialKey(bvid));
         }
-        if (remaining == 0) ensureIdle(bvid, "AI 陪看 · 速览");
+        if (remaining == 0 && !analysisBusy) ensureIdle(bvid, "AI 陪看 · 速览");
     }
 
     private void runAskTask(OpenedVideo opened, String bvid, long generation, ProviderStore.Config config,
@@ -5538,6 +5567,129 @@ final class SidebarAiService {
         publishMergedAndPersist(key);
     }
 
+    /**
+     * Insert a finished analysis result (速览 overview / 分析 insights+timeline)
+     * directly into the committed ask context. When Q&A is asked before the
+     * analyses finish, the quick answer is already sent; once either analysis
+     * finishes its result is appended here so every later question carries the
+     * correct full context. Replaces the previous entry of the same source.
+     */
+    private void injectFinishedContext(String bvid, String source, String content) {
+        String key = bvid == null ? "" : bvid.trim();
+        String text = content == null ? "" : content.trim();
+        if (key.isEmpty() || source == null || source.isEmpty() || text.isEmpty()) return;
+        String hash = Integer.toHexString(text.hashCode()) + ":" + text.length();
+        boolean changed = false;
+        synchronized (lock) {
+            JSONObject bundle = bundles.get(key);
+            if (bundle == null) return;
+            try {
+                JSONObject injected = bundle.optJSONObject("context_injected");
+                if (injected == null) {
+                    injected = new JSONObject();
+                    bundle.put("context_injected", injected);
+                }
+                if (hash.equals(injected.optString(source + "_hash", ""))) return;
+                JSONArray context = bundle.optJSONArray("context");
+                if (context == null) {
+                    context = new JSONArray();
+                    bundle.put("context", context);
+                }
+                boolean replaced = false;
+                for (int i = 0; i < context.length(); i += 1) {
+                    JSONObject item = context.optJSONObject(i);
+                    if (item != null && source.equals(item.optString("kind", ""))) {
+                        item.put("role", "system");
+                        item.put("content", text);
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced) {
+                    context.put(new JSONObject().put("role", "system").put("kind", source).put("content", text));
+                }
+                injected.put(source + "_hash", hash);
+                bundle.put("revision", bundle.optLong("revision", 1L) + 1L);
+                changed = true;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (changed) publishMergedAndPersist(key);
+    }
+
+    /** Readable analysis context: insights plus timeline clips, inserted after 分析 finishes. */
+    private static String analysisContextText(JSONObject bundle) {
+        if (bundle == null) return "";
+        StringBuilder sb = new StringBuilder();
+        JSONObject insights = bundle.optJSONObject("insights");
+        JSONArray sections = insights == null ? null : insights.optJSONArray("sections");
+        if (sections != null && sections.length() > 0) {
+            String label = stringValue(insights, "label").trim();
+            if (label.isEmpty()) label = "信息点";
+            String title = stringValue(insights, "title").trim();
+            StringBuilder part = new StringBuilder();
+            part.append("【分析】").append(label);
+            if (!title.isEmpty()) part.append(" · ").append(title);
+            part.append("\n");
+            boolean any = false;
+            for (int s = 0; s < sections.length(); s += 1) {
+                JSONObject sec = sections.optJSONObject(s);
+                if (sec == null) continue;
+                JSONArray items = sec.optJSONArray("items");
+                if (items == null || items.length() == 0) continue;
+                String secTitle = stringValue(sec, "title").trim();
+                if (!secTitle.isEmpty()) part.append("## ").append(secTitle).append("\n");
+                for (int i = 0; i < items.length(); i += 1) {
+                    JSONObject item = items.optJSONObject(i);
+                    if (item == null) continue;
+                    String itemTitle = stringValue(item, "title").trim();
+                    String itemText = stringValue(item, "text").trim();
+                    if (itemTitle.isEmpty() && itemText.isEmpty()) continue;
+                    part.append("- ").append(itemTitle);
+                    if (!itemTitle.isEmpty() && !itemText.isEmpty()) part.append("：");
+                    part.append(itemText).append("\n");
+                    any = true;
+                }
+            }
+            if (any) sb.append(part);
+        }
+        JSONArray clips = bundle.optJSONArray("clips");
+        if (clips != null && clips.length() > 0) {
+            if (sb.length() > 0) sb.append("\n");
+            sb.append("【时间轴】\n");
+            for (int i = 0; i < clips.length(); i += 1) {
+                JSONObject c = clips.optJSONObject(i);
+                if (c == null) continue;
+                double start = c.optDouble("start_s", 0.0);
+                double end = c.optDouble("end_s", start);
+                String clipTitle = stringValue(c, "title").trim();
+                String reason = stringValue(c, "reason").trim();
+                sb.append("- ").append(mmss(Math.max(0L, Math.round(start))))
+                    .append("–").append(mmss(Math.max(0L, Math.round(end)))).append(" ")
+                    .append(clipTitle);
+                if (!reason.isEmpty()) sb.append("：").append(reason);
+                sb.append("\n");
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private void ensureSidebarChat(String id, ProviderStore.Config config) {
+        String entryId = chatIdFor(id);
+        boolean created = false;
+        synchronized (store) {
+            if (store.get(entryId) == null) {
+                AgentModels.Chat fresh = newSidebarChat(id, "", modelLabel(config), System.currentTimeMillis());
+                fresh.openedBvid = id;
+                fresh.openedTitle = "";
+                fresh.note = "AI 陪看 · 正在准备当前视频";
+                store.saveFromSidebar(fresh);
+                created = true;
+            }
+        }
+        if (created && engine != null) engine.notifySidebarHistoryChanged(entryId);
+    }
+
     private void startPendingFollowupsAsync(final String bvid, final ProviderStore.Config config) {
         final String key = bvid == null ? "" : bvid.trim();
         try {
@@ -5545,6 +5697,12 @@ final class SidebarAiService {
                 @Override
                 public void run() {
                     try {
+                        if (cachedBundle(key) == null) {
+                            try {
+                                analyze(key, false);
+                            } catch (Throwable ignored) {
+                            }
+                        }
                         OpenedVideo opened = openedOrOpen(key);
                         dispatchPendingFollowupsConcurrent(opened, key, config);
                     } catch (Throwable ignored) {
@@ -5973,10 +6131,9 @@ final class SidebarAiService {
         if (id.isEmpty()) throw new Exception("缺少视频 bvid");
         if (clean.isEmpty()) throw new Exception("请输入内容");
         ProviderStore.Config config = requireConfig();
+        ensureSidebarChat(id, config);
         JSONObject cached = cachedBundle(id);
-        if (cached == null) throw new Exception("当前视频还没有 AI 陪看记录");
-        String entryId = chatIdFor(id);
-        if (chatForSidebar(id) == null) {
+        if (cached != null && chatForSidebar(id) == null) {
             recordOverview(cached, modelLabel(config), null, null, 0L);
         }
         AgentModels.Step user = new AgentModels.Step();
@@ -5990,15 +6147,7 @@ final class SidebarAiService {
         user.tool = "user";
         appendConversationMessage(id, user, "user");
         queuePendingSay(id, clean);
-        boolean active;
-        synchronized (lock) {
-            active = enriching.containsKey(id);
-        }
-        if (active || !"ready".equals(phaseOf(id))) {
-            schedulePendingWatch(id, config);
-        } else {
-            startPendingFollowupsAsync(id, config);
-        }
+        startPendingFollowupsAsync(id, config);
     }
 
     void rate(String bvid, String verdict, JSONArray tags) throws Exception {

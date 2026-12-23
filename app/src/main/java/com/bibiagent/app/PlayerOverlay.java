@@ -693,12 +693,15 @@ final class PlayerOverlay extends FrameLayout {
         this.tabDock.setBackground(null);
         this.tabDock.setElevation(0.0f);
         this.tabDock.setClipChildren(true);
+        // The button row lives inside the drawer's peek sheet, whose single
+        // frosted backdrop (same radius/tint as the old dock glass) now paints the
+        // whole surface. No second blur layer is added here so the grip, the tab
+        // strip and the bottom buttons read as one continuous frosted control.
         this.dockBlur = new FrostedBackdropView(context);
         this.dockBlur.setClickable(false);
         this.dockBlur.setBlurRadiusDp(24.0f);
         this.dockBlur.setGpuBlurEnabled(false);
         this.dockBlur.setTint(NativeTheme.dockGlassTint(context));
-        this.tabDock.addView(this.dockBlur, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout dockRow = new LinearLayout(context);
         this.tabDockRow = dockRow;
         dockRow.setOrientation(0);
