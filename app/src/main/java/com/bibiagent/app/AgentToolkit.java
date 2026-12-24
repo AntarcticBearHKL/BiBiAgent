@@ -571,6 +571,10 @@ final class AgentToolkit {
         JSONObject owner = data.optJSONObject("owner");
         JSONObject stat = data.optJSONObject("stat");
         JSONObject dimension = data.optJSONObject("dimension");
+        String returnedBvid = s(data, "bvid", id).trim();
+        if (!returnedBvid.isEmpty() && !returnedBvid.equals(id)) {
+            throw new IllegalStateException("视频信息不匹配：请求 " + id + "，返回 " + returnedBvid);
+        }
         long aid = data.optLong("aid", 0);
         long cid = data.optLong("cid", 0);
         JSONArray pages = new JSONArray();
@@ -736,12 +740,19 @@ final class AgentToolkit {
             if (chosen == null) return cues;
             String subUrl = https(s(chosen, "subtitle_url", ""));
             if (subUrl.isEmpty()) return cues;
+            String lan = s(chosen, "lan", "").toLowerCase(Locale.ROOT);
+            boolean aiTrack = lan.startsWith("ai-") || subUrl.contains("ai_subtitle");
+            // Bilibili AI subtitle URLs embed "<aid><cid>" in the file name. Reject
+            // a track that does not belong to this exact video part before it can
+            // feed another video's speech into the analysis.
+            if (aiTrack && !subUrl.contains(String.valueOf(cid))) {
+                Log.w(TAG, "reject foreign ai subtitle bvid=" + bvid + " cid=" + cid);
+                return cues;
+            }
             String raw = plainGet(subUrl);
             JSONObject subJson = new JSONObject(raw);
             JSONArray body = subJson.optJSONArray("body");
             if (body == null) return cues;
-            String lan = s(chosen, "lan", "").toLowerCase(Locale.ROOT);
-            boolean aiTrack = lan.startsWith("ai-") || subUrl.contains("ai_subtitle");
             double maxTo = 0;
             List<AgentModels.VideoCue> parsed = new ArrayList<>();
             for (int i = 0; i < body.length() && parsed.size() < 8000; i += 1) {

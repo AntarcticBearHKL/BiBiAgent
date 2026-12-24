@@ -293,8 +293,8 @@ final class CommentsPanelView extends FrameLayout {
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(-1, -2);
         statusParams.gravity = 17;
         addView(this.status, statusParams);
-        // Center inside the comment body below the fixed 56dp header.
-        this.status.setTranslationY(NativeTheme.dp(context, 28.0f));
+        // Center inside the comment list viewport (top 58dp / bottom 184dp padding).
+        this.status.setTranslationY(-NativeTheme.dp(context, 63.0f));
         this.list = new RecyclerView(context);
         this.list.setLayoutManager(new LinearLayoutManager(context));
         this.list.setBackgroundColor(0);
@@ -1815,6 +1815,10 @@ final class CommentsPanelView extends FrameLayout {
 
         static void show(Context context, final List<String> urls, int start) {
             if (urls != null && !urls.isEmpty()) {
+                // Snapshot the caller's list: comment rows recycle their ImageStrip
+                // backing lists while browsing, which used to swap the open viewer
+                // onto another comment's images.
+                final List<String> items = new ArrayList<>(urls);
                 final SideLyingDialog sideLyingDialog = new SideLyingDialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
                 sideLyingDialog.requestWindowFeature(1);
                 sideLyingDialog.setCancelable(true);
@@ -1858,7 +1862,7 @@ final class CommentsPanelView extends FrameLayout {
                             return;
                         }
                         final int index = pager.getCurrentItem();
-                        if (index < 0 || index >= urls.size()) {
+                        if (index < 0 || index >= items.size()) {
                             return;
                         }
                         Haptics.tap(view);
@@ -1866,7 +1870,7 @@ final class CommentsPanelView extends FrameLayout {
                         download.setEnabled(false);
                         download.setAlpha(0.65f);
                         download.setText("下载中…");
-                        final String target = originalImageUrl((String) urls.get(index));
+                        final String target = originalImageUrl((String) items.get(index));
                         downloadPool.execute(new Runnable() {
                             @Override // java.lang.Runnable
                             public void run() {
@@ -1909,7 +1913,7 @@ final class CommentsPanelView extends FrameLayout {
                 });
                 root.addView(close, closeParams);
                 final ArrayList<ZoomImageView> pages = new ArrayList<>();
-                int initial = Math.max(0, Math.min(start, urls.size() - 1));
+                int initial = Math.max(0, Math.min(start, items.size() - 1));
                 pager.setOffscreenPageLimit(1);
                 pager.setAdapter(new RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                     @Override // androidx.recyclerview.widget.RecyclerView.Adapter
@@ -1934,7 +1938,7 @@ final class CommentsPanelView extends FrameLayout {
                         final ProgressBar spinner = (ProgressBar) holder.itemView.getTag();
                         spinner.setVisibility(0);
                         Glide.with(image)
-                                .load(ImageGlideModule.imageHost((String) urls.get(position)))
+                                .load(ImageGlideModule.imageHost((String) items.get(position)))
                                 .format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
                                 .disallowHardwareConfig()
                                 .dontAnimate()
@@ -1960,15 +1964,15 @@ final class CommentsPanelView extends FrameLayout {
 
                     @Override // androidx.recyclerview.widget.RecyclerView.Adapter
                     public int getItemCount() {
-                        return urls.size();
+                        return items.size();
                     }
                 });
                 pager.setCurrentItem(initial, false);
-                counter.setText((initial + 1) + " / " + urls.size());
+                counter.setText((initial + 1) + " / " + items.size());
                 pager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
                     @Override // androidx.viewpager2.widget.ViewPager2.OnPageChangeCallback
                     public void onPageSelected(int position) {
-                        counter.setText((position + 1) + " / " + urls.size());
+                        counter.setText((position + 1) + " / " + items.size());
                         if (download.getTag() == null) {
                             download.setText("下载图片");
                         }
@@ -2368,7 +2372,8 @@ final class CommentsPanelView extends FrameLayout {
         public /* synthetic */ void lambda$setImages$0(int index, View v) {
             Haptics.tap(v);
             if (this.action != null) {
-                this.action.open(this.originals.isEmpty() ? this.urls : this.originals, index);
+                List<String> snapshot = new ArrayList<>(this.originals.isEmpty() ? this.urls : this.originals);
+                this.action.open(snapshot, index);
             }
         }
 

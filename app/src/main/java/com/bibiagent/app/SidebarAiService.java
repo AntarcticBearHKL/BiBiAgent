@@ -1168,6 +1168,7 @@ final class SidebarAiService {
         StringBuilder user = new StringBuilder();
         user.append(SIDEBAR_QUICK_PROMPT);
         user.append("\n\n## 当前视频\n");
+        user.append("视频 BV：").append(opened.bvid).append("\n");
         user.append("标题：").append(opened.title).append("\n");
         user.append("UP：").append(opened.upName).append("\n");
         user.append("分区：").append(opened.tname).append(" · 时长：").append(mmss(opened.durationS))
@@ -4110,7 +4111,8 @@ final class SidebarAiService {
         }
     }
 
-    private static void bindToolCallBvid(AgentModels.ToolCall call, String currentBvid, JSONArray messages) {
+    private static void bindToolCallBvid(AgentModels.ToolCall call, String currentBvid, JSONArray messages,
+                                         SidebarStage stage) {
         String current = currentBvid == null ? "" : currentBvid.trim();
         if (current.isEmpty() || call == null) return;
         JSONObject args;
@@ -4127,7 +4129,8 @@ final class SidebarAiService {
         String toolName = call.name == null ? "" : call.name.trim();
         if (!toolAcceptsBvid(toolName) && !args.has("bvid")) return;
         String raw = stringValue(args, "bvid").trim();
-        boolean explicitOther = !raw.equals(current) && validBvid(raw) && userMessagesMentionBvid(messages, raw);
+        boolean explicitOther = stage == SidebarStage.Followup
+            && !raw.equals(current) && validBvid(raw) && userMessagesMentionBvid(messages, raw);
         if (!raw.equals(current) && !explicitOther) {
             try {
                 args.put("bvid", current);
@@ -4354,7 +4357,7 @@ final class SidebarAiService {
                 toolCalls.add(copy);
             }
             for (AgentModels.ToolCall call : toolCalls) {
-                if (!isMutationTool(call.name)) bindToolCallBvid(call, bvid, messages);
+                if (!isMutationTool(call.name)) bindToolCallBvid(call, bvid, messages, stage);
             }
             StringBuilder names = new StringBuilder();
             for (AgentModels.ToolCall call : toolCalls) {
