@@ -840,11 +840,14 @@ final class VideoAiPanel extends LinearLayout {
             TextView chip = new TextView(context);
             chip.setText(q);
             chip.setTextColor(NativeTheme.foreground(context));
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             chip.setTypeface(NativeTheme.bodyTypeface());
             chip.setGravity(Gravity.CENTER_VERTICAL);
-            chip.setPadding(dp(12), 0, dp(12), 0);
-            GradientDrawable bg = NativeTheme.rounded(card2(), dp(12));
+            chip.setMaxLines(2);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setMinHeight(dp(48));
+            chip.setPadding(dp(14), dp(10), dp(14), dp(10));
+            GradientDrawable bg = NativeTheme.rounded(card2(), dp(10));
             bg.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context));
             chip.setBackground(bg);
             chip.setOnClickListener(new OnClickListener() {
@@ -854,7 +857,7 @@ final class VideoAiPanel extends LinearLayout {
                     sendAskText(q);
                 }
             });
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-1, dp(38));
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-1, -2);
             chipLp.topMargin = dp(i == 0 ? 14 : 8);
             wrap.addView(chip, chipLp);
         }

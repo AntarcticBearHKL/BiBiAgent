@@ -658,7 +658,7 @@ class ChatDrawerOverlay extends FrameLayout {
         LinearLayout askInputRow = new LinearLayout(context);
         askInputRow.setOrientation(LinearLayout.HORIZONTAL);
         askInputRow.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable inputBg = NativeTheme.rounded(isDark() ? 0xFF22242B : 0xFFFFFFFF, dp(21));
+        GradientDrawable inputBg = NativeTheme.rounded(0, dp(FrostedInputBox.RADIUS_DP));
         inputBg.setStroke(Math.max(1, dp(0.8f)), NativeTheme.hairline(context, isDark()));
         askInputRow.setBackground(inputBg);
         askInputRow.setPadding(dp(14), 0, dp(5), 0);
@@ -1292,6 +1292,8 @@ class ChatDrawerOverlay extends FrameLayout {
     private void buildNewQuestionPresets() {
         if (this.historyNewPresetsHost == null) return;
         this.historyNewPresetsHost.removeAllViews();
+        this.historyNewPresetsHost.addView(buildNewQuestionHeader(),
+            new LinearLayout.LayoutParams(-1, -2));
         String[] prompts = this.historyNewPrompts == null ? new String[0] : this.historyNewPrompts;
         boolean dark = isDark();
         for (int index = 0; index < prompts.length; index += 1) {
@@ -1307,7 +1309,7 @@ class ChatDrawerOverlay extends FrameLayout {
             chip.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
             chip.setMinHeight(dp(48));
             chip.setPadding(dp(14), dp(10), dp(14), dp(10));
-            GradientDrawable bg = NativeTheme.rounded(dark ? 0x14FFFFFF : 0x0B111827, dp(12));
+            GradientDrawable bg = NativeTheme.rounded(dark ? 0x14FFFFFF : 0x0B111827, dp(10));
             bg.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(context, dark));
             chip.setBackground(bg);
             chip.setOnClickListener(new OnClickListener() {
@@ -1318,9 +1320,42 @@ class ChatDrawerOverlay extends FrameLayout {
                 }
             });
             LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-1, -2);
-            if (index > 0) chipLp.topMargin = dp(8);
+            chipLp.topMargin = dp(index == 0 ? 14 : 8);
             this.historyNewPresetsHost.addView(chip, chipLp);
         }
+    }
+
+    /** Same concise heading structure as the video ask tab, above home new-chat recommendations. */
+    private View buildNewQuestionHeader() {
+        LinearLayout wrap = new LinearLayout(context);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        TextView kicker = new TextView(context);
+        kicker.setText("✦ 提问");
+        kicker.setTextColor(accent());
+        kicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        kicker.setTypeface(NativeTheme.titleTypeface());
+        wrap.addView(kicker, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView title = new TextView(context);
+        title.setText("向 AI 提问");
+        title.setTextColor(NativeTheme.foreground(context, isDark()));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        title.setTypeface(NativeTheme.titleTypeface());
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
+        titleLp.topMargin = dp(7);
+        wrap.addView(title, titleLp);
+
+        TextView desc = new TextView(context);
+        desc.setText("直接输入问题，也可以点下面的推荐快速开始。");
+        desc.setTextColor(drawerMuted());
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        desc.setTypeface(NativeTheme.bodyTypeface());
+        desc.setLineSpacing(dp(2f), 1.35f);
+        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
+        descLp.topMargin = dp(6);
+        wrap.addView(desc, descLp);
+        return wrap;
     }
 
     private boolean prepareFreshChat() {

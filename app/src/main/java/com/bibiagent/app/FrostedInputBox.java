@@ -1,6 +1,7 @@
 package com.bibiagent.app;
 
 import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -8,8 +9,8 @@ import android.widget.LinearLayout;
 
 /**
  * Shared input shell used by drawer chat, new-chat and video Q&amp;A.
- * It intentionally carries no fill and no blur layer of its own: the input sits
- * directly on the shared frosted drawer sheet so every part samples one backdrop.
+ * It carries no fill: a low-radius outline sits directly on the shared frosted
+ * drawer sheet so every part samples one backdrop.
  */
 final class FrostedInputBox {
     static final float HEIGHT_DP = 54.0f;
@@ -32,8 +33,11 @@ final class FrostedInputBox {
     }
 
     void applyTheme(boolean dark, View source) {
-        // No separate background / blur sampling; the drawer frosted backdrop is shared.
-        this.frame.setBackground(null);
+        // Border only (no fill / blur layer); the drawer frosted backdrop shows through.
+        GradientDrawable border = NativeTheme.rounded(0, NativeTheme.dp(context, RADIUS_DP));
+        border.setStroke(Math.max(1, NativeTheme.dp(context, 0.8f)),
+            NativeTheme.hairline(context, dark));
+        this.frame.setBackground(border);
         this.frame.setForeground(null);
     }
 
