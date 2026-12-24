@@ -130,9 +130,15 @@ final class PlayerVisualGuideView extends FrameLayout {
         hp.topMargin = statusInset + dp(28);
         content.addView(header, hp);
 
-        TextView title = label("要开启左右边缘上下滑动吗？", 24f, NativeTheme.foreground(ctx), true);
+        TextView title = label("开启左右边缘滑动切换全屏", 24f, NativeTheme.foreground(ctx), true);
         title.setGravity(Gravity.CENTER);
         header.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView subtitle = label("推荐大屏幕开启", 13.5f, NativeTheme.secondary(ctx), false);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subtitleLp = new LinearLayout.LayoutParams(-1, -2);
+        subtitleLp.topMargin = dp(8);
+        header.addView(subtitle, subtitleLp);
 
         PreviewArea previewArea = new PreviewArea(ctx);
         content.addView(previewArea, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -184,14 +190,10 @@ final class PlayerVisualGuideView extends FrameLayout {
         toggleTexts.setOrientation(LinearLayout.VERTICAL);
         toggleRow.addView(toggleTexts, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView toggleTitle = label("左右边缘上下滑动", 15f, NativeTheme.foreground(ctx), true);
-        toggleTexts.addView(toggleTitle, new LinearLayout.LayoutParams(-1, -2));
-
-        edgeHint = label("", 11.5f, NativeTheme.secondary(ctx), false);
+        // Keep only the state line next to the switch, promoted to the main title.
+        edgeHint = label("", 15f, NativeTheme.foreground(ctx), true);
         edgeHint.setLineSpacing(dp(1.5f), 1.15f);
-        LinearLayout.LayoutParams thp = new LinearLayout.LayoutParams(-1, -2);
-        thp.topMargin = dp(2);
-        toggleTexts.addView(edgeHint, thp);
+        toggleTexts.addView(edgeHint, new LinearLayout.LayoutParams(-1, -2));
 
         final boolean initialEnabled = PlaybackSettings.modeSwipe(ctx);
         edgeToggle = new SettingsToggle(ctx);
@@ -212,7 +214,7 @@ final class PlayerVisualGuideView extends FrameLayout {
             }
         });
 
-        TextView doneButton = label("知道了", 15f, 0xFFFFFFFF, true);
+        TextView doneButton = label("确定", 15f, 0xFFFFFFFF, true);
         doneButton.setGravity(Gravity.CENTER);
         doneButton.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, dp(20)));
         doneButton.setClickable(true);
@@ -238,7 +240,7 @@ final class PlayerVisualGuideView extends FrameLayout {
             edgeHint.setText(enabled
                 ? "已开启：上下滑动切换半屏 / 全屏"
                 : "已关闭：可点击右下角按钮切换");
-            edgeHint.setTextColor(NativeTheme.secondary(getContext()));
+            edgeHint.setTextColor(NativeTheme.foreground(getContext()));
         }
     }
 
