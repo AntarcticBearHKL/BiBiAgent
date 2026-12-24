@@ -731,6 +731,24 @@ class ChatDrawerOverlay extends FrameLayout {
                 }
                 return -1.0;
             }
+
+            @Override
+            public void onOpenVideo(VideoItem item) {
+                if (item == null || item.bvid == null || item.bvid.trim().isEmpty()) return;
+                if (host != null && host.onOpenVideo(item)) return;
+                openVideo(item.bvid.trim(), item.title == null ? "" : item.title,
+                    item.pic == null ? "" : item.pic, -1);
+            }
+
+            @Override
+            public VideoItem cachedVideo(String bvid) {
+                return bvid == null ? null : videoCardCache.get(bvid);
+            }
+
+            @Override
+            public void requestVideo(String bvid, MarkdownRenderer.VideoCardCallback callback) {
+                requestVideoCard(bvid, callback);
+            }
         });
         this.videoPanel.setVisibility(GONE);
         this.panelHost.addView(this.videoPanel, new FrameLayout.LayoutParams(-1, -1));

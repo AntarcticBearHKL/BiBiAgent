@@ -7,7 +7,9 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
+import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
@@ -57,9 +59,10 @@ final class MarkdownRenderer {
             + "|\\[([^\\]\\n]*)\\]\\(([^)\\s]+)\\)"
             + "|(?<![A-Za-z0-9])\\*([^*\\n]+)\\*|(?<![A-Za-z0-9])_([^_\\n]+)_(?![A-Za-z0-9])");
     private static final Pattern BVID_PATTERN = Pattern.compile("BV[0-9A-Za-z]{10}");
-    private static final Pattern HEADING_PATTERN = Pattern.compile("^\\s{0,3}#{1,6}\\s+(.+?)\\s*#*\\s*$");
+    private static final Pattern HEADING_PATTERN = Pattern.compile("^\\s{0,3}(#{1,6})\\s*(.+?)\\s*#*\\s*$");
+    private static final Pattern BOLD_LINE_PATTERN = Pattern.compile("^\\s*(\\*\\*|__)(.+?)\\1\\s*$");
     private static final Pattern BULLET_PATTERN = Pattern.compile("^(\\s*)[-*+\u2022]\\s+(.+)$");
-    private static final Pattern NUMBERED_PATTERN = Pattern.compile("^(\\s*)\\d+[.)]\\s+(.+)$");
+    private static final Pattern NUMBERED_PATTERN = Pattern.compile("^(\\s*)(?:\\d+[.)]\\s+|\\d+、\\s*)(.+)$");
     private static final Pattern QUOTE_PATTERN = Pattern.compile("^\\s*>\\s?(.*)$");
 
     private final Context context;
@@ -150,7 +153,7 @@ final class MarkdownRenderer {
                 addList(column, bulletItems, orderedItems, ordered);
                 bulletItems = new ArrayList<>();
                 orderedItems = new ArrayList<>();
-                addHeading(column, heading.group(1));
+                addHeading(column, heading.group(1).length(), heading.group(2));
                 i += 1;
                 continue;
             }
@@ -185,6 +188,16 @@ final class MarkdownRenderer {
                 bulletItems = new ArrayList<>();
                 orderedItems = new ArrayList<>();
                 addQuote(column, quote.group(1));
+                i += 1;
+                continue;
+            }
+            Matcher boldLine = BOLD_LINE_PATTERN.matcher(line);
+            if (boldLine.find()) {
+                addParagraph(column, paragraph);
+                addList(column, bulletItems, orderedItems, ordered);
+                bulletItems = new ArrayList<>();
+                orderedItems = new ArrayList<>();
+                addHeading(column, 3, boldLine.group(2));
                 i += 1;
                 continue;
             }
@@ -247,8 +260,8 @@ final class MarkdownRenderer {
                 }
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = dp(6);
-            lp.bottomMargin = dp(2);
+            lp.topMargin = dp(10);
+            lp.bottomMargin = dp(4);
             column.addView(row, lp);
         }
     }
@@ -292,25 +305,51 @@ final class MarkdownRenderer {
         TextView view = new TextView(context);
         setRichText(view, joined.toString());
         view.setTextColor(NativeTheme.foreground(context));
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.8f);
         view.setTypeface(NativeTheme.bodyTypeface());
-        view.setLineSpacing(dp(3), 1.38f);
+        view.setLineSpacing(dp(4f), 1.4f);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(3);
-        params.bottomMargin = dp(2);
+        params.topMargin = dp(2);
+        params.bottomMargin = dp(11);
         column.addView(view, params);
     }
 
-    private void addHeading(LinearLayout column, String text) {
+    private void addHeading(LinearLayout column, int level, String text) {
+        float sizeSp;
+        float topDp;
+        float bottomDp;
+        if (level <= 1) {
+            sizeSp = 20.5f;
+            topDp = 18f;
+            bottomDp = 9f;
+        } else if (level == 2) {
+            sizeSp = 18f;
+            topDp = 16f;
+            bottomDp = 8f;
+        } else if (level == 3) {
+            sizeSp = 16.2f;
+            topDp = 14f;
+            bottomDp = 7f;
+        } else if (level == 4) {
+            sizeSp = 15f;
+            topDp = 12f;
+            bottomDp = 6f;
+        } else {
+            sizeSp = 14.2f;
+            topDp = 10f;
+            bottomDp = 5f;
+        }
         TextView view = new TextView(context);
         setRichText(view, text);
         view.setTextColor(NativeTheme.foreground(context));
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.4f);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         view.setTypeface(NativeTheme.titleTypeface());
-        view.setLineSpacing(dp(3), 1.3f);
+        view.setLineSpacing(dp(2.5f), 1.24f);
+        view.setIncludeFontPadding(false);
+        if (level <= 2) view.setLetterSpacing(-0.01f);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(8);
-        params.bottomMargin = dp(2);
+        params.topMargin = dp(topDp);
+        params.bottomMargin = dp(bottomDp);
         column.addView(view, params);
     }
 
@@ -321,8 +360,8 @@ final class MarkdownRenderer {
         LinearLayout list = new LinearLayout(context);
         list.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(-1, -2);
-        listParams.topMargin = dp(2);
-        listParams.bottomMargin = dp(2);
+        listParams.topMargin = dp(4);
+        listParams.bottomMargin = dp(10);
         listParams.leftMargin = dp(2);
         int counter = 0;
         for (int i = 0; i < items.size(); i += 1) {
@@ -346,20 +385,20 @@ final class MarkdownRenderer {
             else markerText = nested ? "\u25E6" : "\u2022";
             marker.setText(markerText);
             marker.setTextColor(taskDone ? NativeTheme.TAB_PINK : NativeTheme.secondary(context));
-            marker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
+            marker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.4f);
             marker.setTypeface(NativeTheme.bodyTypeface());
-            marker.setPadding(0, dp(1.5f), dp(7), 0);
-            row.addView(marker, new LinearLayout.LayoutParams(dp(ordered ? 22 : 15), -2));
+            marker.setPadding(0, dp(2.6f), dp(8), 0);
+            row.addView(marker, new LinearLayout.LayoutParams(dp(ordered ? 32 : 18), -2));
             TextView content = new TextView(context);
             setRichText(content, itemText);
             content.setTextColor(NativeTheme.foreground(context));
-            content.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f);
+            content.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.8f);
             content.setTypeface(NativeTheme.bodyTypeface());
-            content.setLineSpacing(dp(3), 1.35f);
+            content.setLineSpacing(dp(4f), 1.38f);
             row.addView(content, new LinearLayout.LayoutParams(0, -2, 1f));
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
-            rowParams.topMargin = dp(2);
-            if (nested) rowParams.leftMargin = dp(15);
+            rowParams.topMargin = dp(5);
+            if (nested) rowParams.leftMargin = dp(20);
             list.addView(row, rowParams);
         }
         column.addView(list, listParams);
@@ -377,38 +416,43 @@ final class MarkdownRenderer {
         TextView code = new TextView(context);
         code.setText(text.toString());
         code.setTextColor(NativeTheme.secondary(context));
-        code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         code.setTypeface(Typeface.MONOSPACE);
-        code.setLineSpacing(dp(1.6f), 1.32f);
-        code.setPadding(dp(10), dp(8), dp(10), dp(8));
+        code.setLineSpacing(dp(3f), 1.38f);
+        code.setPadding(dp(14), dp(12), dp(14), dp(12));
         GradientDrawable bg = NativeTheme.rounded(
-            NativeTheme.isDark(context) ? 0x14FFFFFF : 0x0A000000, dp(8));
+            NativeTheme.isDark(context) ? 0x14FFFFFF : 0x0A000000, dp(10));
+        bg.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context));
         code.setBackground(bg);
         code.setTextIsSelectable(true);
         code.setHorizontallyScrolling(false);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(5);
-        params.bottomMargin = dp(4);
+        params.topMargin = dp(10);
+        params.bottomMargin = dp(10);
         column.addView(code, params);
     }
 
     private void addQuote(LinearLayout column, String text) {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable rowBg = NativeTheme.rounded(
+            NativeTheme.isDark(context) ? 0x10FFFFFF : 0x08000000, dp(10));
+        row.setBackground(rowBg);
+        row.setClipToOutline(true);
         View bar = new View(context);
-        bar.setBackgroundColor(NativeTheme.isDark(context) ? 0x55FFFFFF : 0x33000000);
+        bar.setBackgroundColor(NativeTheme.isDark(context) ? 0x99FB7299 : 0xCCFB7299);
         row.addView(bar, new LinearLayout.LayoutParams(dp(3), -1));
         TextView view = new TextView(context);
         setRichText(view, text);
         view.setTextColor(NativeTheme.secondary(context));
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         view.setTypeface(NativeTheme.bodyTypeface());
-        view.setLineSpacing(dp(2.5f), 1.32f);
-        view.setPadding(dp(9), dp(1), 0, dp(1));
+        view.setLineSpacing(dp(4f), 1.4f);
+        view.setPadding(dp(12), dp(9), dp(11), dp(9));
         row.addView(view, new LinearLayout.LayoutParams(0, -2, 1f));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(4);
-        params.bottomMargin = dp(4);
+        params.topMargin = dp(8);
+        params.bottomMargin = dp(10);
         column.addView(row, params);
     }
 
@@ -416,8 +460,8 @@ final class MarkdownRenderer {
         View rule = new View(context);
         rule.setBackgroundColor(NativeTheme.hairline(context));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.5f)));
-        params.topMargin = dp(8);
-        params.bottomMargin = dp(8);
+        params.topMargin = dp(14);
+        params.bottomMargin = dp(14);
         column.addView(rule, params);
     }
 
@@ -516,8 +560,8 @@ final class MarkdownRenderer {
         LinearLayout table = new LinearLayout(context);
         table.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable frame = NativeTheme.rounded(
-            NativeTheme.isDark(context) ? 0x10FFFFFF : 0x07000000, dp(9));
-        frame.setStroke(Math.max(1, dp(0.5f)), NativeTheme.hairline(context));
+            NativeTheme.isDark(context) ? 0x10FFFFFF : 0x07000000, dp(11));
+        frame.setStroke(Math.max(1, dp(0.6f)), NativeTheme.hairline(context));
         table.setBackground(frame);
         table.setClipToOutline(true);
 
@@ -539,8 +583,8 @@ final class MarkdownRenderer {
         scroll.setFillViewport(false);
         scroll.addView(table, new HorizontalScrollView.LayoutParams(-2, -2));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(5);
-        params.bottomMargin = dp(5);
+        params.topMargin = dp(10);
+        params.bottomMargin = dp(10);
         column.addView(scroll, params);
         return i;
     }
@@ -556,10 +600,10 @@ final class MarkdownRenderer {
             TextView cell = new TextView(context);
             setRichText(cell, cells[c] == null ? "" : cells[c]);
             cell.setTextColor(header ? NativeTheme.foreground(context) : NativeTheme.secondary(context));
-            cell.setTextSize(TypedValue.COMPLEX_UNIT_SP, header ? 12f : 12.4f);
+            cell.setTextSize(TypedValue.COMPLEX_UNIT_SP, header ? 12.5f : 13f);
             cell.setTypeface(header ? NativeTheme.titleTypeface() : NativeTheme.bodyTypeface());
-            cell.setLineSpacing(dp(2), 1.3f);
-            cell.setPadding(dp(9), dp(7), dp(9), dp(7));
+            cell.setLineSpacing(dp(2.5f), 1.35f);
+            cell.setPadding(dp(12), dp(9), dp(12), dp(9));
             int align = c < aligns.length ? aligns[c] : Gravity.START;
             cell.setGravity(Gravity.TOP | align);
             row.addView(cell, new LinearLayout.LayoutParams(colWidth, -2));
@@ -589,7 +633,9 @@ final class MarkdownRenderer {
                 int start = out.length();
                 out.append(matcher.group(4));
                 out.setSpan(new TypefaceSpan("monospace"), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new RelativeSizeSpan(0.92f), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 out.setSpan(new ForegroundColorSpan(NativeTheme.TAB_PINK), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new BackgroundColorSpan(0x16FB7299), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (matcher.group(5) != null) {
                 String label = matcher.group(5);
                 String url = matcher.group(6) == null ? "" : matcher.group(6);

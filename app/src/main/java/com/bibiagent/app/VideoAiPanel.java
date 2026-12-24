@@ -82,6 +82,11 @@ final class VideoAiPanel extends LinearLayout {
         boolean canSeek(String bvid);
         /** Current playback position in seconds, or a negative value when unavailable. */
         double currentPlaybackSeconds();
+        default void onOpenVideo(VideoItem item) {}
+        default VideoItem cachedVideo(String bvid) { return null; }
+        default void requestVideo(String bvid, MarkdownRenderer.VideoCardCallback callback) {
+            if (callback != null) callback.onResult(null);
+        }
     }
 
     private static final class Snapshot {
@@ -2216,7 +2221,8 @@ final class VideoAiPanel extends LinearLayout {
     }
 
     private final class AskAnswerView extends LinearLayout {
-        final TextView card;
+        final LinearLayout body;
+        String boundText = "";
 
         AskAnswerView() {
             super(context);
@@ -2227,27 +2233,25 @@ final class VideoAiPanel extends LinearLayout {
             TextView label = new TextView(context);
             label.setText("✦ AI");
             label.setTextColor(accent());
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
             label.setTypeface(NativeTheme.titleTypeface());
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-1, -2);
-            labelLp.bottomMargin = dp(5);
+            labelLp.bottomMargin = dp(6);
             addView(label, labelLp);
-            card = new TextView(context);
-            GradientDrawable bg = NativeTheme.rounded(NativeTheme.card(context), dp(16));
-            bg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context));
-            card.setBackground(bg);
-            card.setPadding(dp(12), dp(11), dp(12), dp(11));
-            card.setTextColor(dim());
-            card.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            card.setLineSpacing(dp(2.2f), 1.25f);
-            card.setMaxLines(Integer.MAX_VALUE);
-            card.setEllipsize(null);
-            addView(card, new LinearLayout.LayoutParams(-1, -2));
+            body = new LinearLayout(context);
+            body.setOrientation(VERTICAL);
+            body.setPadding(dp(4), 0, dp(2), dp(8));
+            addView(body, new LinearLayout.LayoutParams(-1, -2));
         }
 
         void bind(AgentModels.Step step) {
             String text = nonEmpty(step.thinking, step.detail).trim();
-            card.setText(formatMarkdown(text));
+            if (text.equals(boundText)) return;
+            boundText = text;
+            body.removeAllViews();
+            if (!text.isEmpty()) {
+                body.addView(renderMarkdownView(text), new LinearLayout.LayoutParams(-1, -2));
+            }
         }
     }
 
@@ -2536,33 +2540,27 @@ final class VideoAiPanel extends LinearLayout {
     /** Assistant reply row in the 简介/分析 conversations: always expanded. */
     private final class ConvReplyView extends LinearLayout {
         final TextView label;
-        final TextView card;
+        final LinearLayout body;
+        String boundText = "";
 
         ConvReplyView() {
             super(context);
             setOrientation(VERTICAL);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.topMargin = dp(2);
-            lp.bottomMargin = dp(8);
+            lp.bottomMargin = dp(10);
             setLayoutParams(lp);
             label = new TextView(context);
             label.setTextColor(accent());
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
             label.setTypeface(NativeTheme.titleTypeface());
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-1, -2);
-            labelLp.bottomMargin = dp(5);
+            labelLp.bottomMargin = dp(6);
             addView(label, labelLp);
-            card = new TextView(context);
-            GradientDrawable bg = NativeTheme.rounded(NativeTheme.card(context), dp(16));
-            bg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context));
-            card.setBackground(bg);
-            card.setPadding(dp(12), dp(11), dp(12), dp(11));
-            card.setTextColor(dim());
-            card.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            card.setLineSpacing(dp(2.2f), 1.25f);
-            card.setMaxLines(Integer.MAX_VALUE);
-            card.setEllipsize(null);
-            addView(card, new LinearLayout.LayoutParams(-1, -2));
+            body = new LinearLayout(context);
+            body.setOrientation(VERTICAL);
+            body.setPadding(dp(4), 0, dp(2), dp(8));
+            addView(body, new LinearLayout.LayoutParams(-1, -2));
         }
 
         void bind(AgentModels.Step step) {
@@ -2578,7 +2576,12 @@ final class VideoAiPanel extends LinearLayout {
             } else {
                 label.setText("✦ 回复");
             }
-            card.setText(formatMarkdown(text));
+            if (text.equals(boundText)) return;
+            boundText = text;
+            body.removeAllViews();
+            if (!text.isEmpty()) {
+                body.addView(renderMarkdownView(text), new LinearLayout.LayoutParams(-1, -2));
+            }
         }
     }
 
@@ -2780,33 +2783,36 @@ final class VideoAiPanel extends LinearLayout {
         return out;
     }
 
-    private CharSequence formatMarkdown(String raw) {
-        String text = raw == null ? "" : raw.replace("\r\n", "\n");
-        SpannableStringBuilder out = new SpannableStringBuilder();
-        String[] lines = text.split("\n", -1);
-        boolean first = true;
-        for (String rawLine : lines) {
-            String line = rawLine;
-            String trimmed = line.trim();
-            if (trimmed.startsWith("```")) continue;
-            boolean heading = false;
-            while (trimmed.startsWith("#")) {
-                trimmed = trimmed.substring(1).trim();
-                heading = true;
+    /** Same native Markdown block renderer used by the home AI conversation. */
+    private View renderMarkdownView(String raw) {
+        MarkdownRenderer renderer = new MarkdownRenderer(context, new MarkdownRenderer.Listener() {
+            @Override
+            public void onVideo(String bvid) {
+                if (callbacks == null || bvid == null || bvid.trim().isEmpty()) return;
+                VideoItem item = new VideoItem();
+                item.bvid = bvid.trim();
+                callbacks.onOpenVideo(item);
             }
-            if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-                trimmed = "• " + trimmed.substring(2);
+
+            @Override
+            public void onVideoItem(VideoItem item) {
+                if (callbacks != null && item != null) callbacks.onOpenVideo(item);
             }
-            if (!first) out.append('\n');
-            first = false;
-            int start = out.length();
-            CharSequence styled = formatInline(trimmed);
-            out.append(styled);
-            if (heading) {
-                out.setSpan(new StyleSpan(Typeface.BOLD), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                out.setSpan(new ForegroundColorSpan(NativeTheme.foreground(context)), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+
+            @Override
+            public VideoItem cachedVideo(String bvid) {
+                return callbacks == null || bvid == null ? null : callbacks.cachedVideo(bvid);
             }
-        }
-        return out;
+
+            @Override
+            public void requestVideo(String bvid, MarkdownRenderer.VideoCardCallback callback) {
+                if (callbacks == null) {
+                    if (callback != null) callback.onResult(null);
+                } else {
+                    callbacks.requestVideo(bvid, callback);
+                }
+            }
+        });
+        return renderer.render(raw == null ? "" : raw);
     }
 }
