@@ -423,7 +423,8 @@ final class OwnerDeckView extends FrameLayout implements FollowStore.Listener {
         }
         switch (position) {
             case 0:
-                return new float[]{0.0f, 0.0f, cardIndex % 2 == 0 ? 1.03f : -1.03f, 1.0f};
+                // The front/top card always rests straight; only cards behind it fan out.
+                return new float[]{0.0f, 0.0f, 0.0f, 1.0f};
             case 1:
                 return new float[]{NativeTheme.dp(getContext(), 10.0f), NativeTheme.dp(getContext(), 8.0f), 3.15f, 0.97f};
             default:
