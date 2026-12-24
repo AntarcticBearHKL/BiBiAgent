@@ -295,6 +295,13 @@ final class PlayerOverlay extends FrameLayout {
             if (PlayerOverlay.this.arHint != null) PlayerOverlay.this.arHint.setVisibility(8);
         }
     };
+    private TextView adSkipNotice;
+    private final Runnable adSkipNoticeHideRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (PlayerOverlay.this.adSkipNotice != null) PlayerOverlay.this.adSkipNotice.setVisibility(8);
+        }
+    };
     private final ExecutorService arPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable task) {
@@ -1158,6 +1165,21 @@ final class PlayerOverlay extends FrameLayout {
         arHintParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         arHintParams.topMargin = this.statusInset + NativeTheme.dp(context, 16.0f);
         addView(this.arHint, arHintParams);
+        this.adSkipNotice = new TextView(context);
+        this.adSkipNotice.setText("已跳过广告片段");
+        this.adSkipNotice.setTextColor(0xFFFFFFFF);
+        this.adSkipNotice.setTextSize(2, 12.5f);
+        this.adSkipNotice.setTypeface(NativeTheme.titleTypeface());
+        this.adSkipNotice.setGravity(17);
+        this.adSkipNotice.setPadding(NativeTheme.dp(context, 15.0f), 0, NativeTheme.dp(context, 15.0f), 0);
+        GradientDrawable adSkipBg = NativeTheme.rounded(0xE6111827, NativeTheme.dp(context, 17.0f));
+        adSkipBg.setStroke(Math.max(1, NativeTheme.dp(context, 0.6f)), 0x44FFFFFF);
+        this.adSkipNotice.setBackground(adSkipBg);
+        this.adSkipNotice.setVisibility(8);
+        FrameLayout.LayoutParams adSkipParams = new FrameLayout.LayoutParams(-2, NativeTheme.dp(context, 34.0f));
+        adSkipParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        adSkipParams.topMargin = this.statusInset + NativeTheme.dp(context, 56.0f);
+        addView(this.adSkipNotice, adSkipParams);
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
             this.landscapeStage = true;
         }
@@ -1449,6 +1471,7 @@ final class PlayerOverlay extends FrameLayout {
             if (key.equals(this.lastAdSkipKey) && now - this.lastAdSkipAtMs < 1500L) return;
             this.lastAdSkipKey = key;
             this.lastAdSkipAtMs = now;
+            showAdSkipNotice();
             long target = this.durationMs > 0 ? Math.min(endMs, this.durationMs) : endMs;
             this.engine.seekTo(target);
             this.danmaku.seekTo(target);
@@ -1459,6 +1482,16 @@ final class PlayerOverlay extends FrameLayout {
             this.lastRenderedProgress = -1L;
             return;
         }
+    }
+
+    private void showAdSkipNotice() {
+        if (this.adSkipNotice == null) return;
+        this.adSkipNotice.setVisibility(0);
+        this.adSkipNotice.bringToFront();
+        if (this.chatDrawer != null) this.chatDrawer.bringToFront();
+        bringActiveTutorialToFront();
+        this.main.removeCallbacks(this.adSkipNoticeHideRunnable);
+        this.main.postDelayed(this.adSkipNoticeHideRunnable, 2400L);
     }
 
     /** Jump to a timeline chapter start and make sure playback is running. */
@@ -5719,6 +5752,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         Log.i("BiBiAgentBack", "destroy child views");
         this.main.removeCallbacks(this.arHintHideRunnable);
+        this.main.removeCallbacks(this.adSkipNoticeHideRunnable);
         this.arCaptureToken++;
         this.recycleArStartFrame();
         try { this.arPool.shutdownNow(); } catch (Throwable ignored) {}
