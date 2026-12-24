@@ -742,10 +742,12 @@ final class AgentToolkit {
             if (subUrl.isEmpty()) return cues;
             String lan = s(chosen, "lan", "").toLowerCase(Locale.ROOT);
             boolean aiTrack = lan.startsWith("ai-") || subUrl.contains("ai_subtitle");
-            // Bilibili AI subtitle URLs embed "<aid><cid>" in the file name. Reject
-            // a track that does not belong to this exact video part before it can
-            // feed another video's speech into the analysis.
-            if (aiTrack && !subUrl.contains(String.valueOf(cid))) {
+            boolean chineseTrack = lan.contains("zh") || lan.contains("cmn");
+            // Chinese Bilibili AI subtitle URLs embed "<aid><cid>" in the file name.
+            // Reject a Chinese track that does not belong to this exact video part
+            // before it can feed another video's speech into the analysis. Other
+            // language AI tracks use opaque hash names and rely on duration checks.
+            if (aiTrack && chineseTrack && !subUrl.contains(String.valueOf(cid))) {
                 Log.w(TAG, "reject foreign ai subtitle bvid=" + bvid + " cid=" + cid);
                 return cues;
             }
