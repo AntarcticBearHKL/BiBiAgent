@@ -2008,9 +2008,12 @@ final class VideoAiPanel extends LinearLayout {
         timelineList.render(rows, animate, timelineBinder);
         boolean empty = rows.isEmpty();
         boolean busy = busyNow();
-        setVisible(timelineSkeleton, empty && busy);
-        setVisible(timelinePendingStatus, empty && busy);
-        if (empty && busy) timelinePendingStatus.setText(liveStatusText("正在分析视频"));
+        // Keep the timeline skeleton visible below any already-written chapters
+        // until the analysis actually finishes, so partial timelines still read
+        // as "more is coming".
+        setVisible(timelineSkeleton, busy);
+        setVisible(timelinePendingStatus, busy);
+        if (busy) timelinePendingStatus.setText(liveStatusText("正在分析视频"));
         setVisible(timelineEmpty.root, empty && !busy);
         updateTimelineHighlight();
     }
