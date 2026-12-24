@@ -1749,9 +1749,14 @@ final class CommentsPanelView extends FrameLayout {
             this.scale = 1.0f;
             this.tx = 0.0f;
             this.ty = 0.0f;
-            float sx = getWidth() / bitmapWidth;
-            float sy = getHeight() / bitmapHeight;
+            // Float division: integer division truncated scales below 1 to 0,
+            // collapsing any image larger than the screen into a black view.
+            float sx = getWidth() / (float) bitmapWidth;
+            float sy = getHeight() / (float) bitmapHeight;
             this.baseScale = Math.min(sx, sy);
+            if (!(this.baseScale > 0.0f) || !Float.isFinite(this.baseScale)) {
+                return;
+            }
             float dx = (getWidth() - (bitmapWidth * this.baseScale)) / 2.0f;
             float dy = (getHeight() - (bitmapHeight * this.baseScale)) / 2.0f;
             this.matrix.reset();
@@ -1924,11 +1929,13 @@ final class CommentsPanelView extends FrameLayout {
                 });
                 root.addView(close, closeParams);
                 final ArrayList<ZoomImageView> pages = new ArrayList<>();
+                final int targetW = Math.max(1, context.getResources().getDisplayMetrics().widthPixels);
+                final int targetH = Math.max(1, context.getResources().getDisplayMetrics().heightPixels);
                 int initial = Math.max(0, Math.min(start, items.size() - 1));
                 pager.setOffscreenPageLimit(1);
-                pager.setAdapter(new RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+                pager.setAdapter(new RecyclerView.Adapter<ImagePageHolder>() {
                     @Override // androidx.recyclerview.widget.RecyclerView.Adapter
-                    public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+                    public ImagePageHolder onCreateViewHolder(ViewGroup parent, int viewType) {
                         FrameLayout holder = new FrameLayout(parent.getContext());
                         holder.setLayoutParams(new ViewGroup.LayoutParams(-1, -1));
                         ZoomImageView image = new ZoomImageView(parent.getContext());
@@ -1937,25 +1944,33 @@ final class CommentsPanelView extends FrameLayout {
                         spinner.setIndeterminateTintList(ColorStateList.valueOf(-1));
                         spinner.setVisibility(8);
                         holder.addView(spinner, new FrameLayout.LayoutParams(NativeTheme.dp(parent.getContext(), 28.0f), NativeTheme.dp(parent.getContext(), 28.0f), 17));
-                        holder.setTag(spinner);
+                        TextView error = new TextView(parent.getContext());
+                        error.setText("图片加载失败");
+                        error.setTextColor(-3355444);
+                        error.setTextSize(2, 14.0f);
+                        error.setGravity(17);
+                        error.setVisibility(8);
+                        holder.addView(error, new FrameLayout.LayoutParams(-2, -2, 17));
                         pages.add(image);
-                        return new RecyclerView.ViewHolder(holder) {
-                        };
+                        return new ImagePageHolder(holder, image, spinner, error);
                     }
 
                     @Override // androidx.recyclerview.widget.RecyclerView.Adapter
-                    public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-                        final ZoomImageView image = (ZoomImageView) ((ViewGroup) holder.itemView).getChildAt(0);
-                        final ProgressBar spinner = (ProgressBar) holder.itemView.getTag();
+                    public void onBindViewHolder(final ImagePageHolder holder, int position) {
+                        final ZoomImageView image = holder.image;
+                        final ProgressBar spinner = holder.spinner;
+                        final TextView error = holder.error;
+                        if (holder.target != null) {
+                            Glide.with(holder.itemView).clear(holder.target);
+                            holder.target = null;
+                        }
+                        image.setDrawable(null);
+                        error.setVisibility(8);
                         spinner.setVisibility(0);
-                        Glide.with(image)
-                                .load(ImageGlideModule.imageHost((String) items.get(position)))
-                                .format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
-                                .disallowHardwareConfig()
-                                .dontAnimate()
-                                .into(new CustomTarget<Drawable>() {
+                        CustomTarget<Drawable> target = new CustomTarget<Drawable>(targetW, targetH) {
                             @Override // com.bumptech.glide.request.target.Target
                             public void onResourceReady(Drawable resource, Transition<? super Drawable> transition) {
+                                error.setVisibility(8);
                                 image.setDrawable(resource);
                                 spinner.setVisibility(8);
                             }
@@ -1969,8 +1984,25 @@ final class CommentsPanelView extends FrameLayout {
                             @Override // com.bumptech.glide.request.target.Target
                             public void onLoadFailed(Drawable errorDrawable) {
                                 spinner.setVisibility(8);
+                                error.setVisibility(0);
                             }
-                        });
+                        };
+                        holder.target = target;
+                        Glide.with(image)
+                                .load(ImageGlideModule.imageHost((String) items.get(position)))
+                                .format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
+                                .disallowHardwareConfig()
+                                .dontAnimate()
+                                .into(target);
+                    }
+
+                    @Override // androidx.recyclerview.widget.RecyclerView.Adapter
+                    public void onViewRecycled(ImagePageHolder holder) {
+                        if (holder.target != null) {
+                            Glide.with(holder.itemView).clear(holder.target);
+                            holder.target = null;
+                        }
+                        holder.image.setDrawable(null);
                     }
 
                     @Override // androidx.recyclerview.widget.RecyclerView.Adapter
@@ -2216,6 +2248,20 @@ final class CommentsPanelView extends FrameLayout {
                 page.release();
             }
         }
+
+        static final class ImagePageHolder extends RecyclerView.ViewHolder {
+            final ZoomImageView image;
+            final ProgressBar spinner;
+            final TextView error;
+            CustomTarget<Drawable> target;
+
+            ImagePageHolder(FrameLayout itemView, ZoomImageView image, ProgressBar spinner, TextView error) {
+                super(itemView);
+                this.image = image;
+                this.spinner = spinner;
+                this.error = error;
+            }
+        }
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -2296,7 +2342,7 @@ final class CommentsPanelView extends FrameLayout {
                 } else {
                     image = new ImageView(getContext());
                     image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                    image.setBackground(NativeTheme.rounded(0xFF000000, NativeTheme.dp(getContext(), 9.0f)));
+                    image.setBackground(NativeTheme.rounded(NativeTheme.mediaPlaceholder(getContext()), NativeTheme.dp(getContext(), 9.0f)));
                     image.setClipToOutline(true);
                     final int index = i2;
                     image.setOnClickListener(new View.OnClickListener() {
