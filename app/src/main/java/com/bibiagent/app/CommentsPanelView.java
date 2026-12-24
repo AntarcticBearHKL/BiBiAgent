@@ -97,6 +97,7 @@ final class CommentsPanelView extends FrameLayout {
     private Runnable dismissListener;
     private boolean dismissing;
     private final BiliExtras extras;
+    private int bottomOverlayHeight;
     private boolean hasMore;
     private FrostedBackdropView headerBlur;
     private final TextView hot;
@@ -293,8 +294,7 @@ final class CommentsPanelView extends FrameLayout {
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(-1, -2);
         statusParams.gravity = 17;
         addView(this.status, statusParams);
-        // Center inside the comment list viewport (top 58dp / bottom 184dp padding).
-        this.status.setTranslationY(-NativeTheme.dp(context, 63.0f));
+        // Re-centered dynamically once the host reports the bottom drawer height.
         this.list = new RecyclerView(context);
         this.list.setLayoutManager(new LinearLayoutManager(context));
         this.list.setBackgroundColor(0);
@@ -360,6 +360,17 @@ final class CommentsPanelView extends FrameLayout {
     public /* synthetic */ void lambda$new$1(View v) {
         Haptics.tap(v);
         switchSort(1);
+    }
+
+    /**
+     * Height of the bottom drawer/peek overlaid on this panel. The status label
+     * is centered in the panel area that remains visible above that overlay.
+     */
+    void setBottomOverlayHeight(int heightPx) {
+        int value = Math.max(0, heightPx);
+        if (this.bottomOverlayHeight == value) return;
+        this.bottomOverlayHeight = value;
+        this.status.setTranslationY(-value / 2.0f);
     }
 
     void setOnSwipeListener(IntConsumer value) {

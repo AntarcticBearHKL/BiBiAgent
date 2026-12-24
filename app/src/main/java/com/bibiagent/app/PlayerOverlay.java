@@ -1371,6 +1371,7 @@ final class PlayerOverlay extends FrameLayout {
             this.chatDrawer.setPeekAllowed(true);
         }
         this.chatDrawer.refreshVideoDrawerHeight();
+        syncCommentsBottomOverlay();
         if (full) {
             if (!this.arHintShown && !this.arGestureActive && !this.askDrawerActive
                 && !this.chatDrawer.isExpanded()) {
@@ -4949,11 +4950,19 @@ final class PlayerOverlay extends FrameLayout {
         return this.detailView;
     }
 
+    private void syncCommentsBottomOverlay() {
+        if (this.commentsView != null && this.chatDrawer != null) {
+            this.commentsView.setBottomOverlayHeight(this.chatDrawer.peekHeightPx());
+        }
+    }
+
     private CommentsPanelView ensureComments() {
         if (this.commentsView != null) {
+            syncCommentsBottomOverlay();
             return this.commentsView;
         }
         this.commentsView = new CommentsPanelView(getContext(), this.api, this.extras, this.item.aid);
+        syncCommentsBottomOverlay();
         this.commentsView.setOnSwipeListener(new IntConsumer() {
         final PlayerOverlay f$0 = PlayerOverlay.this; // from class: com.bibiagent.app.PlayerOverlay$$ExternalSyntheticLambda0
             @Override // java.util.function.IntConsumer
