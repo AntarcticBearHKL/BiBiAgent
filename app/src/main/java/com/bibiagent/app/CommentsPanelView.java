@@ -1931,7 +1931,12 @@ final class CommentsPanelView extends FrameLayout {
                         final ZoomImageView image = (ZoomImageView) ((ViewGroup) holder.itemView).getChildAt(0);
                         final ProgressBar spinner = (ProgressBar) holder.itemView.getTag();
                         spinner.setVisibility(0);
-                        Glide.with(image).load((String) urls.get(position)).dontAnimate().into(new CustomTarget<Drawable>() {
+                        Glide.with(image)
+                                .load(ImageGlideModule.imageHost((String) urls.get(position)))
+                                .format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
+                                .disallowHardwareConfig()
+                                .dontAnimate()
+                                .into(new CustomTarget<Drawable>() {
                             @Override // com.bumptech.glide.request.target.Target
                             public void onResourceReady(Drawable resource, Transition<? super Drawable> transition) {
                                 image.setDrawable(resource);
@@ -2292,13 +2297,8 @@ final class CommentsPanelView extends FrameLayout {
                 String url = this.urls.get(i2);
                 if (!url.equals(image.getTag())) {
                     image.setTag(url);
-                    Glide.with(this)
-                            .load(url)
-                            .override(tileSize, tileSize)
-                            .fitCenter()
-                            .format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)
-                            .dontAnimate()
-                            .into(image);
+                    String fallback = i2 < this.originals.size() ? this.originals.get(i2) : "";
+                    loadTile(image, url, fallback, tileSize, true);
                 }
             }
             while (this.tiles.size() > this.urls.size()) {
@@ -2308,6 +2308,58 @@ final class CommentsPanelView extends FrameLayout {
             }
             requestLayout();
             invalidate();
+        }
+
+        /**
+         * Decode comment thumbnails into a plain software ARGB_8888 bitmap and
+         * let ImageView FIT_CENTER do the scaling. Glide's FitCenter
+         * transformation with PREFER_RGB_565 can produce an all-black bitmap on
+         * some devices, which made the whole tile look empty. If the resized CDN
+         * URL still fails, retry the untouched source URL once.
+         */
+        private void loadTile(final ImageView tile,
+                              final String url,
+                              final String fallback,
+                              final int tileSize,
+                              final boolean allowFallback) {
+            Glide.with(this)
+                    .load(url)
+                    .override(tileSize, tileSize)
+                    .format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
+                    .disallowHardwareConfig()
+                    .dontTransform()
+                    .dontAnimate()
+                    .listener(new com.bumptech.glide.request.RequestListener<Drawable>() {
+                        @Override
+                        public boolean onLoadFailed(com.bumptech.glide.load.engine.GlideException e,
+                                                    Object model,
+                                                    com.bumptech.glide.request.target.Target<Drawable> target,
+                                                    boolean isFirstResource) {
+                            Log.w(TAG, "comment image failed url=" + model, e);
+                            if (allowFallback && fallback != null && !fallback.isEmpty()
+                                    && !fallback.equals(url)) {
+                                tile.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (url.equals(tile.getTag())) {
+                                            loadTile(tile, ImageGlideModule.imageHost(fallback), "", tileSize, false);
+                                        }
+                                    }
+                                });
+                            }
+                            return false;
+                        }
+
+                        @Override
+                        public boolean onResourceReady(Drawable resource,
+                                                       Object model,
+                                                       com.bumptech.glide.request.target.Target<Drawable> target,
+                                                       com.bumptech.glide.load.DataSource dataSource,
+                                                       boolean isFirstResource) {
+                            return false;
+                        }
+                    })
+                    .into(tile);
         }
 
         /* JADX INFO: Access modifiers changed from: private */
@@ -2533,7 +2585,7 @@ final class CommentsPanelView extends FrameLayout {
             if (item.avatar == null || item.avatar.isEmpty()) {
                 this.avatar.setImageResource(android.R.drawable.sym_def_app_icon);
             } else {
-                Glide.with(this).load(ImageGlideModule.imageHost(item.avatar)).override(NativeTheme.dp(getContext(), 76.0f), NativeTheme.dp(getContext(), 76.0f)).format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).dontAnimate().transform(new CircleCrop()).into(this.avatar);
+                Glide.with(this).load(ImageGlideModule.imageHost(item.avatar)).override(NativeTheme.dp(getContext(), 76.0f), NativeTheme.dp(getContext(), 76.0f)).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).dontAnimate().transform(new CircleCrop()).into(this.avatar);
             }
             setOnClickListener(new View.OnClickListener() {
         final ReplyRow f$0 = ReplyRow.this; // from class: com.bibiagent.app.CommentsPanelView$ReplyRow$$ExternalSyntheticLambda0
@@ -2761,7 +2813,7 @@ final class CommentsPanelView extends FrameLayout {
                     Glide.with(this).clear(this.avatar);
                     this.avatar.setImageResource(android.R.drawable.sym_def_app_icon);
                 } else {
-                    Glide.with(this).load(ImageGlideModule.imageHost(nextAvatar)).override(NativeTheme.dp(getContext(), 76.0f), NativeTheme.dp(getContext(), 76.0f)).format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).dontAnimate().transform(new CircleCrop()).into(this.avatar);
+                    Glide.with(this).load(ImageGlideModule.imageHost(nextAvatar)).override(NativeTheme.dp(getContext(), 76.0f), NativeTheme.dp(getContext(), 76.0f)).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).dontAnimate().transform(new CircleCrop()).into(this.avatar);
                 }
             }
             this.imageStrip.setImages(item.images, item.imageRatios, false, image);

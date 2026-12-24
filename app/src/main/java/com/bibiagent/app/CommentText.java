@@ -199,7 +199,12 @@ final class CommentText {
         // Glide only keeps a weak reference to CustomTarget; hold it on the
         // drawable until the request finishes so the image actually arrives.
         drawable.loadTarget = target;
-        Glide.with(context).load(ImageGlideModule.imageHost(url)).override(size, size).into(target);
+        Glide.with(context)
+                .load(ImageGlideModule.imageHost(url))
+                .override(size, size)
+                .format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
+                .disallowHardwareConfig()
+                .into(target);
     }
 
     /**
