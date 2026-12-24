@@ -145,7 +145,7 @@ final class HomeSearchGuideView extends FrameLayout {
 
         doneButton = label("知道了", 15f, 0xFFFFFFFF, true);
         doneButton.setGravity(Gravity.CENTER);
-        doneButton.setBackground(NativeTheme.rounded(NativeTheme.navBlue(ctx), dp(20)));
+        doneButton.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, dp(20)));
         doneButton.setClickable(true);
         doneButton.setFocusable(true);
         doneButton.setContentDescription("关闭搜索引导");

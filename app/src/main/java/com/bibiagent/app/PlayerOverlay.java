@@ -74,6 +74,7 @@ final class PlayerOverlay extends FrameLayout {
     private static final float EDGE_LANE_DP = 64.0f;
     static final String PREF_GUIDE_EDGE = "player_guide_edge_v1";
     static final String PREF_GUIDE_FULLSCREEN = "player_guide_full_v1";
+    static final String PREF_GUIDE_AR = "player_guide_ar_v1";
     static final String PREF_GUIDE_LANDSCAPE = "player_guide_landscape_v1";
     private static final int TUTORIAL_MODE_HALF = 0;
     private static final int TUTORIAL_MODE_FULL = 1;
@@ -2436,8 +2437,9 @@ final class PlayerOverlay extends FrameLayout {
         int mode = currentTutorialMode();
         if (this.activeCoach != null) {
             int phase = this.activeCoach.getPhase();
-            boolean valid = (phase == PlayerFullscreenCoachView.PHASE_GENERAL
-                    && (mode == TUTORIAL_MODE_FULL || mode == TUTORIAL_MODE_LANDSCAPE))
+            boolean fullOrLandscape = mode == TUTORIAL_MODE_FULL || mode == TUTORIAL_MODE_LANDSCAPE;
+            boolean valid = ((phase == PlayerFullscreenCoachView.PHASE_GENERAL
+                    || phase == PlayerFullscreenCoachView.PHASE_AR_ASK) && fullOrLandscape)
                 || (phase == PlayerFullscreenCoachView.PHASE_LANDSCAPE_SWIPE
                     && mode == TUTORIAL_MODE_LANDSCAPE);
             if (!valid) {
@@ -2461,6 +2463,10 @@ final class PlayerOverlay extends FrameLayout {
         } else {
             if (!prefs.getBoolean(PREF_GUIDE_FULLSCREEN, false)) {
                 showCoach(PlayerFullscreenCoachView.PHASE_GENERAL);
+                return;
+            }
+            if (!prefs.getBoolean(PREF_GUIDE_AR, false)) {
+                showCoach(PlayerFullscreenCoachView.PHASE_AR_ASK);
                 return;
             }
             if (mode == TUTORIAL_MODE_LANDSCAPE && !prefs.getBoolean(PREF_GUIDE_LANDSCAPE, false)) {
@@ -2522,13 +2528,15 @@ final class PlayerOverlay extends FrameLayout {
         removeView(coach);
         updateTutorialLayerPriority();
         SharedPreferences prefs = NativeTheme.prefs(getContext());
-        if (coach.getPhase() == PlayerFullscreenCoachView.PHASE_GENERAL) {
-            prefs.edit().putBoolean(PREF_GUIDE_FULLSCREEN, true).apply();
-        } else {
-            prefs.edit().putBoolean(PREF_GUIDE_LANDSCAPE, true).apply();
-        }
+        prefs.edit().putBoolean(prefKeyForCoachPhase(coach.getPhase()), true).apply();
         // Next frame: avoid mutating the view tree while the old coach handles its touch.
         postTutorialSync();
+    }
+
+    private static String prefKeyForCoachPhase(int phase) {
+        if (phase == PlayerFullscreenCoachView.PHASE_GENERAL) return PREF_GUIDE_FULLSCREEN;
+        if (phase == PlayerFullscreenCoachView.PHASE_AR_ASK) return PREF_GUIDE_AR;
+        return PREF_GUIDE_LANDSCAPE;
     }
 
     private void showGuide(int type, boolean landscape) {
@@ -2568,8 +2576,7 @@ final class PlayerOverlay extends FrameLayout {
             this.activeCoach = null;
             removeView(coach);
             if (markSeen) {
-                String key = coach.getPhase() == PlayerFullscreenCoachView.PHASE_GENERAL
-                    ? PREF_GUIDE_FULLSCREEN : PREF_GUIDE_LANDSCAPE;
+                String key = prefKeyForCoachPhase(coach.getPhase());
                 NativeTheme.prefs(getContext()).edit().putBoolean(key, true).apply();
             }
         }

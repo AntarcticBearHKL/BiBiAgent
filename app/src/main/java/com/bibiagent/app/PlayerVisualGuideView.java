@@ -214,7 +214,7 @@ final class PlayerVisualGuideView extends FrameLayout {
 
         TextView doneButton = label("知道了", 15f, 0xFFFFFFFF, true);
         doneButton.setGravity(Gravity.CENTER);
-        doneButton.setBackground(NativeTheme.rounded(NativeTheme.navBlue(ctx), dp(20)));
+        doneButton.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, dp(20)));
         doneButton.setClickable(true);
         doneButton.setFocusable(true);
         doneButton.setContentDescription("关闭手势说明");
@@ -312,7 +312,7 @@ final class PlayerVisualGuideView extends FrameLayout {
     private void addDoneButton(Context ctx, LinearLayout card) {
         TextView done = label("知道了", 15f, 0xFFFFFFFF, true);
         done.setGravity(Gravity.CENTER);
-        done.setBackground(NativeTheme.rounded(NativeTheme.navBlue(ctx), dp(14)));
+        done.setBackground(NativeTheme.rounded(NativeTheme.TAB_PINK, dp(14)));
         done.setClickable(true);
         done.setFocusable(true);
         done.setContentDescription("关闭手势说明");
