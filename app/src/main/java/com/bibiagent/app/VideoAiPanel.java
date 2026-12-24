@@ -83,6 +83,7 @@ final class VideoAiPanel extends LinearLayout {
         /** Current playback position in seconds, or a negative value when unavailable. */
         double currentPlaybackSeconds();
         default void onOpenVideo(VideoItem item) {}
+        default void onAskFrameRemoved() {}
         default VideoItem cachedVideo(String bvid) { return null; }
         default void requestVideo(String bvid, MarkdownRenderer.VideoCardCallback callback) {
             if (callback != null) callback.onResult(null);
@@ -360,6 +361,17 @@ final class VideoAiPanel extends LinearLayout {
     private final LinearLayout askItems;
     private final VideoAiSkeletonView askPendingSkeleton;
     private final EmptyState askEmpty;
+    private final LinearLayout askAttachment;
+    private final FrameLayout askFrameThumb;
+    private final ImageView askFrameImage;
+    private final TextView askFrameThumbHint;
+    private final TextView askFrameTitle;
+    private final TextView askFrameSub;
+    private final TextView askFrameClose;
+    private TextView askEmptyKicker;
+    private TextView askEmptyTitle;
+    private TextView askEmptyDesc;
+    private final TextView[] askSuggestionViews = new TextView[3];
     private final EditText askInput;
     private final TextView askSend;
     private FrostedInputBox askInputBox;
@@ -394,6 +406,16 @@ final class VideoAiPanel extends LinearLayout {
     private boolean askAutoFollow = true;
     private boolean askPendingVisible;
     private boolean showConversation;
+    private static final int ASK_FRAME_NONE = 0;
+    private static final int ASK_FRAME_CAPTURING = 1;
+    private static final int ASK_FRAME_READY = 2;
+    private static final int ASK_FRAME_FAILED = 3;
+    private int askFrameState = ASK_FRAME_NONE;
+    private String askFramePath = "";
+    private String askFrameLabel = "";
+    private double askFrameSeconds = 0.0;
+    private String queuedAskQuestion = "";
+    private int askRequestSerial = 0;
     private final ExecutorService framePool = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable task) {
@@ -662,6 +684,82 @@ final class VideoAiPanel extends LinearLayout {
         this.askTab.addView(this.askScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         this.scrollViews[TAB_ASK] = this.askScroll;
 
+        // Pending circled frame stays attached to the shared ask composer until sent.
+        this.askAttachment = new LinearLayout(context);
+        this.askAttachment.setOrientation(VERTICAL);
+        this.askAttachment.setPadding(dp(14), dp(8), dp(14), 0);
+        this.askAttachment.setVisibility(GONE);
+        LinearLayout frameRow = new LinearLayout(context);
+        frameRow.setOrientation(HORIZONTAL);
+        frameRow.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable frameRowBg = NativeTheme.rounded(NativeTheme.card(context, dark()), dp(14));
+        frameRowBg.setStroke(Math.max(1, dp(0.7f)), NativeTheme.hairline(context));
+        frameRow.setBackground(frameRowBg);
+        frameRow.setPadding(dp(8), dp(6), dp(6), dp(6));
+        this.askAttachment.addView(frameRow, new LinearLayout.LayoutParams(-1, -2));
+        this.askFrameThumb = new FrameLayout(context);
+        GradientDrawable frameThumbBg = NativeTheme.rounded(dark() ? 0xFF24262D : 0xFFEDE8DF, dp(10));
+        this.askFrameThumb.setBackground(frameThumbBg);
+        this.askFrameThumb.setClipToOutline(true);
+        frameRow.addView(this.askFrameThumb, new LinearLayout.LayoutParams(dp(62), dp(44)));
+        this.askFrameImage = new ImageView(context);
+        this.askFrameImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        this.askFrameImage.setVisibility(GONE);
+        this.askFrameThumb.addView(this.askFrameImage, new FrameLayout.LayoutParams(-1, -1));
+        this.askFrameThumbHint = new TextView(context);
+        this.askFrameThumbHint.setTextColor(dim());
+        this.askFrameThumbHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        this.askFrameThumbHint.setTypeface(NativeTheme.bodyTypeface());
+        this.askFrameThumbHint.setGravity(Gravity.CENTER);
+        this.askFrameThumb.addView(this.askFrameThumbHint, new FrameLayout.LayoutParams(-1, -1));
+        View frameRing = new View(context);
+        GradientDrawable frameRingBg = new GradientDrawable();
+        frameRingBg.setColor(0);
+        frameRingBg.setCornerRadius(dp(10));
+        frameRingBg.setStroke(Math.max(1, dp(1.2f)), dark() ? 0x99FB7299 : 0x88FB7299);
+        frameRing.setBackground(frameRingBg);
+        this.askFrameThumb.addView(frameRing, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout frameMeta = new LinearLayout(context);
+        frameMeta.setOrientation(VERTICAL);
+        LinearLayout.LayoutParams frameMetaLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        frameMetaLp.leftMargin = dp(10);
+        frameRow.addView(frameMeta, frameMetaLp);
+        this.askFrameTitle = new TextView(context);
+        this.askFrameTitle.setTextColor(NativeTheme.foreground(context));
+        this.askFrameTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
+        this.askFrameTitle.setTypeface(NativeTheme.titleTypeface());
+        this.askFrameTitle.setSingleLine(true);
+        this.askFrameTitle.setEllipsize(TextUtils.TruncateAt.END);
+        frameMeta.addView(this.askFrameTitle, new LinearLayout.LayoutParams(-1, -2));
+        this.askFrameSub = new TextView(context);
+        this.askFrameSub.setTextColor(dim());
+        this.askFrameSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        this.askFrameSub.setTypeface(NativeTheme.bodyTypeface());
+        this.askFrameSub.setMaxLines(2);
+        this.askFrameSub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams frameSubLp = new LinearLayout.LayoutParams(-1, -2);
+        frameSubLp.topMargin = dp(2);
+        frameMeta.addView(this.askFrameSub, frameSubLp);
+        this.askFrameClose = new TextView(context);
+        this.askFrameClose.setText("×");
+        this.askFrameClose.setTextColor(dim());
+        this.askFrameClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        this.askFrameClose.setGravity(Gravity.CENTER);
+        this.askFrameClose.setIncludeFontPadding(false);
+        this.askFrameClose.setBackground(NativeTheme.circle(dark() ? 0x14FFFFFF : 0x0D000000));
+        this.askFrameClose.setContentDescription("移除圈选画面");
+        this.askFrameClose.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Haptics.tap(v);
+                if (callbacks != null) callbacks.onAskFrameRemoved();
+            }
+        });
+        LinearLayout.LayoutParams frameCloseLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        frameCloseLp.leftMargin = dp(4);
+        frameRow.addView(this.askFrameClose, frameCloseLp);
+        this.askTab.addView(this.askAttachment, new LinearLayout.LayoutParams(-1, -2));
+
         LinearLayout composer = new LinearLayout(context);
         composer.setOrientation(HORIZONTAL);
         composer.setGravity(Gravity.CENTER_VERTICAL);
@@ -822,6 +920,7 @@ final class VideoAiPanel extends LinearLayout {
         kicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         kicker.setTypeface(NativeTheme.titleTypeface());
         wrap.addView(kicker, new LinearLayout.LayoutParams(-1, -2));
+        this.askEmptyKicker = kicker;
         TextView title = new TextView(context);
         title.setText("向这个视频提问");
         title.setTextColor(NativeTheme.foreground(context));
@@ -830,6 +929,7 @@ final class VideoAiPanel extends LinearLayout {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
         titleLp.topMargin = dp(7);
         wrap.addView(title, titleLp);
+        this.askEmptyTitle = title;
         TextView desc = new TextView(context);
         desc.setText("不用等速览和分析完成，现在就可以提问；分析完成后会自动把对应的上下文带进后续回答。");
         desc.setTextColor(dim());
@@ -839,6 +939,7 @@ final class VideoAiPanel extends LinearLayout {
         LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
         descLp.topMargin = dp(6);
         wrap.addView(desc, descLp);
+        this.askEmptyDesc = desc;
         String[] suggestions = {"这个视频讲了什么？", "最精彩的是哪一段？", "帮我总结核心观点"};
         for (int i = 0; i < suggestions.length; i += 1) {
             final String q = suggestions[i];
@@ -859,9 +960,11 @@ final class VideoAiPanel extends LinearLayout {
                 @Override
                 public void onClick(View v) {
                     Haptics.tap(v);
-                    sendAskText(q);
+                    CharSequence label = ((TextView) v).getText();
+                    sendAskText(label == null ? q : label.toString());
                 }
             });
+            this.askSuggestionViews[i] = chip;
             LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-1, -2);
             chipLp.topMargin = dp(i == 0 ? 14 : 8);
             wrap.addView(chip, chipLp);
@@ -917,6 +1020,12 @@ final class VideoAiPanel extends LinearLayout {
         this.loading = this.snap == null;
         this.starting = false;
         this.sending = false;
+        this.askRequestSerial += 1;
+        this.askFrameState = ASK_FRAME_NONE;
+        this.askFramePath = "";
+        this.askFrameLabel = "";
+        this.askFrameSeconds = 0.0;
+        this.queuedAskQuestion = "";
         this.askAutoFollow = true;
         this.askPendingVisible = false;
         this.askInput.setText("");
@@ -937,6 +1046,7 @@ final class VideoAiPanel extends LinearLayout {
         styleConversationToggle();
         applyTabVisibility();
         applyBodyVisibility();
+        updateAskFrameUi();
         renderHeader();
         renderAllTabs(false);
         postRestoreScroll();
@@ -2091,6 +2201,7 @@ final class VideoAiPanel extends LinearLayout {
             || (rows.isEmpty() && snap != null && snap.askActive);
         boolean pendingChanged = pending != askPendingVisible;
         askPendingVisible = pending;
+        updateAskEmptyContent();
         setVisible(askPendingSkeleton, pending);
         setVisible(askEmpty.root, rows.isEmpty() && !pending);
         updateAskComposer();
@@ -2104,11 +2215,94 @@ final class VideoAiPanel extends LinearLayout {
         if (askInput != null) {
             askInput.setEnabled(true);
             askInput.setTextColor(NativeTheme.foreground(context));
-            askInput.setHint("问这个视频的任何问题…");
+            String hint = "问这个视频的任何问题…";
+            if (askFrameState == ASK_FRAME_CAPTURING) {
+                hint = queuedAskQuestion.isEmpty()
+                    ? "正在截取画面，可直接输入问题…" : "截取完成后自动发送…";
+            } else if (askFrameState == ASK_FRAME_READY) {
+                hint = "问这张圈选画面的任何问题…";
+            } else if (askFrameState == ASK_FRAME_FAILED) {
+                hint = "圈选画面截取失败，仍可继续提问…";
+            }
+            askInput.setHint(hint);
         }
         if (askSend != null) {
             askSend.setAlpha(sending ? 0.5f : 1f);
         }
+    }
+
+    private boolean hasPendingAskFrame() {
+        return askFrameState != ASK_FRAME_NONE;
+    }
+
+    private void updateAskEmptyContent() {
+        boolean frame = hasPendingAskFrame();
+        if (askEmptyKicker != null) {
+            askEmptyKicker.setText(frame ? "✦ 圈选画面" : "✦ 提问");
+        }
+        if (askEmptyTitle != null) {
+            askEmptyTitle.setText(frame ? "想了解圈选画面的什么？" : "向这个视频提问");
+        }
+        if (askEmptyDesc != null) {
+            String desc;
+            if (askFrameState == ASK_FRAME_CAPTURING) {
+                desc = "正在截取你圈选的画面，可以先输入问题，截取完成后会自动带上图片发送。";
+            } else if (askFrameState == ASK_FRAME_READY) {
+                desc = "圈选画面已附在下一条提问上，输入问题或点下面的快捷提问，发送时会一起交给 AI。";
+            } else if (askFrameState == ASK_FRAME_FAILED) {
+                desc = "圈选画面截取失败，仍可直接文字提问；也可以关闭面板后重新双指画圈。";
+            } else {
+                desc = "不用等速览和分析完成，现在就可以提问；分析完成后会自动把对应的上下文带进后续回答。";
+            }
+            askEmptyDesc.setText(desc);
+        }
+        String[] chips = frame
+            ? new String[]{"解释这个画面", "画面里是什么", "和视频的关系"}
+            : new String[]{"这个视频讲了什么？", "最精彩的是哪一段？", "帮我总结核心观点"};
+        for (int i = 0; i < askSuggestionViews.length; i += 1) {
+            if (askSuggestionViews[i] != null) askSuggestionViews[i].setText(chips[i]);
+        }
+    }
+
+    private void updateAskFrameUi() {
+        if (askAttachment == null) return;
+        boolean show = hasPendingAskFrame();
+        setVisible(askAttachment, show);
+        if (!show) {
+            if (askFrameImage != null) askFrameImage.setImageDrawable(null);
+            updateAskEmptyContent();
+            return;
+        }
+        if (askFrameState == ASK_FRAME_READY && !askFramePath.isEmpty()) {
+            askFrameImage.setVisibility(VISIBLE);
+            askFrameThumbHint.setVisibility(GONE);
+            Glide.with(context).load(new File(askFramePath)).centerCrop().into(askFrameImage);
+            askFrameTitle.setText("圈选画面 · " + mmss(askFrameSeconds));
+            askFrameSub.setText("视频已暂停 · 将随下一条提问发送");
+        } else if (askFrameState == ASK_FRAME_CAPTURING) {
+            askFrameImage.setVisibility(GONE);
+            askFrameImage.setImageDrawable(null);
+            askFrameThumbHint.setVisibility(VISIBLE);
+            askFrameThumbHint.setText("截取中");
+            askFrameTitle.setText("正在截取圈选画面 · " + mmss(askFrameSeconds));
+            askFrameSub.setText(queuedAskQuestion.isEmpty()
+                ? "视频已暂停 · 可先输入问题，截取完成后自动带上图片"
+                : "视频已暂停 · 截取完成后自动发送这条提问");
+        } else {
+            askFrameImage.setVisibility(GONE);
+            askFrameImage.setImageDrawable(null);
+            askFrameThumbHint.setVisibility(VISIBLE);
+            askFrameThumbHint.setText("失败");
+            askFrameTitle.setText("圈选画面截取失败");
+            askFrameSub.setText("视频已暂停 · 可继续文字提问，或关闭后重新画圈");
+        }
+        askFrameClose.setVisibility(askFrameState == ASK_FRAME_CAPTURING || sending ? GONE : VISIBLE);
+        updateAskEmptyContent();
+    }
+
+    private static String mmss(double seconds) {
+        long total = Math.max(0L, Math.round(seconds));
+        return String.format(Locale.US, "%02d:%02d", total / 60, total % 60);
     }
 
     private final RowBinder<AskRowData> askBinder = new RowBinder<AskRowData>() {
@@ -2255,6 +2449,80 @@ final class VideoAiPanel extends LinearLayout {
         }
     }
 
+    /** Start a fresh circled-frame question session in the shared ask composer. */
+    void beginPendingAskFrame(double seconds) {
+        if (killed) return;
+        askRequestSerial += 1;
+        askFrameState = ASK_FRAME_CAPTURING;
+        askFramePath = "";
+        askFrameLabel = "";
+        askFrameSeconds = Math.max(0.0, seconds);
+        queuedAskQuestion = "";
+        sending = false;
+        askAutoFollow = true;
+        if (askInput != null) askInput.setText("");
+        updateAskFrameUi();
+        updateAskComposer();
+        if (bound) renderAskTab(false);
+    }
+
+    /** Attach the completed circled-frame image to the next ask in this conversation. */
+    void setPendingAskFrame(String path, String label) {
+        if (killed) return;
+        String p = path == null ? "" : path.trim();
+        if (p.isEmpty()) {
+            markPendingAskFrameFailed();
+            return;
+        }
+        askFrameState = ASK_FRAME_READY;
+        askFramePath = p;
+        askFrameLabel = label == null ? "" : label.trim();
+        updateAskFrameUi();
+        if (!queuedAskQuestion.isEmpty()) {
+            String q = queuedAskQuestion;
+            queuedAskQuestion = "";
+            updateAskFrameUi();
+            dispatchAsk(q, true);
+        } else {
+            updateAskComposer();
+            if (bound) renderAskTab(false);
+        }
+    }
+
+    /** Report a failed frame capture; any already-typed question falls back to text. */
+    void markPendingAskFrameFailed() {
+        if (killed || askFrameState == ASK_FRAME_NONE) return;
+        askFrameState = ASK_FRAME_FAILED;
+        askFramePath = "";
+        askFrameLabel = "";
+        updateAskFrameUi();
+        if (!queuedAskQuestion.isEmpty()) {
+            String q = queuedAskQuestion;
+            queuedAskQuestion = "";
+            Toast.makeText(context, "圈选画面截取失败，已按文字发送这条提问", Toast.LENGTH_SHORT).show();
+            dispatchAsk(q, false);
+        } else {
+            updateAskComposer();
+            if (bound) renderAskTab(false);
+        }
+    }
+
+    /** Drop any pending circled frame when the drawer closes or the user removes it. */
+    void clearPendingAskFrame() {
+        boolean active = askFrameState != ASK_FRAME_NONE || !queuedAskQuestion.isEmpty();
+        if (!active) return;
+        askRequestSerial += 1;
+        askFrameState = ASK_FRAME_NONE;
+        askFramePath = "";
+        askFrameLabel = "";
+        askFrameSeconds = 0.0;
+        queuedAskQuestion = "";
+        sending = false;
+        updateAskFrameUi();
+        updateAskComposer();
+        if (bound) renderAskTab(false);
+    }
+
     private void sendAskFromInput() {
         if (askInput == null) return;
         String text = askInput.getText() == null ? "" : askInput.getText().toString().trim();
@@ -2268,45 +2536,94 @@ final class VideoAiPanel extends LinearLayout {
         if (sending) return false;
         AgentEngine eng = callbacks == null ? null : callbacks.engine();
         if (eng == null || eng.sidebar() == null) return false;
+        hideKeyboard();
+        if (askFrameState == ASK_FRAME_CAPTURING) {
+            queuedAskQuestion = q;
+            sending = true;
+            askAutoFollow = true;
+            updateAskFrameUi();
+            updateAskComposer();
+            scrollAskToBottom();
+            if (bound) renderAskTab(false);
+            return true;
+        }
+        boolean withFrame = askFrameState == ASK_FRAME_READY && !askFramePath.isEmpty();
+        if (askFrameState == ASK_FRAME_FAILED) {
+            Toast.makeText(context, "圈选画面截取失败，已按文字发送", Toast.LENGTH_SHORT).show();
+        }
+        dispatchAsk(q, withFrame);
+        return true;
+    }
+
+    private void dispatchAsk(final String question, final boolean withFrame) {
+        AgentEngine eng = callbacks == null ? null : callbacks.engine();
+        if (eng == null || eng.sidebar() == null) {
+            sending = false;
+            updateAskComposer();
+            return;
+        }
         final String id = bvid;
-        final String question = q;
+        final String q = question;
+        final String path = askFramePath;
+        final String label = askFrameLabel;
+        final double seconds = askFrameSeconds;
+        final int serial = ++askRequestSerial;
         sending = true;
         askAutoFollow = true;
-        hideKeyboard();
         updateAskComposer();
+        updateAskFrameUi();
         scrollAskToBottom();
-        actionPool.execute(new Runnable() {
-            @Override
-            public void run() {
-                String failure = "";
-                try {
-                    AgentEngine eng2 = callbacks == null ? null : callbacks.engine();
-                    if (eng2 == null || eng2.sidebar() == null) throw new Exception("AI 暂不可用");
-                    eng2.sidebar().say(id, question);
-                } catch (Throwable error) {
-                    failure = AgentEngine.messageOf(error);
-                }
-                final String error = failure;
-                main.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (killed) return;
-                        sending = false;
-                        if (!error.isEmpty()) {
-                            Toast.makeText(context, error, Toast.LENGTH_SHORT).show();
-                        }
-                        askAutoFollow = true;
-                        if (bound) {
-                            renderAllTabs(false);
-                            renderHeader();
-                            scrollAskToBottom();
-                            schedulePoll(0);
-                        }
+        if (bound) renderAskTab(false);
+        try {
+            actionPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    String failure = "";
+                    try {
+                        AgentEngine eng2 = callbacks == null ? null : callbacks.engine();
+                        if (eng2 == null || eng2.sidebar() == null) throw new Exception("AI 暂不可用");
+                        if (withFrame) eng2.sidebar().sayFrame(id, q, path, label, seconds);
+                        else eng2.sidebar().say(id, q);
+                    } catch (Throwable error) {
+                        failure = AgentEngine.messageOf(error);
                     }
-                });
-            }
-        });
-        return true;
+                    final String error = failure;
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (killed || serial != askRequestSerial) return;
+                            sending = false;
+                            if (!error.isEmpty()) {
+                                Toast.makeText(context, error, Toast.LENGTH_SHORT).show();
+                                if (askInput != null && (askInput.getText() == null
+                                    || askInput.getText().toString().trim().isEmpty())) {
+                                    askInput.setText(q);
+                                    askInput.setSelection(askInput.getText().length());
+                                }
+                            } else if (withFrame || askFrameState == ASK_FRAME_FAILED) {
+                                askFrameState = ASK_FRAME_NONE;
+                                askFramePath = "";
+                                askFrameLabel = "";
+                                askFrameSeconds = 0.0;
+                                queuedAskQuestion = "";
+                            }
+                            askAutoFollow = true;
+                            updateAskFrameUi();
+                            updateAskComposer();
+                            if (bound) {
+                                renderAllTabs(false);
+                                renderHeader();
+                                scrollAskToBottom();
+                                schedulePoll(0);
+                            }
+                        }
+                    });
+                }
+            });
+        } catch (Throwable error) {
+            sending = false;
+            updateAskComposer();
+        }
     }
 
     // ---------------------------------------------------------------- conversation (对话内容)

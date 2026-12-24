@@ -279,6 +279,7 @@ final class PlayerOverlay extends FrameLayout {
     private Bitmap arStartFrame;
     private boolean askDrawerActive;
     private boolean arSubmitted;
+    private boolean arAskHalfScreenPending;
     private long arCaptureToken;
     private boolean arHintShown;
     private final Runnable arHintHideRunnable = new Runnable() {
@@ -1167,7 +1168,6 @@ final class PlayerOverlay extends FrameLayout {
                     if ((mode == ChatDrawerOverlay.MODE_CHAT || mode == ChatDrawerOverlay.MODE_VIDEO)
                         && PlayerOverlay.this.askDrawerActive) {
                         PlayerOverlay.this.arSubmitted = true;
-                        PlayerOverlay.this.askDrawerActive = false;
                     }
                 } else {
                     updateDrawerStage();
@@ -1184,7 +1184,12 @@ final class PlayerOverlay extends FrameLayout {
                 PlayerOverlay.this.recycleArStartFrame();
                 PlayerOverlay.this.arGestureActive = false;
                 PlayerOverlay.this.askDrawerActive = false;
+                PlayerOverlay.this.arSubmitted = false;
+                PlayerOverlay.this.arAskHalfScreenPending = false;
                 PlayerOverlay.this.arCaptureToken++;
+                if (PlayerOverlay.this.chatDrawer != null) {
+                    PlayerOverlay.this.chatDrawer.clearArAskSession();
+                }
                 if (PlayerOverlay.this.arPausedWasPlaying) {
                     PlayerOverlay.this.arPausedWasPlaying = false;
                     if (!PlayerOverlay.this.engine.isPlaying() && !PlayerOverlay.this.closing && !PlayerOverlay.this.destroyed) {
@@ -1193,6 +1198,7 @@ final class PlayerOverlay extends FrameLayout {
                     }
                 }
                 PlayerOverlay.this.updateDrawerStage();
+                PlayerOverlay.this.postTutorialSync();
             }
 
             @Override
@@ -1253,9 +1259,11 @@ final class PlayerOverlay extends FrameLayout {
     void releaseSharedDrawer(boolean restoreHome) {
         if (!this.sharedDrawer || this.chatDrawer == null) return;
         this.sharedDrawer = false;
+        this.arAskHalfScreenPending = false;
         ChatDrawerOverlay drawer = this.chatDrawer;
         this.chatDrawer = null;
         if (drawer.isExpanded()) drawer.closeDrawer();
+        drawer.clearArAskSession();
         drawer.clearSuppressedRestore();
         drawer.setHost(null);
         if (restoreHome && drawer instanceof GlassTabBarView) {
@@ -1356,12 +1364,16 @@ final class PlayerOverlay extends FrameLayout {
             // Landscape/fullscreen video must show only the video: drop the shared
             // drawer peek synchronously instead of sliding it away over the picture.
             this.chatDrawer.setPeekAllowed(false, false);
+        } else if (this.arAskHalfScreenPending) {
+            // Keep the peek suppressed while returning to half-screen; the video ask
+            // drawer opens directly once the half-screen stage has settled.
         } else {
             this.chatDrawer.setPeekAllowed(true);
         }
         this.chatDrawer.refreshVideoDrawerHeight();
         if (full) {
-            if (!this.arHintShown && !this.arGestureActive && !this.chatDrawer.isExpanded()) {
+            if (!this.arHintShown && !this.arGestureActive && !this.askDrawerActive
+                && !this.chatDrawer.isExpanded()) {
                 showArHint();
             }
         } else {
@@ -1527,12 +1539,13 @@ final class PlayerOverlay extends FrameLayout {
         ensureChatDrawer();
         this.arSubmitted = false;
         this.askDrawerActive = true;
+        this.arAskHalfScreenPending = true;
+        hideArHint();
         final long token = ++this.arCaptureToken;
         if (this.chatDrawer != null) {
-            this.chatDrawer.showAsk(bvid, title, seconds);
-            this.chatDrawer.bringToFront();
-            bringActiveTutorialToFront();
+            this.chatDrawer.prepareArAskSession(bvid, title, seconds);
         }
+        leaveFullscreenForArAsk();
         try {
             this.arPool.execute(new Runnable() {
                 @Override
@@ -1558,12 +1571,12 @@ final class PlayerOverlay extends FrameLayout {
                         public void run() {
                             if (token != arCaptureToken || destroyed || closing || chatDrawer == null) return;
                             if (!error.isEmpty() || captured == null || captured.isEmpty()) {
-                                chatDrawer.markAskFrameFailed();
+                                chatDrawer.markArAskFrameFailed();
                                 return;
                             }
                             long total = Math.round(seconds);
                             String label = "圈选画面 · " + String.format(Locale.US, "%02d:%02d", total / 60, total % 60);
-                            chatDrawer.setAskFrame(captured, label);
+                            chatDrawer.setArAskFrame(captured, label);
                         }
                     });
                 }
@@ -1575,8 +1588,59 @@ final class PlayerOverlay extends FrameLayout {
                 } catch (Throwable ignored) {
                 }
             }
-            if (this.chatDrawer != null) this.chatDrawer.markAskFrameFailed();
+            if (this.chatDrawer != null) this.chatDrawer.markArAskFrameFailed();
         }
+    }
+
+    /** Circle-to-ask always lands on the half-screen player's shared AI ask tab. */
+    private void leaveFullscreenForArAsk() {
+        if (this.portraitFullscreen || this.portraitStageAnimating || this.portraitStageFraction > 0.001f) {
+            this.portraitFullscreenReturnDrag = false;
+            applyHalfScreenBars();
+            animatePortraitStageTo(0.0f);
+            performHapticFeedback(4);
+        } else if (this.landscapeStage || getWidth() > getHeight() || isLandscapeRequested()) {
+            returnToHalfScreen();
+        } else {
+            maybeOpenPendingArAsk();
+        }
+    }
+
+    private void maybeOpenPendingArAsk() {
+        if (!this.arAskHalfScreenPending || this.destroyed || this.closing || this.pipMode) return;
+        if (this.portraitFullscreen || this.portraitStageAnimating || this.portraitStageFraction > 0.001f) return;
+        if (this.landscapeStage || getWidth() <= 0 || getHeight() <= 0 || getWidth() >= getHeight()) return;
+        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) return;
+        if (this.chatDrawer == null) return;
+        if (!this.chatDrawer.hasArAskSession()) {
+            this.arAskHalfScreenPending = false;
+            resumeAfterArAskFailure();
+            return;
+        }
+        if (this.chatDrawer.openArAskPanel()) {
+            this.arAskHalfScreenPending = false;
+            this.chatDrawer.refreshVideoDrawerHeight();
+        } else {
+            this.arAskHalfScreenPending = false;
+            resumeAfterArAskFailure();
+        }
+    }
+
+    private void resumeAfterArAskFailure() {
+        this.askDrawerActive = false;
+        this.arSubmitted = false;
+        if (this.chatDrawer != null) {
+            this.chatDrawer.clearArAskSession();
+        }
+        if (this.arPausedWasPlaying) {
+            this.arPausedWasPlaying = false;
+            if (!this.engine.isPlaying() && !this.closing && !this.destroyed) {
+                this.engine.play();
+                this.updatePlayState(true);
+            }
+        }
+        updateDrawerStage();
+        postTutorialSync();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -2182,6 +2246,7 @@ final class PlayerOverlay extends FrameLayout {
                 }
                 layoutStage();
                 updateDrawerStage();
+                maybeOpenPendingArAsk();
                 PlayerOverlay.this.layoutChangedAt = System.currentTimeMillis();
                 updateGestureExclusion();
                 PlayerOverlay.this.postTutorialSync();
@@ -2199,6 +2264,7 @@ final class PlayerOverlay extends FrameLayout {
                     return;
                 }
                 layoutStage();
+                maybeOpenPendingArAsk();
                 PlayerOverlay.this.layoutChangedAt = System.currentTimeMillis();
                 updateGestureExclusion();
                 PlayerOverlay.this.postTutorialSync();
@@ -2220,6 +2286,7 @@ final class PlayerOverlay extends FrameLayout {
         }
         layoutStage();
         updateDrawerStage();
+        maybeOpenPendingArAsk();
         startOpeningTransition();
         updateGestureExclusion();
         postTutorialSync();
@@ -2454,6 +2521,9 @@ final class PlayerOverlay extends FrameLayout {
             return;
         }
         updateTutorialLayerPriority();
+        if (this.askDrawerActive || this.arAskHalfScreenPending) {
+            return;
+        }
         SharedPreferences prefs = NativeTheme.prefs(getContext());
         if (mode == TUTORIAL_MODE_HALF) {
             if (!prefs.getBoolean(PREF_GUIDE_EDGE, false)) {
@@ -3115,6 +3185,7 @@ final class PlayerOverlay extends FrameLayout {
         updateSideLyingToggle();
         applyPlayButtonState(this.engine.isPlaying());
         syncTutorialForState();
+        maybeOpenPendingArAsk();
     }
 
     private void enterLandscape() {
@@ -3145,6 +3216,7 @@ final class PlayerOverlay extends FrameLayout {
         host.setRequestedOrientation(1);
         applyHalfScreenBars();
         performHapticFeedback(4);
+        maybeOpenPendingArAsk();
     }
 
     private void applyHalfScreenBars() {
@@ -5282,6 +5354,9 @@ final class PlayerOverlay extends FrameLayout {
         cancelLongPressSpeed();
         Haptics.tap(this);
         this.closing = true;
+        this.arAskHalfScreenPending = false;
+        this.arCaptureToken++;
+        if (this.chatDrawer != null) this.chatDrawer.clearArAskSession();
         saveProgress();
         if (this.dismissFromPull) {
             this.engine.stop();

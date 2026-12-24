@@ -353,6 +353,14 @@ class ChatDrawerOverlay extends FrameLayout {
     private double askSeconds = 0;
     private boolean askSubmitting = false;
     private String pendingAskQuestion = "";
+    // Unified circled-frame handoff into the standard video AI ask tab.
+    private boolean arAskPending;
+    private String arAskBvid = "";
+    private String arAskTitle = "";
+    private double arAskSeconds = 0.0;
+    private String arAskPath = "";
+    private String arAskLabel = "";
+    private boolean arAskFailed = false;
     private boolean statusUiDarkRemembered = false;
 
     // mode / animation
@@ -738,6 +746,11 @@ class ChatDrawerOverlay extends FrameLayout {
                 if (host != null && host.onOpenVideo(item)) return;
                 openVideo(item.bvid.trim(), item.title == null ? "" : item.title,
                     item.pic == null ? "" : item.pic, -1);
+            }
+
+            @Override
+            public void onAskFrameRemoved() {
+                discardArAskFrame();
             }
 
             @Override
@@ -2558,8 +2571,101 @@ class ChatDrawerOverlay extends FrameLayout {
         if (id.isEmpty() || videoPanel == null) return;
         if (engine == null) engine = lazyEngine();
         if (engine == null) return;
+        if (arAskPending) clearArAskSession();
         videoPanel.bind(id, title == null ? "" : title, cover == null ? "" : cover, forcedTab);
         setMode(MODE_VIDEO, true);
+    }
+
+    /** Remember the circled-frame handoff before the player returns to half-screen. */
+    void prepareArAskSession(String bvid, String title, double seconds) {
+        String id = bvid == null ? "" : bvid.trim();
+        if (killed || id.isEmpty()) {
+            arAskPending = false;
+            return;
+        }
+        arAskPending = true;
+        arAskBvid = id;
+        arAskTitle = title == null ? "" : title.trim();
+        arAskSeconds = Math.max(0.0, seconds);
+        arAskPath = "";
+        arAskLabel = "";
+        arAskFailed = false;
+        clearSuppressedRestore();
+    }
+
+    boolean hasArAskSession() {
+        return arAskPending && !arAskBvid.isEmpty();
+    }
+
+    void setArAskFrame(String path, String label) {
+        if (!arAskPending) return;
+        String p = path == null ? "" : path.trim();
+        if (p.isEmpty()) {
+            markArAskFrameFailed();
+            return;
+        }
+        arAskPath = p;
+        arAskLabel = label == null ? "" : label.trim();
+        arAskFailed = false;
+        if (videoPanel != null && mode == MODE_VIDEO && arAskBvid.equals(videoPanel.boundBvid())) {
+            videoPanel.setPendingAskFrame(arAskPath, arAskLabel);
+        }
+    }
+
+    void markArAskFrameFailed() {
+        if (!arAskPending) return;
+        arAskPath = "";
+        arAskLabel = "";
+        arAskFailed = true;
+        if (videoPanel != null && mode == MODE_VIDEO && arAskBvid.equals(videoPanel.boundBvid())) {
+            videoPanel.markPendingAskFrameFailed();
+        }
+    }
+
+    void clearArAskSession() {
+        arAskPending = false;
+        arAskBvid = "";
+        arAskTitle = "";
+        arAskSeconds = 0.0;
+        arAskPath = "";
+        arAskLabel = "";
+        arAskFailed = false;
+        if (videoPanel != null) videoPanel.clearPendingAskFrame();
+    }
+
+    private void discardArAskFrame() {
+        arAskPending = false;
+        arAskBvid = "";
+        arAskTitle = "";
+        arAskSeconds = 0.0;
+        arAskPath = "";
+        arAskLabel = "";
+        arAskFailed = false;
+        if (videoPanel != null) videoPanel.clearPendingAskFrame();
+    }
+
+    /**
+     * Open the standard video AI window on its ask tab with the captured circle
+     * ready in the composer. Returns false when there is nothing to open.
+     */
+    boolean openArAskPanel() {
+        if (killed || !hasArAskSession() || videoPanel == null) return false;
+        if (engine == null) engine = lazyEngine();
+        if (engine == null) return false;
+        String id = arAskBvid;
+        String cover = host == null ? null : host.currentVideoCover();
+        clearSuppressedRestore();
+        peekHidden = false;
+        peekAllowedByHost = true;
+        videoPanel.bind(id, arAskTitle, cover == null ? "" : cover, VideoAiPanel.TAB_ASK);
+        videoPanel.beginPendingAskFrame(arAskSeconds);
+        if (!arAskPath.isEmpty()) {
+            videoPanel.setPendingAskFrame(arAskPath, arAskLabel);
+        } else if (arAskFailed) {
+            videoPanel.markPendingAskFrameFailed();
+        }
+        setMode(MODE_VIDEO, true);
+        return true;
     }
 
     /** Snapshot of the open drawer so a video card jump can return to it after player back. */
@@ -2872,6 +2978,7 @@ class ChatDrawerOverlay extends FrameLayout {
         } else {
             setMode(MODE_COLLAPSED, true);
         }
+        clearArAskSession();
         if (host != null) host.onDrawerClosed();
     }
 
