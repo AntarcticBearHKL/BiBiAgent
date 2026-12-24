@@ -6,7 +6,12 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,6 +19,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.ImageSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
 import android.util.Base64;
@@ -249,15 +255,17 @@ final class VideoAiPanel extends LinearLayout {
         final double end;
         final String title;
         final String reason;
+        final boolean isAd;
 
         TimelineRowData(String key, String sig, double start, double end,
-                        String title, String reason) {
+                        String title, String reason, boolean isAd) {
             this.key = key;
             this.sig = sig;
             this.start = start;
             this.end = end;
             this.title = title;
             this.reason = reason;
+            this.isAd = isAd;
         }
     }
 
@@ -2002,8 +2010,9 @@ final class VideoAiPanel extends LinearLayout {
                 key = baseKey + "#" + n;
                 n += 1;
             }
-            String sig = start + "|" + end + "|" + title + "|" + reason;
-            rows.add(new TimelineRowData(key, sig, start, end, title, reason));
+            boolean isAd = SidebarAiService.clipIsAd(c);
+            String sig = start + "|" + end + "|" + title + "|" + reason + "|ad=" + isAd;
+            rows.add(new TimelineRowData(key, sig, start, end, title, reason, isAd));
         }
         timelineList.render(rows, animate, timelineBinder);
         boolean empty = rows.isEmpty();
@@ -2116,6 +2125,31 @@ final class VideoAiPanel extends LinearLayout {
         }
     }
 
+    /** Small Bilibili-pink "广告" badge drawn inline after an ad-tagged chapter title. */
+    private Drawable buildAdBadge() {
+        float density = getResources().getDisplayMetrics().density;
+        float scaled = getResources().getDisplayMetrics().scaledDensity;
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTypeface(NativeTheme.titleTypeface());
+        paint.setTextSize(9.5f * scaled);
+        String label = "广告";
+        float textWidth = paint.measureText(label);
+        int height = Math.max(1, Math.round(16f * density));
+        int width = Math.max(1, Math.round(textWidth + 10f * density));
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        paint.setColor(NativeTheme.TAB_PINK);
+        float radius = 4f * density;
+        canvas.drawRoundRect(new RectF(0f, 0f, width, height), radius, radius, paint);
+        paint.setColor(0xFFFFFFFF);
+        Paint.FontMetrics fm = paint.getFontMetrics();
+        float baseline = height / 2f - (fm.ascent + fm.descent) / 2f;
+        canvas.drawText(label, 5f * density, baseline, paint);
+        BitmapDrawable drawable = new BitmapDrawable(getResources(), bitmap);
+        drawable.setBounds(0, 0, width, height);
+        return drawable;
+    }
+
     private final class TimelineRowView extends LinearLayout {
         final TimelinePreviewView preview;
         final TextView titleView;
@@ -2191,14 +2225,23 @@ final class VideoAiPanel extends LinearLayout {
         void bind(TimelineRowData item) {
             currentStart = item.start;
             currentEnd = item.end;
-            titleView.setText(item.title);
+            if (item.isAd) {
+                SpannableStringBuilder title = new SpannableStringBuilder(item.title);
+                title.append(" ");
+                Drawable badge = buildAdBadge();
+                title.setSpan(new ImageSpan(badge, ImageSpan.ALIGN_CENTER),
+                    title.length() - 1, title.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                titleView.setText(title);
+            } else {
+                titleView.setText(item.title);
+            }
             range.setText(fmt(item.start) + " – " + fmt(item.end));
             boolean hasReason = item.reason != null && !item.reason.isEmpty();
             body.setText(hasReason ? item.reason : "");
             setVisible(body, hasReason);
             setClickable(true);
             setFocusable(true);
-            setContentDescription(fmt(item.start) + " " + item.title);
+            setContentDescription(fmt(item.start) + " " + item.title + (item.isAd ? " 广告" : ""));
             setHighlighted(false);
             requestTimelinePreview(this, item);
         }

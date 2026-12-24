@@ -263,6 +263,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 PlaybackSettings.setSearchSwipe(SettingsHomeView.this.context, checked);
             }
         });
+        addToggle("自动跳过广告分段", PlaybackSettings.skipAd(this.context), new SettingsToggle.OnCheckedChangeListener() {
+            @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                PlaybackSettings.setSkipAd(SettingsHomeView.this.context, checked);
+            }
+        });
         addSection("音效");
         final AudioFxController audioFx = AudioFxController.get(this.context);
         final EqCurveView eqCurve = new EqCurveView(this.context);

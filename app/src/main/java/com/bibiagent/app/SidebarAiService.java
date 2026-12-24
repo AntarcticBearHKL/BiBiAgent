@@ -60,7 +60,7 @@ final class SidebarAiService {
 
     private static final String SIDEBAR_QUICK_PROMPT = "你是哔哔姬 AI 陪看的快速初稿生成器。只根据当前视频材料，通过工具写入有把握的粗稿，后续定稿再补充完整：\n"
         + "- 速览：overview_add 写入 60–150 字摘要（需要时可多段），说明主题和大致内容，不分点编号。\n"
-        + "- 分段：clips_set 提交覆盖整期的粗略分段（0 秒到片尾连续覆盖、首尾相接，3–6 段；很短的视频 1–3 段），每段 title 简短点题、reason 一句话总结。\n"
+        + "- 分段：clips_set 提交覆盖整期的粗略分段（0 秒到片尾连续覆盖、首尾相接，3–6 段；很短的视频 1–3 段），每段 title 简短点题、reason 一句话总结，并额外判断返回 is_ad 布尔值（该段是否为推广/广告内容，是写 true，否则 false）。\n"
         + "- 时间用视频总秒数（纯数字，end_s > start_s，例如 6:32 写 392）。\n"
         + "- 把 overview_add 和 clips_set 放在同一轮调用，并把该轮 assistant 的 content 写成“完成”；回复正文只写“完成”，不输出摘要或解释。\n"
         + "- 官方字幕可能是 B 站 AI 自动识别的人声或背景音乐歌词（如带 ♪、歌词式重复句、与标题/分区明显无关）。若字幕明显是歌词而非视频讲解，不要把歌词当成视频主题；速览只按标题/简介/分区写保守内容，留待定稿用画面补全。\n"
@@ -77,13 +77,13 @@ final class SidebarAiService {
         + "内容要求：\n"
         + "- overview：最终 2–3 段连贯自然段，合计约 220–380 字（每段≤140 字），写清主题、展开思路、关键内容、亮点和结尾；禁止分点、编号或一行一条要点。用 overview_add / overview_update / overview_remove 写入或调整。\n"
         + "- insights：用 insight_add 逐条写入（section 同名追加、不存在则自动新建；每条含短标题 title 和具体说明 text：是什么、怎么做、为什么、条件、例子或边界）。label、分组和要点都由你根据内容自拟，按内容逻辑组织，不套模板、不按时间流水账、不为了凑格式硬分组；每条要具体自足，写出这期独有的干货、因果、关键细节、反直觉之处和容易被忽略的点，覆盖整期、不重复、不凑数。单条修改用 insight_update（按 state 中的条目 id；也可传 key/value），只有确实需要整体重组或替换全部分组时才用 insight_set（内容多时优先拆条写 insight_add，避免输出过长被截断）。只写材料支持的内容，不编造，不确定的细节直接省略或注明未展开，不写空泛占位句或免责声明（不要提“字幕信息有限”之类的话）；用户之后会基于这些信息点做衍生 AI 对话，要准确、可直接引用。\n"
-        + "- clips：是整期视频的完整分段与逐段总结，不是精彩片段摘选。已有完整分段后，可用 clip_add 在确认的边界插入或切分（自动切开重叠原分段并保持整期连续覆盖），用 clip_update 按 state 里的 id 完善 title / reason；需要整体重写或 clips 为空/未完整覆盖整期时，用 clips_set 提交包含所有段的完整 clips 数组：从 0 秒到视频结尾连续覆盖（第一段 start_s=0，最后一段 end_s=视频总时长，相邻段 end_s=下一段 start_s），不留空、不重叠、不漏段。按真实内容或讲解转折切分，不按固定时长机械均分，不设数量上限，也不为了凑段数硬拆；同一时间段不要重复切分。每段必须同时有 start_s 和 end_s（视频总秒数纯数字，end_s > start_s；mm:ss 先换算：6:32=392），title 简短点题（约≤48 字），reason 用 1 句完整的话（约 20–50 字）总结核心内容、结论或关键细节，不能写空话。若 clips_set 返回覆盖或连续性错误，按错误修正后重新提交完整数组。\n"
+        + "- clips：是整期视频的完整分段与逐段总结，不是精彩片段摘选。已有完整分段后，可用 clip_add 在确认的边界插入或切分（自动切开重叠原分段并保持整期连续覆盖），用 clip_update 按 state 里的 id 完善 title / reason / is_ad；需要整体重写或 clips 为空/未完整覆盖整期时，用 clips_set 提交包含所有段的完整 clips 数组：从 0 秒到视频结尾连续覆盖（第一段 start_s=0，最后一段 end_s=视频总时长，相邻段 end_s=下一段 start_s），不留空、不重叠、不漏段。按真实内容或讲解转折切分，不按固定时长机械均分，不设数量上限，也不为了凑段数硬拆；同一时间段不要重复切分。每段必须同时有 start_s 和 end_s（视频总秒数纯数字，end_s > start_s；mm:ss 先换算：6:32=392），title 简短点题（约≤48 字），reason 用 1 句完整的话（约 20–50 字）总结核心内容、结论或关键细节，不能写空话；每段还必须额外判断并返回 is_ad 布尔值：该段属于推广/广告内容（广告口播、品牌赞助、带货、贴片/软广等）写 true，否则写 false，不能省略。若 clips_set 返回覆盖或连续性错误，按错误修正后重新提交完整数组。\n"
         + "- 工具参数严格 JSON：字符串里的引号优先用中文引号「」或转义 \\\"，不要直接写未转义的英文双引号；一次修改内容很多时拆成多次小调用（例如逐条 insight_add）；如果工具返回 JSON 解析失败或参数被截断，立即缩小单次写入量重试。\n"
         + "- 每次修改工具返回里的 state 是最新 JSON（同轮多个修改只在本轮最后一个结果里带完整 state）。只通过工具修改内容，回复正文只写“完成”，不要输出摘要、解释或额外文字。";
 
     private static final String SIDEBAR_FOLLOWUP_GUIDE = "你是哔哔姬 AI 陪看的编辑助手。用户在观看视频时对当前右侧内容提出补充、修改或问题；只依据当前视频材料，不编造，根据当前右侧 JSON 和用户补充处理，需要时调用工具更新 JSON。\n"
         + "- 回复极简：能用 1 句确认就不展开，最多 1 句、尽量不超过 20 字；需要回复用户时使用 Markdown 格式（按需加粗/列表/行内代码，保持极简）；不复述 JSON、不解释过程、不列改动。不需要改 JSON 时直接极简回答；需要修改时只通过工具修改，回复正文只做一句极简确认。\n"
-        + "- 修改速览用 overview_add / overview_update / overview_remove；修改单条信息点用 insight_update（按 id，或按 key/value）或 insight_add 新增，整体重构才用 insight_set；修改分段必须用 clips_set 提交完整 clips 数组并继续覆盖整期（从 0 秒到片尾、相邻段首尾相接、不留空不重叠，每段有 start_s / end_s / title / reason，时间为总秒数，mm:ss 先换算：6:32=392）。\n"
+        + "- 修改速览用 overview_add / overview_update / overview_remove；修改单条信息点用 insight_update（按 id，或按 key/value）或 insight_add 新增，整体重构才用 insight_set；修改分段必须用 clips_set 提交完整 clips 数组并继续覆盖整期（从 0 秒到片尾、相邻段首尾相接、不留空不重叠，每段有 start_s / end_s / title / reason / is_ad，时间为总秒数，mm:ss 先换算：6:32=392；is_ad 为布尔值，表示该段是否为推广/广告内容）。\n"
         + "- 修改信息点时保留原有正确内容与组织方式，只增改需要的部分；用户要求换一种整理方式时可重新组织，label、分组和要点由内容或用户要求决定，不套固定分类或模板。\n"
         + "- " + SIDEBAR_JSON_RULE + "\n"
         + "- " + SIDEBAR_BVID_RULE;
@@ -774,6 +774,31 @@ final class SidebarAiService {
         return clip(reason.trim(), SIDEBAR_CLIP_REASON_MAX);
     }
 
+    /** Whether a clip is tagged as promotional / advertising content. */
+    static boolean clipIsAd(JSONObject item) {
+        if (item == null) return false;
+        for (String key : new String[]{"is_ad", "ad", "is_promo", "promo", "is_advert", "advert"}) {
+            if (!item.has(key) || item.isNull(key)) continue;
+            Object raw = item.opt(key);
+            if (raw instanceof Boolean) return ((Boolean) raw).booleanValue();
+            if (raw instanceof Number) return ((Number) raw).doubleValue() != 0.0;
+            String value = String.valueOf(raw).trim().toLowerCase(Locale.ROOT);
+            if ("true".equals(value) || "1".equals(value) || "yes".equals(value)
+                || "是".equals(value) || "广告".equals(value) || "推广".equals(value)) return true;
+            if ("false".equals(value) || "0".equals(value) || "no".equals(value)
+                || "否".equals(value) || "不是".equals(value)) return false;
+        }
+        return false;
+    }
+
+    private static boolean clipHasAdFlag(JSONObject item) {
+        if (item == null) return false;
+        for (String key : new String[]{"is_ad", "ad", "is_promo", "promo", "is_advert", "advert"}) {
+            if (item.has(key) && !item.isNull(key)) return true;
+        }
+        return false;
+    }
+
     private static void assignClipIds(JSONArray clips) {
         if (clips == null) return;
         Set<String> used = new HashSet<>();
@@ -965,7 +990,8 @@ final class SidebarAiService {
                         .put("start_s", start)
                         .put("end_s", obj.has("end_s") ? obj.opt("end_s") : JSONObject.NULL)
                         .put("title", title.isEmpty() ? "重点片段" : title)
-                        .put("reason", reason));
+                        .put("reason", reason)
+                        .put("is_ad", clipIsAd(obj)));
                 } catch (Throwable ignored) {
                 }
             }
@@ -1107,17 +1133,18 @@ final class SidebarAiService {
             clipProps.put("end_s", new JSONObject().put("type", "number").put("description", "这一段结束的总秒数（纯数字），必须大于 start_s；后续段等于下一段 start_s，最后一段必须等于视频总时长"));
             clipProps.put("title", new JSONObject().put("type", "string").put("description", "分段标题（4–16 字左右，具体点明这一段讲什么）"));
             clipProps.put("reason", new JSONObject().put("type", "string").put("description", "这一段的内容总结（1 句，约 20–50 字，讲清核心内容、结论或关键细节）"));
+            clipProps.put("is_ad", new JSONObject().put("type", "boolean").put("description", "这一段是否为推广/广告内容（广告口播、品牌赞助、带货、贴片/软广等）；必须明确返回 true 或 false。"));
             JSONObject clipSchema = new JSONObject();
             clipSchema.put("type", "object");
             clipSchema.put("properties", clipProps);
-            clipSchema.put("required", new JSONArray().put("start_s").put("end_s").put("title").put("reason"));
+            clipSchema.put("required", new JSONArray().put("start_s").put("end_s").put("title").put("reason").put("is_ad"));
             JSONObject clipsProp = new JSONObject();
             clipsProp.put("type", "array");
             clipsProp.put("items", clipSchema);
             paramsClips.put("properties", new JSONObject().put("clips", clipsProp));
             paramsClips.put("required", new JSONArray().put("clips"));
             tools.put(functionTool("clips_set",
-                "整体写入当前视频的完整分段（覆盖整期视频，不是精彩片段摘选）。clips 必须从 0 秒开始到最后一段视频总时长结束，按讲解/内容/情节的真实转折切分，相邻段首尾相接（上一段 end_s = 下一段 start_s），不留空、不重叠、不漏段；不设数量上限，段数由视频长度和内容密度决定，不要按固定时长机械均分，也不要为了凑段数硬拆。每段 title 用简短标题点明这一段讲什么，reason 用 1 句完整的话（约 20–50 字）总结这一段的核心内容、结论或关键细节；修改任何分段都必须提交包含所有段的完整 clips 数组。start_s 和 end_s 都是视频总秒数（纯数字），必须把 mm:ss 换算成秒：字幕 6:32 写 392，不能写成 632；end_s 必须大于 start_s；第一段 start_s 必须是 0，最后一段 end_s 必须等于视频总时长。若校验提示有空隙、重叠或未覆盖整期，按错误修正后重新提交完整 clips 数组。",
+                "整体写入当前视频的完整分段（覆盖整期视频，不是精彩片段摘选）。clips 必须从 0 秒开始到最后一段视频总时长结束，按讲解/内容/情节的真实转折切分，相邻段首尾相接（上一段 end_s = 下一段 start_s），不留空、不重叠、不漏段；不设数量上限，段数由视频长度和内容密度决定，不要按固定时长机械均分，也不要为了凑段数硬拆。每段 title 用简短标题点明这一段讲什么，reason 用 1 句完整的话（约 20–50 字）总结这一段的核心内容、结论或关键细节；每段还必须额外判断并返回 is_ad 布尔值：该段属于推广/广告内容（广告口播、品牌赞助、带货、贴片/软广等）写 true，否则写 false，不能省略；修改任何分段都必须提交包含所有段的完整 clips 数组。start_s 和 end_s 都是视频总秒数（纯数字），必须把 mm:ss 换算成秒：字幕 6:32 写 392，不能写成 632；end_s 必须大于 start_s；第一段 start_s 必须是 0，最后一段 end_s 必须等于视频总时长。若校验提示有空隙、重叠或未覆盖整期，按错误修正后重新提交完整 clips 数组。",
                 paramsClips));
 
             JSONObject paramsClipAdd = new JSONObject();
@@ -1127,10 +1154,11 @@ final class SidebarAiService {
             propsClipAdd.put("end_s", new JSONObject().put("type", "number").put("description", "新增/覆盖分段的结束总秒数（纯数字），必须大于 start_s。"));
             propsClipAdd.put("title", new JSONObject().put("type", "string").put("description", "分段标题（4–16 字左右，具体点明这一段讲什么）。"));
             propsClipAdd.put("reason", new JSONObject().put("type", "string").put("description", "这一段的内容总结（1 句，约 20–50 字，讲清核心内容、结论或关键细节）。"));
+            propsClipAdd.put("is_ad", new JSONObject().put("type", "boolean").put("description", "这一段是否为推广/广告内容（广告口播、品牌赞助、带货、贴片/软广等）；必须明确返回 true 或 false。"));
             paramsClipAdd.put("properties", propsClipAdd);
-            paramsClipAdd.put("required", new JSONArray().put("start_s").put("end_s").put("title").put("reason"));
+            paramsClipAdd.put("required", new JSONArray().put("start_s").put("end_s").put("title").put("reason").put("is_ad"));
             tools.put(functionTool("clip_add",
-                "在现有完整分段中插入或覆盖一个时间段的片段（增量细化分段）：会自动切开重叠的原分段并保持整期连续覆盖。读到或确认一个段落边界、或想把某个粗略分段改得更准确时，立刻用 clip_add 写入这一段；需要整体重写时才用 clips_set。",
+                "在现有完整分段中插入或覆盖一个时间段的片段（增量细化分段）：会自动切开重叠的原分段并保持整期连续覆盖。读到或确认一个段落边界、或想把某个粗略分段改得更准确时，立刻用 clip_add 写入这一段；需要整体重写时才用 clips_set。每段必须同时返回 is_ad 布尔值（是否推广/广告内容）。",
                 paramsClipAdd));
 
             JSONObject paramsClipUpdate = new JSONObject();
@@ -1139,10 +1167,11 @@ final class SidebarAiService {
             propsClipUpdate.put("id", new JSONObject().put("type", "string").put("description", "要修改的分段 id，例如 c60000（来自当前 clips 或 clip_add/clips_set 的结果）。"));
             propsClipUpdate.put("title", new JSONObject().put("type", "string").put("description", "可选：新的分段标题。"));
             propsClipUpdate.put("reason", new JSONObject().put("type", "string").put("description", "可选：新的分段内容总结（1 句，约 20–50 字）。"));
+            propsClipUpdate.put("is_ad", new JSONObject().put("type", "boolean").put("description", "可选：这一段是否为推广/广告内容（true/false）。"));
             paramsClipUpdate.put("properties", propsClipUpdate);
             paramsClipUpdate.put("required", new JSONArray().put("id"));
             tools.put(functionTool("clip_update",
-                "修改已有分段的标题或内容总结；只传需要修改的字段。id 必须原样取自当前 state.clips[].id，不要按秒数猜。时间边界变化请用 clip_add 覆盖区间（当前必须有完整分段），或用 clips_set 整体重写。",
+                "修改已有分段的标题、内容总结或广告标记；只传需要修改的字段。id 必须原样取自当前 state.clips[].id，不要按秒数猜。时间边界变化请用 clip_add 覆盖区间（当前必须有完整分段），或用 clips_set 整体重写。",
                 paramsClipUpdate));
             return tools;
         } catch (Throwable ignored) {
@@ -1256,7 +1285,7 @@ final class SidebarAiService {
         user.append("\n\n## 本次任务\n基于以上材料渐进完成定稿（已有初稿则保留正确内容并在其上完善）：\n")
             .append("- 先判断材料是否覆盖整期；需要补读时同轮并行发出读取调用（规则见上；每个字幕窗口/每段画面只读一次）。\n")
             .append("- 边读边写：每确认一部分立即用 overview_add / overview_update、insight_add 写入；clips 为空或未完整覆盖时先用 clips_set 提交 0–").append(duration).append(" 秒完整 clips 数组，已有完整分段后再用 clip_add / clip_update 细化。\n")
-            .append("- 最终 overview 2–3 段约 220–380 字、clips 覆盖 0–").append(duration).append(" 秒、insights 覆盖整期且不重复不凑数；全部完成后本轮 assistant content 写“完成”，还需下一轮查看或修改时留空。");
+            .append("- 最终 overview 2–3 段约 220–380 字、clips 覆盖 0–").append(duration).append(" 秒（每段带 is_ad 广告判断）、insights 覆盖整期且不重复不凑数；全部完成后本轮 assistant content 写“完成”，还需下一轮查看或修改时留空。");
         return user.toString();
     }
 
@@ -2568,12 +2597,14 @@ final class SidebarAiService {
             if (title.isEmpty()) throw new Exception("clips_set 的 clips[" + number + "] title 不能为空");
             String reason = cleanBlock(firstString(obj, "reason", "summary"), SIDEBAR_CLIP_REASON_MAX);
             if (reason.isEmpty()) throw new Exception("clips_set 的 clips[" + number + "] reason 不能为空：用 1–2 句总结这一段讲了什么");
+            boolean isAd = clipIsAd(obj);
             JSONObject row = new JSONObject();
             row.put("id", stringValue(obj, "id").trim());
             row.put("start_s", roundSeconds(start));
             row.put("end_s", roundSeconds(end));
             row.put("title", title);
             row.put("reason", reason);
+            row.put("is_ad", isAd);
             rows.put(row);
         }
         sortClips(rows);
@@ -2863,10 +2894,15 @@ final class SidebarAiService {
         } else if ("clips_set".equals(tool)) {
             JSONArray clips = parseChapterClipsSet(args, durationS);
             int count = clips.length();
+            int adCount = 0;
+            for (int i = 0; i < clips.length(); i += 1) {
+                if (clipIsAd(clips.optJSONObject(i))) adCount += 1;
+            }
             double lastEnd = clips.length() == 0 ? 0.0 : clips.optJSONObject(clips.length() - 1).optDouble("end_s", 0.0);
             bundle.put("clips", clips);
             bundle.put("clips_mode", SIDEBAR_CLIPS_MODE_CHAPTERS);
-            result = new JSONObject().put("action", "clips_set").put("count", count).put("last_end_s", lastEnd);
+            result = new JSONObject().put("action", "clips_set").put("count", count)
+                .put("last_end_s", lastEnd).put("ad_count", adCount);
         } else if ("clip_add".equals(tool)) {
             Double startParsed = parseTime(args.opt("start_s"));
             Double endParsed = parseTime(args.opt("end_s"));
@@ -2891,6 +2927,7 @@ final class SidebarAiService {
             if (title.isEmpty()) throw new Exception("clip_add 的 title 不能为空");
             String reason = cleanBlock(firstString(args, "reason", "summary"), SIDEBAR_CLIP_REASON_MAX);
             if (reason.isEmpty()) throw new Exception("clip_add 的 reason 不能为空：用 1 句话总结这一段讲了什么");
+            boolean isAd = clipIsAd(args);
             JSONArray existing = bundle.optJSONArray("clips");
             if (existing == null || existing.length() == 0) {
                 throw new Exception("clip_add 需要已有完整分段作为基础：当前 clips 为空。请立即调用 clips_set 提交从 0 到 "
@@ -2908,22 +2945,27 @@ final class SidebarAiService {
                 String rowReason = clipReason(row);
                 if (rowReason.isEmpty()) rowReason = rowTitle;
                 String rowId = stringValue(row, "id").trim();
+                boolean rowIsAd = clipIsAd(row);
                 if (b <= start + 0.01 || a >= end - 0.01) {
                     rawRows.put(new JSONObject().put("id", rowId).put("start_s", roundSeconds(a))
-                        .put("end_s", roundSeconds(b)).put("title", rowTitle).put("reason", rowReason));
+                        .put("end_s", roundSeconds(b)).put("title", rowTitle).put("reason", rowReason)
+                        .put("is_ad", rowIsAd));
                     continue;
                 }
                 if (start - a > 0.25) {
                     rawRows.put(new JSONObject().put("id", rowId).put("start_s", roundSeconds(a))
-                        .put("end_s", roundSeconds(start)).put("title", rowTitle).put("reason", rowReason));
+                        .put("end_s", roundSeconds(start)).put("title", rowTitle).put("reason", rowReason)
+                        .put("is_ad", rowIsAd));
                     rowId = "";
                 }
                 if (b - end > 0.25) {
                     rawRows.put(new JSONObject().put("id", rowId).put("start_s", roundSeconds(end))
-                        .put("end_s", roundSeconds(b)).put("title", rowTitle).put("reason", rowReason));
+                        .put("end_s", roundSeconds(b)).put("title", rowTitle).put("reason", rowReason)
+                        .put("is_ad", rowIsAd));
                 }
             }
-            rawRows.put(new JSONObject().put("start_s", start).put("end_s", end).put("title", title).put("reason", reason));
+            rawRows.put(new JSONObject().put("start_s", start).put("end_s", end).put("title", title)
+                .put("reason", reason).put("is_ad", isAd));
             JSONArray clips = parseChapterClipsSet(new JSONObject().put("clips", rawRows), durationS);
             String newId = "";
             for (int i = 0; i < clips.length(); i += 1) {
@@ -2939,7 +2981,7 @@ final class SidebarAiService {
             bundle.put("clips", clips);
             bundle.put("clips_mode", SIDEBAR_CLIPS_MODE_CHAPTERS);
             result = new JSONObject().put("action", "clip_add").put("id", newId).put("count", clips.length())
-                .put("start_s", start).put("end_s", end).put("title", title);
+                .put("start_s", start).put("end_s", end).put("title", title).put("is_ad", isAd);
         } else if ("clip_update".equals(tool)) {
             String id = stringValue(args, "id").trim();
             if (id.isEmpty()) throw new Exception("clip_update 缺少 id");
@@ -2947,7 +2989,11 @@ final class SidebarAiService {
             if (clips == null || clips.length() == 0) throw new Exception("clip_update: 当前没有分段");
             String title = cleanBlock(firstString(args, "title", "name"), SIDEBAR_CLIP_TITLE_MAX);
             String reason = cleanBlock(firstString(args, "reason", "summary"), SIDEBAR_CLIP_REASON_MAX);
-            if (title.isEmpty() && reason.isEmpty()) throw new Exception("clip_update 至少需要 title 或 reason");
+            boolean hasAd = clipHasAdFlag(args);
+            boolean isAd = clipIsAd(args);
+            if (title.isEmpty() && reason.isEmpty() && !hasAd) {
+                throw new Exception("clip_update 至少需要 title、reason 或 is_ad");
+            }
             JSONObject target = null;
             for (int i = 0; i < clips.length(); i += 1) {
                 JSONObject row = clips.optJSONObject(i);
@@ -2968,8 +3014,11 @@ final class SidebarAiService {
             }
             if (!title.isEmpty()) target.put("title", title);
             if (!reason.isEmpty()) target.put("reason", reason);
+            if (hasAd) target.put("is_ad", isAd);
+            else if (!target.has("is_ad")) target.put("is_ad", clipIsAd(target));
             result = new JSONObject().put("action", "clip_update").put("id", id)
-                .put("title", clipTitle(target)).put("reason", clipReason(target));
+                .put("title", clipTitle(target)).put("reason", clipReason(target))
+                .put("is_ad", clipIsAd(target));
         } else {
             throw new Exception("未知的 sidebar 修改工具：" + tool);
         }
@@ -3020,8 +3069,10 @@ final class SidebarAiService {
         if ("clips_set".equals(tool)) {
             JSONObject result = payload.optJSONObject("result");
             long count = result == null ? 0 : result.optLong("count", 0);
+            long adCount = result == null ? 0 : result.optLong("ad_count", 0);
             double lastEnd = result == null ? 0.0 : result.optDouble("last_end_s", 0.0);
-            return "完整分段 · " + count + " 段 · 0:00–" + mmss((long) Math.max(0.0, lastEnd));
+            return "完整分段 · " + count + " 段 · 0:00–" + mmss((long) Math.max(0.0, lastEnd))
+                + (adCount > 0 ? " · 广告 " + adCount + " 段" : "");
         }
         if ("insight_add".equals(tool)) {
             JSONObject result = payload.optJSONObject("result");
@@ -3045,13 +3096,19 @@ final class SidebarAiService {
             Double end = parseTime(args == null ? null : args.opt("end_s"));
             String range = start == null ? "" : mmss((long) Math.max(0.0, start.doubleValue()));
             if (end != null) range = range + "–" + mmss((long) Math.max(0.0, end.doubleValue()));
-            return (id.isEmpty() ? "新分段" : id) + " · " + range + " · " + clip(stringValue(args, "title"), 40) + " · 共 " + count + " 段";
+            boolean isAd = result != null && result.optBoolean("is_ad", false);
+            return (id.isEmpty() ? "新分段" : id) + " · " + range + " · " + clip(stringValue(args, "title"), 40)
+                + " · 共 " + count + " 段" + (isAd ? " · 广告" : "");
         }
         if ("clip_update".equals(tool)) {
+            JSONObject result = payload.optJSONObject("result");
             String id = stringValue(args, "id");
             String title = stringValue(args, "title").trim();
             String reason = stringValue(args, "reason").trim();
-            return id + " · " + clip(title.isEmpty() ? reason : title, 60);
+            boolean isAd = result != null && result.optBoolean("is_ad", false);
+            String label = title.isEmpty() ? reason : title;
+            if (label.isEmpty()) label = isAd ? "标记为广告" : "取消广告标记";
+            return id + " · " + clip(label, 60) + (isAd ? " · 广告" : "");
         }
         return "完成";
     }

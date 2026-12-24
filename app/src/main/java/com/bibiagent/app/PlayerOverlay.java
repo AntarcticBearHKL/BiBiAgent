@@ -185,6 +185,11 @@ final class PlayerOverlay extends FrameLayout {
     private long lastProgressRenderAtMs;
     private long lastSaveAt;
     private long lastScrubSeekAt;
+    private String lastAdSkipKey = "";
+    private long lastAdSkipAtMs = 0L;
+    private String adSegmentsBvid = "";
+    private long adSegmentsCheckedAtMs = 0L;
+    private final List<long[]> adSegments = new ArrayList<>();
     private long lastTapAt;
     private long layoutChangedAt;
     private int layoutGeneration;
@@ -1014,6 +1019,7 @@ final class PlayerOverlay extends FrameLayout {
                 }
                 PlayerOverlay.this.danmaku.setPlaying(playing, positionMs);
                 PlayerOverlay.this.updatePlayState(playing);
+                PlayerOverlay.this.maybeSkipAdSegment(positionMs, playing);
                 PlayerOverlay.this.updateLoadingState();
                 long now = System.currentTimeMillis();
                 if (PlayerOverlay.this.selectedTab == TAB_EPISODES && PlayerOverlay.this.episodesView != null && now - PlayerOverlay.this.lastEpisodesRefreshAt >= 1000) {
@@ -1395,6 +1401,60 @@ final class PlayerOverlay extends FrameLayout {
             return ms < 0L ? -1.0 : ms / 1000.0;
         } catch (Throwable ignored) {
             return -1.0;
+        }
+    }
+
+    /**
+     * When the "自动跳过广告分段" playback setting is on, jump over any chapter
+     * tagged is_ad=true as soon as playback reaches it.
+     */
+    private void maybeSkipAdSegment(long positionMs, boolean playing) {
+        if (!playing || this.scrubbing || this.closing || this.destroyed) return;
+        if (this.item == null || this.item.bvid == null || this.item.bvid.isEmpty()) return;
+        if (!PlaybackSettings.skipAd(getContext())) return;
+        String bvid = this.item.bvid;
+        long now = System.currentTimeMillis();
+        if (!bvid.equals(this.adSegmentsBvid) || now - this.adSegmentsCheckedAtMs >= 1000L) {
+            this.adSegmentsBvid = bvid;
+            this.adSegmentsCheckedAtMs = now;
+            this.adSegments.clear();
+            AgentEngine eng = this.agentEngine;
+            JSONObject bundle = null;
+            try {
+                if (eng != null && eng.sidebar() != null) bundle = eng.sidebar().cachedBundle(bvid);
+            } catch (Throwable ignored) {
+                bundle = null;
+            }
+            JSONArray clips = bundle == null ? null : bundle.optJSONArray("clips");
+            if (clips != null) {
+                for (int i = 0; i < clips.length(); i += 1) {
+                    JSONObject clip = clips.optJSONObject(i);
+                    if (clip == null || !SidebarAiService.clipIsAd(clip)) continue;
+                    double startS = clip.optDouble("start_s", -1.0);
+                    double endS = clip.optDouble("end_s", -1.0);
+                    if (!(startS >= 0.0) || !(endS > startS + 0.25)) continue;
+                    this.adSegments.add(new long[]{Math.round(startS * 1000.0), Math.round(endS * 1000.0)});
+                }
+            }
+        }
+        for (int i = 0; i < this.adSegments.size(); i += 1) {
+            long[] segment = this.adSegments.get(i);
+            long startMs = segment[0];
+            long endMs = segment[1];
+            if (positionMs < startMs || positionMs >= endMs - 300L) continue;
+            String key = bvid + ":" + startMs;
+            if (key.equals(this.lastAdSkipKey) && now - this.lastAdSkipAtMs < 1500L) return;
+            this.lastAdSkipKey = key;
+            this.lastAdSkipAtMs = now;
+            long target = this.durationMs > 0 ? Math.min(endMs, this.durationMs) : endMs;
+            this.engine.seekTo(target);
+            this.danmaku.seekTo(target);
+            if (this.durationMs > 0) {
+                this.wheel.setProgress(target, this.durationMs);
+                this.grid.setProgress(target, this.durationMs);
+            }
+            this.lastRenderedProgress = -1L;
+            return;
         }
     }
 

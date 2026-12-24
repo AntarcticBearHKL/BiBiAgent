@@ -8,6 +8,7 @@ final class PlaybackSettings {
     static final String KEY_PIP = "playback_pip";
     static final String KEY_MODE_SWIPE = "playback_mode_swipe";
     static final String KEY_SEARCH_SWIPE = "feed_search_swipe";
+    static final String KEY_SKIP_AD = "playback_skip_ad";
 
     private PlaybackSettings() {
     }
@@ -42,5 +43,13 @@ final class PlaybackSettings {
 
     static void setSearchSwipe(Context context, boolean value) {
         NativeTheme.prefs(context).edit().putBoolean(KEY_SEARCH_SWIPE, value).apply();
+    }
+
+    static boolean skipAd(Context context) {
+        return NativeTheme.prefs(context).getBoolean(KEY_SKIP_AD, false);
+    }
+
+    static void setSkipAd(Context context, boolean value) {
+        NativeTheme.prefs(context).edit().putBoolean(KEY_SKIP_AD, value).apply();
     }
 }
