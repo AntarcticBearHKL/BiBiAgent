@@ -204,7 +204,7 @@ final class PlayerFullscreenCoachView extends View {
         drawButtonAt(canvas, width, bottomButtonTop(height), "知道了");
     }
 
-    /** Concise fullscreen phase showing the two-finger circle-to-ask-AI gesture. */
+    /** Fullscreen phase showing the two-finger circle-to-ask-AI gesture directly on the scrim. */
     private void drawArAskPhase(Canvas canvas, int width, int height) {
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(SCRIM_COLOR);
@@ -212,146 +212,34 @@ final class PlayerFullscreenCoachView extends View {
 
         boolean landscape = width > height;
         float buttonTop = bottomButtonTop(height);
+        float cx = width / 2f;
+        float cy = height * 0.40f;
+        float orbit = Math.min(width * 0.20f, height * 0.18f);
+        float angle = animPhase * (float) (Math.PI * 2d);
+        float dx = (float) Math.cos(angle) * orbit;
+        float dy = (float) Math.sin(angle) * orbit;
+        float dotRadius = dp(11f);
+        // Two dots directly on the mask, circling like two fingers drawing a loop.
+        drawSwipeDot(canvas, cx + dx, cy + dy, dotRadius);
+        drawSwipeDot(canvas, cx - dx, cy - dy, dotRadius);
 
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTypeface(NativeTheme.titleTypeface());
         textPaint.setTextSize(sp(15f));
         Paint.FontMetrics titleFm = textPaint.getFontMetrics();
-        float titleBlock = titleFm.descent - titleFm.ascent;
         textPaint.setTypeface(NativeTheme.bodyTypeface());
         textPaint.setTextSize(sp(11.5f));
         Paint.FontMetrics subFm = textPaint.getFontMetrics();
-        float subBlock = subFm.descent - subFm.ascent;
         float titleLineGap = dp(5f);
-
-        float cardW = Math.min(width - dp(landscape ? 90f : 96f), dp(landscape ? 286f : 288f));
-        float cardH = cardW * 0.56f;
-        float textGap = dp(landscape ? 10f : 14f);
-        float textBlock = titleBlock + titleLineGap + subBlock;
-        float groupH = cardH + textGap + textBlock;
-        float areaTop = landscape ? dp(6f) : height * 0.09f;
-        float areaBottom = buttonTop - dp(landscape ? 12f : 26f);
-        float groupTop = areaTop + Math.max(dp(4f), (areaBottom - areaTop - groupH) / 2f);
-
-        float cardLeft = (width - cardW) / 2f;
-        float cardBottom = groupTop + cardH;
-        cardRect.set(cardLeft, groupTop, cardLeft + cardW, cardBottom);
-        float radius = dp(14f);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xFF131A26);
-        canvas.drawRoundRect(cardRect, radius, radius, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, dp(0.8f)));
-        paint.setColor(0x33FFFFFF);
-        canvas.drawRoundRect(cardRect, radius, radius, paint);
-
-        // Minimal video progress line keeps the dark panel readable as a video frame.
-        float barLeft = cardRect.left + dp(14f);
-        float barRight = cardRect.right - dp(14f);
-        float barY = cardRect.bottom - dp(12f);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(dp(2f));
-        paint.setColor(0x26FFFFFF);
-        canvas.drawLine(barLeft, barY, barRight, barY, paint);
-        paint.setColor(NativeTheme.TAB_PINK);
-        canvas.drawLine(barLeft, barY, barLeft + (barRight - barLeft) * 0.42f, barY, paint);
-        paint.setStrokeCap(Paint.Cap.BUTT);
-
-        float cx = cardRect.centerX();
-        float cy = cardRect.centerY() - dp(1f);
-        float rx = cardW * 0.29f;
-        float ry = cardH * 0.31f;
-        ringRect.set(cx - rx, cy - ry, cx + rx, cy + ry);
-        ringPath.reset();
-        ringPath.addOval(ringRect, Path.Direction.CW);
-        ringMeasure.setPath(ringPath, false);
-        float length = ringMeasure.getLength();
-
-        float t = animPhase % 1f;
-        if (t < 0f) t += 1f;
-        float drawT = Math.max(0f, Math.min(1f, t / 0.72f));
-        drawT = drawT * drawT * (3f - 2f * drawT);
-        float fadeIn = Math.min(1f, t / 0.06f);
-        float fadeOut = t <= 0.88f ? 1f : Math.max(0f, (1f - t) / 0.12f);
-        float fade = Math.min(fadeIn, fadeOut);
-        int accent = NativeTheme.TAB_PINK;
-
-        if (drawT > 0.82f) {
-            float appear = Math.min(1f, (drawT - 0.82f) / 0.18f);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(withAlpha(accent, Math.round(0x24 * appear * fade)));
-            canvas.drawOval(ringRect, paint);
-        }
-        if (drawT > 0.002f) {
-            ringPartialPath.reset();
-            ringMeasure.getSegment(0f, length * drawT, ringPartialPath, true);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(dp(7.5f));
-            paint.setColor(withAlpha(accent, Math.round(0x30 * fade)));
-            canvas.drawPath(ringPartialPath, paint);
-            paint.setStrokeWidth(dp(5f));
-            paint.setColor(withAlpha(0xFFFFFFFF, Math.round(0xE6 * fade)));
-            canvas.drawPath(ringPartialPath, paint);
-            paint.setStrokeWidth(dp(2.6f));
-            paint.setColor(withAlpha(accent, Math.round(0xFF * fade)));
-            canvas.drawPath(ringPartialPath, paint);
-            paint.setStrokeCap(Paint.Cap.BUTT);
-        }
-
-        if (drawT >= 0.82f) {
-            float appear = Math.min(1f, (drawT - 0.82f) / 0.18f) * fade;
-            if (appear > 0.01f) {
-                String chip = "问 AI";
-                textPaint.setTypeface(NativeTheme.titleTypeface());
-                textPaint.setTextSize(sp(11.5f));
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                float chipW = textPaint.measureText(chip) + dp(22f);
-                float chipH = dp(26f);
-                float chipLeft = cx - chipW / 2f;
-                float chipTop = cy - chipH / 2f;
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(withAlpha(accent, Math.round(0xFF * appear)));
-                canvas.drawRoundRect(chipLeft, chipTop, chipLeft + chipW, chipTop + chipH,
-                    chipH / 2f, chipH / 2f, paint);
-                Paint.FontMetrics cfm = textPaint.getFontMetrics();
-                textPaint.setColor(withAlpha(0xFFFFFFFF, Math.round(0xFF * appear)));
-                float chipBaseline = chipTop + chipH / 2f - (cfm.ascent + cfm.descent) / 2f;
-                canvas.drawText(chip, cx, chipBaseline, textPaint);
-            }
-        }
-
-        float dist = Math.max(0f, Math.min(length, length * drawT));
-        if (ringMeasure.getPosTan(dist, ringPos, ringTan)) {
-            float tx = ringTan[0];
-            float ty = ringTan[1];
-            float tanLen = (float) Math.sqrt(tx * tx + ty * ty);
-            if (tanLen > 0.0001f) {
-                tx /= tanLen;
-                ty /= tanLen;
-            } else {
-                tx = 1f;
-                ty = 0f;
-            }
-            float nx = -ty;
-            float ny = tx;
-            float halfGap = dp(7.5f);
-            drawDemoFinger(canvas, ringPos[0] + nx * halfGap, ringPos[1] + ny * halfGap, fade, accent);
-            drawDemoFinger(canvas, ringPos[0] - nx * halfGap, ringPos[1] - ny * halfGap, fade, accent);
-        }
-
-        float textTop = cardBottom + textGap;
-        textPaint.setTextAlign(Paint.Align.CENTER);
+        float textTop = cy + orbit + dp(landscape ? 26f : 40f);
         textPaint.setTypeface(NativeTheme.titleTypeface());
         textPaint.setTextSize(sp(15f));
-        textPaint.setColor(withAlpha(0xF2FFFFFF, 0xFF));
+        textPaint.setColor(0xF2FFFFFF);
         float titleBaseline = textTop - titleFm.ascent;
         canvas.drawText("双指画圈 · 直接问 AI", width / 2f, titleBaseline, textPaint);
         textPaint.setTypeface(NativeTheme.bodyTypeface());
         textPaint.setTextSize(sp(11.5f));
-        textPaint.setColor(withAlpha(0xC8E5E7EB, 0xFF));
+        textPaint.setColor(0xC8E5E7EB);
         float subBaseline = titleBaseline + titleFm.descent + titleLineGap - subFm.ascent;
         canvas.drawText("圈选画面内容，松手即可提问", width / 2f, subBaseline, textPaint);
 
