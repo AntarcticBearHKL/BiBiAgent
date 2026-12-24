@@ -187,6 +187,7 @@ final class PlayerOverlay extends FrameLayout {
     private long lastScrubSeekAt;
     private String lastAdSkipKey = "";
     private long lastAdSkipAtMs = 0L;
+    private boolean restoreDrawerOnClose;
     private String adSegmentsBvid = "";
     private long adSegmentsCheckedAtMs = 0L;
     private final List<long[]> adSegments = new ArrayList<>();
@@ -5388,6 +5389,11 @@ final class PlayerOverlay extends FrameLayout {
         return this.fastClose;
     }
 
+    /** Opened from the conversation drawer: skip the dismiss animation so the home feed never flashes. */
+    void setRestoreDrawerOnClose(boolean value) {
+        this.restoreDrawerOnClose = value;
+    }
+
     boolean handleSystemBack() {
         if (this.chatDrawer != null && this.chatDrawer.isExpanded()) {
             this.chatDrawer.closeDrawer();
@@ -5427,6 +5433,15 @@ final class PlayerOverlay extends FrameLayout {
         this.arCaptureToken++;
         if (this.chatDrawer != null) this.chatDrawer.clearArAskSession();
         saveProgress();
+        if (this.restoreDrawerOnClose) {
+            // Returning to the chat drawer: remove the player and restore the
+            // drawer in the same frame instead of animating away to the feed.
+            Log.i("BiBiAgentBack", "fast close to drawer");
+            this.fastClose = true;
+            this.engine.stop();
+            this.onClose.run();
+            return;
+        }
         if (this.dismissFromPull) {
             this.engine.stop();
             animateDismiss();

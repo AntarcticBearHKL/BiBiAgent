@@ -1293,6 +1293,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                     this.f$0.lambda$openPlayer$13((VideoItem) obj);
                 }
             });
+            view.setRestoreDrawerOnClose(this.pendingDrawerRestore != null);
             this.overlay = view;
             this.playerOpening = false;
             updateTabBarStyle();
