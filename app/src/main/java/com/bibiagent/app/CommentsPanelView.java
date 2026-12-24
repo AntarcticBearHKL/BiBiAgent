@@ -293,6 +293,8 @@ final class CommentsPanelView extends FrameLayout {
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(-1, -2);
         statusParams.gravity = 17;
         addView(this.status, statusParams);
+        // Center inside the comment body below the fixed 56dp header.
+        this.status.setTranslationY(NativeTheme.dp(context, 28.0f));
         this.list = new RecyclerView(context);
         this.list.setLayoutManager(new LinearLayoutManager(context));
         this.list.setBackgroundColor(0);
@@ -589,8 +591,8 @@ final class CommentsPanelView extends FrameLayout {
         this.page++;
         this.hasMore = value.optBoolean("hasMore", rows.size() >= 20);
         if (this.adapter.getItemCount() == 0) {
-            this.status.setText("");
-            this.status.setVisibility(8);
+            this.status.setText("无评论");
+            this.status.setVisibility(0);
         } else {
             this.status.setVisibility(8);
         }
