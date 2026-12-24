@@ -78,6 +78,7 @@ final class PlayerOverlay extends FrameLayout {
     private static final int TUTORIAL_MODE_HALF = 0;
     private static final int TUTORIAL_MODE_FULL = 1;
     private static final int TUTORIAL_MODE_LANDSCAPE = 2;
+    private static final float TUTORIAL_LAYER_ELEVATION_DP = 80.0f;
     private static final boolean SHOW_DANMAKU_LOG = false;
     private static final int TAB_COMMENTS = 1;
     private static final int TAB_DETAIL = 0;
@@ -1172,6 +1173,7 @@ final class PlayerOverlay extends FrameLayout {
                 }
                 if (PlayerOverlay.this.chatDrawer != null) {
                     PlayerOverlay.this.chatDrawer.bringToFront();
+                    PlayerOverlay.this.bringActiveTutorialToFront();
                 }
             }
 
@@ -1431,11 +1433,15 @@ final class PlayerOverlay extends FrameLayout {
     }
 
     private void showArHint() {
-        if (this.arHint == null || this.controlsVisible) return;
+        if (this.arHint == null || this.controlsVisible
+            || this.activeCoach != null || this.activeGuide != null) {
+            return;
+        }
         this.arHintShown = true;
         this.arHint.setVisibility(0);
         this.arHint.bringToFront();
         if (this.chatDrawer != null) this.chatDrawer.bringToFront();
+        bringActiveTutorialToFront();
         this.main.removeCallbacks(this.arHintHideRunnable);
         this.main.postDelayed(this.arHintHideRunnable, 3600L);
     }
@@ -1474,6 +1480,7 @@ final class PlayerOverlay extends FrameLayout {
             this.arOverlay.addPoint(x, y);
             this.arOverlay.bringToFront();
             if (this.chatDrawer != null) this.chatDrawer.bringToFront();
+            bringActiveTutorialToFront();
         }
     }
 
@@ -1523,6 +1530,7 @@ final class PlayerOverlay extends FrameLayout {
         if (this.chatDrawer != null) {
             this.chatDrawer.showAsk(bvid, title, seconds);
             this.chatDrawer.bringToFront();
+            bringActiveTutorialToFront();
         }
         try {
             this.arPool.execute(new Runnable() {
@@ -2380,6 +2388,30 @@ final class PlayerOverlay extends FrameLayout {
             this.activeGuide = null;
             removeView(guide);
         }
+        updateTutorialLayerPriority();
+    }
+
+    /**
+     * Player onboarding must sit above the shared bottom drawer peek. The drawer
+     * is a sibling of this overlay in the activity root, so raising the whole
+     * player overlay while a tutorial is attached keeps every tutorial page on
+     * the topmost visual and touch layer.
+     */
+    private void updateTutorialLayerPriority() {
+        boolean active = this.activeCoach != null || this.activeGuide != null;
+        float target = active ? NativeTheme.dp(getContext(), TUTORIAL_LAYER_ELEVATION_DP) : 0f;
+        if (Math.abs(getElevation() - target) > 0.01f) {
+            setElevation(target);
+        }
+        if (active) bringActiveTutorialToFront();
+    }
+
+    private void bringActiveTutorialToFront() {
+        if (this.activeCoach != null) {
+            this.activeCoach.bringToFront();
+        } else if (this.activeGuide != null) {
+            this.activeGuide.bringToFront();
+        }
     }
 
     /**
@@ -2416,8 +2448,10 @@ final class PlayerOverlay extends FrameLayout {
             detachActiveTutorialView();
         }
         if (this.activeCoach != null || this.activeGuide != null) {
+            updateTutorialLayerPriority();
             return;
         }
+        updateTutorialLayerPriority();
         SharedPreferences prefs = NativeTheme.prefs(getContext());
         if (mode == TUTORIAL_MODE_HALF) {
             if (!prefs.getBoolean(PREF_GUIDE_EDGE, false)) {
@@ -2479,12 +2513,14 @@ final class PlayerOverlay extends FrameLayout {
         addView(coach, new FrameLayout.LayoutParams(-1, -1));
         coach.setElevation(NativeTheme.dp(getContext(), 60.0f));
         bringChildToFront(coach);
+        updateTutorialLayerPriority();
     }
 
     private void handleCoachDismissed(PlayerFullscreenCoachView coach) {
         if (coach == null || this.activeCoach != coach) return;
         this.activeCoach = null;
         removeView(coach);
+        updateTutorialLayerPriority();
         SharedPreferences prefs = NativeTheme.prefs(getContext());
         if (coach.getPhase() == PlayerFullscreenCoachView.PHASE_GENERAL) {
             prefs.edit().putBoolean(PREF_GUIDE_FULLSCREEN, true).apply();
@@ -2509,12 +2545,14 @@ final class PlayerOverlay extends FrameLayout {
         addView(guide, new FrameLayout.LayoutParams(-1, -1));
         guide.setElevation(NativeTheme.dp(getContext(), 60.0f));
         bringChildToFront(guide);
+        updateTutorialLayerPriority();
     }
 
     private void handleGuideDismissed(PlayerVisualGuideView view) {
         if (view == null || this.activeGuide != view) return;
         this.activeGuide = null;
         removeView(view);
+        updateTutorialLayerPriority();
         SharedPreferences prefs = NativeTheme.prefs(getContext());
         if (view.getGuideType() == PlayerVisualGuideView.TYPE_FULLSCREEN) {
             prefs.edit().putBoolean(PREF_GUIDE_FULLSCREEN, true).apply();
@@ -2545,6 +2583,7 @@ final class PlayerOverlay extends FrameLayout {
                 NativeTheme.prefs(getContext()).edit().putBoolean(key, true).apply();
             }
         }
+        updateTutorialLayerPriority();
         clearTutorialPause();
     }
 

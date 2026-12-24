@@ -2484,7 +2484,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
                 if (this.tabBar != null) {
                     steps.add(new PageTourView.Step(
                         "上滑展示更多页面",
-                        "",
+                        "上滑展示更多功能",
                         this.tabBar.peekAnchor()));
                 }
                 break;

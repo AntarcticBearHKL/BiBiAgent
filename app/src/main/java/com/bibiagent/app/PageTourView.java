@@ -224,9 +224,16 @@ final class PageTourView extends FrameLayout {
             bubbleTitle.setGravity(Gravity.CENTER);
             bubble.addView(bubbleTitle, new LinearLayout.LayoutParams(-1, -2));
 
+            bubbleDetail = label("", 13.5f, NativeTheme.secondary(context), false);
+            bubbleDetail.setGravity(Gravity.CENTER);
+            bubbleDetail.setLineSpacing(dp(2f), 1.2f);
+            LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-1, -2);
+            detailParams.topMargin = dp(6);
+            bubble.addView(bubbleDetail, detailParams);
+
             swipeHint = new SwipeHintView(context);
             LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(38));
-            hp.topMargin = dp(4);
+            hp.topMargin = dp(6);
             bubble.addView(swipeHint, hp);
         } else {
             LinearLayout top = new LinearLayout(context);
@@ -295,10 +302,11 @@ final class PageTourView extends FrameLayout {
     private void bindBubble(int index) {
         Step step = steps.get(index);
         bubbleTitle.setText(step.title);
+        bubbleDetail.setText(step.detail);
+        bubbleDetail.setVisibility(step.detail.isEmpty() ? GONE : VISIBLE);
         if (gestureMode) {
             return;
         }
-        bubbleDetail.setText(step.detail);
         bubbleKicker.setText("新手指引 · " + pageTitle);
         bubbleCounter.setText((index + 1) + " / " + steps.size());
         if (bubblePrimary != null) {

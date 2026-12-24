@@ -575,6 +575,6 @@ final class GlassTabBarView extends ChatDrawerOverlay {
     }
 
     View peekAnchor() {
-        return getPeekAnchor();
+        return getDrawerAnchor();
     }
 }

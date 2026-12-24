@@ -896,8 +896,9 @@ class ChatDrawerOverlay extends FrameLayout {
         updatePeekVisibility(animate);
     }
 
-    View getPeekAnchor() {
-        return peekView != null ? peekView : sheet;
+    /** Whole bottom drawer surface (grip + peek + nav inset), used by page tours. */
+    View getDrawerAnchor() {
+        return sheet;
     }
 
     View currentPeekView() {
