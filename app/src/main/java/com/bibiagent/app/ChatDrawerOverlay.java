@@ -5296,16 +5296,16 @@ class ChatDrawerOverlay extends FrameLayout {
             }
         }
         TextView bubble = new TextView(context);
-        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
-        bubble.setLineSpacing(dp(2f), 1.35f);
+        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        bubble.setLineSpacing(dp(3f), 1.38f);
         bubble.setTextColor(isDark() ? 0xFFFFD1DE : 0xFF5A2434);
         GradientDrawable bg = new GradientDrawable();
         int fill = isDark() ? 0x33FB7299 : 0xFFFFECF1;
         bg.setColor(fill);
-        float r = dp(16);
-        bg.setCornerRadii(new float[]{r, r, r, r, dp(4), dp(4), r, r});
+        float r = dp(10);
+        bg.setCornerRadii(new float[]{r, r, r, r, dp(3), dp(3), r, r});
         bubble.setBackground(bg);
-        bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
+        bubble.setPadding(dp(15), dp(11), dp(15), dp(11));
         String text = !isEmpty(step.thinking) ? step.thinking : step.detail;
         bubble.setText(formatInline(text));
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, -2);
