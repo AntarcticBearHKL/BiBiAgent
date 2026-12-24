@@ -2732,7 +2732,7 @@ final class FishView extends FrameLayout {
     }
 
     private String waitingText(String note) {
-        return "思考与工具调用 · " + (note == null || note.isEmpty() ? "正在思考…" : note);
+        return LiveAction.status(null, note);
     }
 
     private TextView buildWaitingFooter(String note) {
@@ -3127,7 +3127,8 @@ final class FishView extends FrameLayout {
         header.addView(meta, metaParams);
         if (running) {
             TextView live = new TextView(context);
-            live.setText("进行中");
+            String action = LiveAction.current(item.steps);
+            live.setText(action.isEmpty() ? "进行中" : "正在" + action + "…");
             live.setTextColor(accentText());
             live.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             live.setTypeface(NativeTheme.titleTypeface());

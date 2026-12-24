@@ -343,22 +343,26 @@ final class VideoAiPanel extends LinearLayout {
     private final ScrollView overviewScroll;
     private final LinearLayout overviewContent;
     private final LinearLayout overviewItems;
+    private final TextView overviewPendingStatus;
     private final VideoAiSkeletonView overviewSkeleton;
     private final EmptyState overviewEmpty;
     private final ScrollView advancedScroll;
     private final LinearLayout advancedContent;
     private final LinearLayout advancedItems;
+    private final TextView advancedPendingStatus;
     private final VideoAiSkeletonView advancedSkeleton;
     private final EmptyState advancedEmpty;
     private final ScrollView timelineScroll;
     private final LinearLayout timelineContent;
     private final LinearLayout timelineItems;
+    private final TextView timelinePendingStatus;
     private final VideoAiSkeletonView timelineSkeleton;
     private final EmptyState timelineEmpty;
     private final LinearLayout askTab;
     private final ScrollView askScroll;
     private final LinearLayout askContent;
     private final LinearLayout askItems;
+    private final TextView askPendingStatus;
     private final VideoAiSkeletonView askPendingSkeleton;
     private final EmptyState askEmpty;
     private final LinearLayout askAttachment;
@@ -378,6 +382,7 @@ final class VideoAiPanel extends LinearLayout {
     private final ScrollView conversationScroll;
     private final LinearLayout conversationContent;
     private final LinearLayout conversationItems;
+    private final TextView conversationPendingStatus;
     private final VideoAiSkeletonView conversationSkeleton;
     private final EmptyState conversationEmpty;
 
@@ -580,6 +585,11 @@ final class VideoAiPanel extends LinearLayout {
         this.overviewItems = new LinearLayout(context);
         this.overviewItems.setOrientation(VERTICAL);
         this.overviewContent.addView(this.overviewItems, new LinearLayout.LayoutParams(-1, -2));
+        this.overviewPendingStatus = buildLiveStatus();
+        LinearLayout.LayoutParams overviewStatusLp = new LinearLayout.LayoutParams(-1, -2);
+        overviewStatusLp.topMargin = dp(2);
+        overviewStatusLp.bottomMargin = dp(6);
+        this.overviewContent.addView(this.overviewPendingStatus, overviewStatusLp);
         this.overviewSkeleton = new VideoAiSkeletonView(context);
         this.overviewSkeleton.setMode(VideoAiSkeletonView.MODE_OVERVIEW);
         this.overviewSkeleton.setVisibility(GONE);
@@ -608,6 +618,11 @@ final class VideoAiPanel extends LinearLayout {
         this.advancedItems = new LinearLayout(context);
         this.advancedItems.setOrientation(VERTICAL);
         this.advancedContent.addView(this.advancedItems, new LinearLayout.LayoutParams(-1, -2));
+        this.advancedPendingStatus = buildLiveStatus();
+        LinearLayout.LayoutParams advancedStatusLp = new LinearLayout.LayoutParams(-1, -2);
+        advancedStatusLp.topMargin = dp(2);
+        advancedStatusLp.bottomMargin = dp(6);
+        this.advancedContent.addView(this.advancedPendingStatus, advancedStatusLp);
         this.advancedSkeleton = new VideoAiSkeletonView(context);
         this.advancedSkeleton.setMode(VideoAiSkeletonView.MODE_ANALYSIS);
         this.advancedSkeleton.setVisibility(GONE);
@@ -636,6 +651,11 @@ final class VideoAiPanel extends LinearLayout {
         this.timelineItems = new LinearLayout(context);
         this.timelineItems.setOrientation(VERTICAL);
         this.timelineContent.addView(this.timelineItems, new LinearLayout.LayoutParams(-1, -2));
+        this.timelinePendingStatus = buildLiveStatus();
+        LinearLayout.LayoutParams timelineStatusLp = new LinearLayout.LayoutParams(-1, -2);
+        timelineStatusLp.topMargin = dp(2);
+        timelineStatusLp.bottomMargin = dp(6);
+        this.timelineContent.addView(this.timelinePendingStatus, timelineStatusLp);
         this.timelineSkeleton = new VideoAiSkeletonView(context);
         this.timelineSkeleton.setMode(VideoAiSkeletonView.MODE_TIMELINE);
         this.timelineSkeleton.setVisibility(GONE);
@@ -671,6 +691,11 @@ final class VideoAiPanel extends LinearLayout {
         this.askItems = new LinearLayout(context);
         this.askItems.setOrientation(VERTICAL);
         this.askContent.addView(this.askItems, new LinearLayout.LayoutParams(-1, -2));
+        this.askPendingStatus = buildLiveStatus();
+        LinearLayout.LayoutParams pendingStatusLp = new LinearLayout.LayoutParams(-1, -2);
+        pendingStatusLp.topMargin = dp(2);
+        pendingStatusLp.bottomMargin = dp(6);
+        this.askContent.addView(this.askPendingStatus, pendingStatusLp);
         this.askPendingSkeleton = new VideoAiSkeletonView(context);
         this.askPendingSkeleton.setMode(VideoAiSkeletonView.MODE_ASK);
         this.askPendingSkeleton.setVisibility(GONE);
@@ -822,6 +847,11 @@ final class VideoAiPanel extends LinearLayout {
         this.conversationItems = new LinearLayout(context);
         this.conversationItems.setOrientation(VERTICAL);
         this.conversationContent.addView(this.conversationItems, new LinearLayout.LayoutParams(-1, -2));
+        this.conversationPendingStatus = buildLiveStatus();
+        LinearLayout.LayoutParams convStatusLp = new LinearLayout.LayoutParams(-1, -2);
+        convStatusLp.topMargin = dp(2);
+        convStatusLp.bottomMargin = dp(6);
+        this.conversationContent.addView(this.conversationPendingStatus, convStatusLp);
         this.conversationSkeleton = new VideoAiSkeletonView(context);
         this.conversationSkeleton.setMode(VideoAiSkeletonView.MODE_ANALYSIS);
         this.conversationSkeleton.setVisibility(GONE);
@@ -1699,6 +1729,8 @@ final class VideoAiPanel extends LinearLayout {
         boolean busy = starting || loading || (snap != null && (snap.quickActive || snap.analysisActive));
         overviewSkeleton.setMode(empty ? VideoAiSkeletonView.MODE_OVERVIEW : VideoAiSkeletonView.MODE_LITE);
         setVisible(overviewSkeleton, busy);
+        setVisible(overviewPendingStatus, busy);
+        if (busy) overviewPendingStatus.setText(liveStatusText("正在分析视频"));
         setVisible(overviewEmpty.root, empty && !busy);
     }
 
@@ -1827,6 +1859,8 @@ final class VideoAiPanel extends LinearLayout {
         boolean busy = starting || loading || (snap != null && snap.analysisActive);
         advancedSkeleton.setMode(empty ? VideoAiSkeletonView.MODE_ANALYSIS : VideoAiSkeletonView.MODE_LITE);
         setVisible(advancedSkeleton, busy);
+        setVisible(advancedPendingStatus, busy);
+        if (busy) advancedPendingStatus.setText(liveStatusText("正在分析视频"));
         setVisible(advancedEmpty.root, empty && !busy);
     }
 
@@ -1975,6 +2009,8 @@ final class VideoAiPanel extends LinearLayout {
         boolean empty = rows.isEmpty();
         boolean busy = busyNow();
         setVisible(timelineSkeleton, empty && busy);
+        setVisible(timelinePendingStatus, empty && busy);
+        if (empty && busy) timelinePendingStatus.setText(liveStatusText("正在分析视频"));
         setVisible(timelineEmpty.root, empty && !busy);
         updateTimelineHighlight();
     }
@@ -2167,6 +2203,23 @@ final class VideoAiPanel extends LinearLayout {
 
     // ---------------------------------------------------------------- tab 3: 提问
 
+    private TextView buildLiveStatus() {
+        TextView view = new TextView(context);
+        view.setTextColor(accent());
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        view.setTypeface(NativeTheme.titleTypeface());
+        view.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        view.setSingleLine(true);
+        view.setEllipsize(TextUtils.TruncateAt.END);
+        view.setPadding(dp(2), dp(2), dp(2), 0);
+        view.setVisibility(GONE);
+        return view;
+    }
+
+    private String liveStatusText(String fallback) {
+        return LiveAction.status(snap == null || snap.chat == null ? null : snap.chat.steps, fallback);
+    }
+
     private boolean isAskEntry(AgentModels.Step s) {
         if (s == null || s.kind == null) return false;
         String id = s.id == null ? "" : s.id;
@@ -2203,6 +2256,11 @@ final class VideoAiPanel extends LinearLayout {
         askPendingVisible = pending;
         updateAskEmptyContent();
         setVisible(askPendingSkeleton, pending);
+        setVisible(askPendingStatus, pending);
+        if (pending) {
+            askPendingStatus.setText(LiveAction.status(
+                snap == null || snap.chat == null ? null : snap.chat.steps, null));
+        }
         setVisible(askEmpty.root, rows.isEmpty() && !pending);
         updateAskComposer();
         if (wasAtBottom && (newRows || pendingChanged || (changed && pending))) {
@@ -2692,6 +2750,12 @@ final class VideoAiPanel extends LinearLayout {
             conversationSkeleton.setMode(empty ? VideoAiSkeletonView.MODE_ANALYSIS : VideoAiSkeletonView.MODE_LITE);
         }
         setVisible(conversationSkeleton, showSkeleton);
+        setVisible(conversationPendingStatus, showSkeleton);
+        if (showSkeleton) {
+            String fallback = !askTab && snap != null && snap.analyzing ? "正在分析视频" : null;
+            conversationPendingStatus.setText(LiveAction.status(
+                snap == null || snap.chat == null ? null : snap.chat.steps, fallback));
+        }
         setVisible(conversationEmpty.root, empty && !running);
     }
 

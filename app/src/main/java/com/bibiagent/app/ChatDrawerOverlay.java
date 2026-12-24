@@ -5065,7 +5065,7 @@ class ChatDrawerOverlay extends FrameLayout {
         if (totalMs > 0) metaText.append(AgentModels.formatMs(totalMs));
         if (running) {
             if (metaText.length() > 0) metaText.append(" · ");
-            metaText.append("进行中");
+            metaText.append(LiveAction.status(item.steps, null));
         } else if (failed) {
             if (metaText.length() > 0) metaText.append(" · ");
             metaText.append("有失败");
