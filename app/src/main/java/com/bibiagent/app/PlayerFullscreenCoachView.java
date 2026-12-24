@@ -69,7 +69,7 @@ final class PlayerFullscreenCoachView extends View {
         setFocusable(true);
         if (this.phase == PHASE_LANDSCAPE_SWIPE || this.phase == PHASE_AR_ASK) {
             this.animator = ValueAnimator.ofFloat(0f, 1f);
-            this.animator.setDuration(this.phase == PHASE_AR_ASK ? 2400L : 1800L);
+            this.animator.setDuration(this.phase == PHASE_AR_ASK ? 4200L : 1800L);
             this.animator.setRepeatCount(ValueAnimator.INFINITE);
             this.animator.setInterpolator(new LinearInterpolator());
             this.animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
@@ -204,7 +204,12 @@ final class PlayerFullscreenCoachView extends View {
         drawButtonAt(canvas, width, bottomButtonTop(height), "知道了");
     }
 
-    /** Fullscreen phase showing the two-finger circle-to-ask-AI gesture directly on the scrim. */
+    /**
+     * Fullscreen phase teaching the real two-finger ask gesture directly on the
+     * scrim: both fingers stay side by side, the midpoint between them is the
+     * brush (and carries the pink pen dot), dragging traces a closed loop, and
+     * releasing auto-captures the frame with that stroke drawn on it for AI.
+     */
     private void drawArAskPhase(Canvas canvas, int width, int height) {
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(SCRIM_COLOR);
@@ -213,16 +218,101 @@ final class PlayerFullscreenCoachView extends View {
         boolean landscape = width > height;
         float buttonTop = bottomButtonTop(height);
         float cx = width / 2f;
-        float cy = height * 0.40f;
-        float orbit = Math.min(width * 0.20f, height * 0.18f);
-        float angle = animPhase * (float) (Math.PI * 2d);
-        float dx = (float) Math.cos(angle) * orbit;
-        float dy = (float) Math.sin(angle) * orbit;
-        float dotRadius = dp(11f);
-        // Two dots directly on the mask, circling like two fingers drawing a loop.
-        drawSwipeDot(canvas, cx + dx, cy + dy, dotRadius);
-        drawSwipeDot(canvas, cx - dx, cy - dy, dotRadius);
+        float rx = Math.min(width * (landscape ? 0.11f : 0.25f), dp(landscape ? 92f : 100f));
+        float ry = Math.min(rx * 0.74f, height * (landscape ? 0.125f : 0.105f));
+        float cy = height * (landscape ? 0.285f : 0.40f);
 
+        // Hand-drawn closed loop that the brush midpoint follows.
+        ringPath.reset();
+        ringPath.moveTo(cx, cy - ry);
+        ringPath.cubicTo(cx + rx * 0.62f, cy - ry * 1.04f, cx + rx * 1.04f, cy - ry * 0.42f, cx + rx * 0.98f, cy + ry * 0.08f);
+        ringPath.cubicTo(cx + rx * 0.92f, cy + ry * 0.66f, cx + rx * 0.42f, cy + ry * 1.04f, cx - rx * 0.08f, cy + ry * 0.98f);
+        ringPath.cubicTo(cx - rx * 0.62f, cy + ry * 0.94f, cx - rx * 1.04f, cy + ry * 0.46f, cx - rx * 0.98f, cy - ry * 0.12f);
+        ringPath.cubicTo(cx - rx * 0.92f, cy - ry * 0.68f, cx - rx * 0.40f, cy - ry * 0.98f, cx, cy - ry);
+        ringPath.close();
+        ringMeasure.setPath(ringPath, false);
+        float loopLength = Math.max(1f, ringMeasure.getLength());
+
+        // Whole demo scene fades in/out so the infinite loop restarts cleanly.
+        float sceneAlpha;
+        if (animPhase < 0.06f) sceneAlpha = clamp01(animPhase / 0.06f);
+        else if (animPhase > 0.94f) sceneAlpha = clamp01((1f - animPhase) / 0.06f);
+        else sceneAlpha = 1f;
+
+        float drawT = clamp01((animPhase - 0.08f) / 0.52f);
+        float drawP = smooth01(drawT);
+        boolean loopClosed = drawT >= 0.999f;
+        float closeT = clamp01((animPhase - 0.60f) / 0.12f);
+
+        float drawnLength = loopLength * drawP;
+        ringPartialPath.reset();
+        if (drawnLength > 0.5f) {
+            ringMeasure.getSegment(0f, Math.min(loopLength, drawnLength), ringPartialPath, true);
+        }
+        float brushX = cx;
+        float brushY = cy - ry;
+        if (drawP > 0.001f) {
+            ringMeasure.getPosTan(Math.min(loopLength, drawnLength), ringPos, ringTan);
+            brushX = ringPos[0];
+            brushY = ringPos[1];
+        }
+
+        // 1. Soft selection fill once the loop closes, then the halo + pink stroke.
+        if (loopClosed) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(tint(NativeTheme.TAB_PINK, 0.13f * closeT * sceneAlpha));
+            canvas.drawPath(ringPath, paint);
+        }
+        if (drawnLength > 0.5f) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(dp(5.2f));
+            paint.setColor(tint(0xFFFFFF, 0.93f * sceneAlpha));
+            canvas.drawPath(ringPartialPath, paint);
+            paint.setStrokeWidth(dp(2.4f));
+            paint.setColor(tint(NativeTheme.TAB_PINK, sceneAlpha));
+            canvas.drawPath(ringPartialPath, paint);
+            paint.setStrokeCap(Paint.Cap.BUTT);
+        }
+        // Auto-close pulse at the loop's starting point.
+        if (closeT > 0f && closeT < 1f && sceneAlpha > 0.01f) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2f));
+            paint.setColor(tint(0xFFFFFF, (1f - closeT) * 0.55f * sceneAlpha));
+            canvas.drawCircle(cx, cy - ry, dp(8f) + dp(26f) * closeT, paint);
+        }
+
+        // 2. Two fingers side by side + the midpoint brush dot.
+        float gap = dp(landscape ? 52f : 60f);
+        float fingerR = dp(landscape ? 9.5f : 10.5f);
+        float brushR = dp(landscape ? 6.5f : 7.2f);
+        float leftFx = brushX - gap / 2f;
+        float rightFx = brushX + gap / 2f;
+        if (sceneAlpha > 0.01f) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(dp(1.8f));
+            paint.setColor(tint(0xFFFFFF, 0.42f * sceneAlpha));
+            canvas.drawLine(leftFx + fingerR, brushY, rightFx - fingerR, brushY, paint);
+            paint.setStrokeCap(Paint.Cap.BUTT);
+            drawArFinger(canvas, leftFx, brushY, fingerR, sceneAlpha);
+            drawArFinger(canvas, rightFx, brushY, fingerR, sceneAlpha);
+            drawArBrush(canvas, brushX, brushY, brushR, sceneAlpha);
+        }
+
+        // 3. One-time hint next to the starting pair: midpoint = brush.
+        float tagAlpha = 0f;
+        if (animPhase >= 0.02f && animPhase <= 0.34f) {
+            float tagIn = clamp01((animPhase - 0.02f) / 0.06f);
+            float tagOut = clamp01((0.34f - animPhase) / 0.08f);
+            tagAlpha = Math.min(tagIn, tagOut) * sceneAlpha;
+        }
+        if (tagAlpha > 0.01f) {
+            drawArHintPill(canvas, "中点 = 笔刷", cx + gap / 2f + dp(16f), cy - ry + dp(1f), tagAlpha);
+        }
+
+        // 4. Title, subtitle and result chip below the loop.
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTypeface(NativeTheme.titleTypeface());
         textPaint.setTextSize(sp(15f));
@@ -230,20 +320,127 @@ final class PlayerFullscreenCoachView extends View {
         textPaint.setTypeface(NativeTheme.bodyTypeface());
         textPaint.setTextSize(sp(11.5f));
         Paint.FontMetrics subFm = textPaint.getFontMetrics();
-        float titleLineGap = dp(5f);
-        float textTop = cy + orbit + dp(landscape ? 26f : 40f);
+        float titleLineGap = dp(landscape ? 3f : 5f);
+        float textTop = cy + ry + dp(landscape ? 20f : 34f);
         textPaint.setTypeface(NativeTheme.titleTypeface());
         textPaint.setTextSize(sp(15f));
         textPaint.setColor(0xF2FFFFFF);
         float titleBaseline = textTop - titleFm.ascent;
-        canvas.drawText("双指画圈 · 直接问 AI", width / 2f, titleBaseline, textPaint);
+        canvas.drawText("双指并排 · 画圈问 AI", cx, titleBaseline, textPaint);
         textPaint.setTypeface(NativeTheme.bodyTypeface());
         textPaint.setTextSize(sp(11.5f));
         textPaint.setColor(0xC8E5E7EB);
         float subBaseline = titleBaseline + titleFm.descent + titleLineGap - subFm.ascent;
-        canvas.drawText("圈选画面内容，松手即可提问", width / 2f, subBaseline, textPaint);
+        canvas.drawText("两指中点当笔刷，画闭合图形，松手自动截图提问", cx, subBaseline, textPaint);
+
+        float chipIn = smooth01((animPhase - 0.66f) / 0.10f);
+        float chipAlpha = chipIn * sceneAlpha;
+        if (chipAlpha > 0.01f) {
+            float chipTop = subBaseline + subFm.descent + dp(landscape ? 8f : 14f) + (1f - chipIn) * dp(7f);
+            drawArResultChip(canvas, cx, chipTop, chipAlpha);
+        }
 
         drawButtonAt(canvas, width, buttonTop, "知道了");
+    }
+
+    private void drawArFinger(Canvas canvas, float x, float y, float radius, float alpha) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(tint(0x000000, 0.22f * alpha));
+        canvas.drawCircle(x, y + dp(1.5f), radius + dp(2.2f), paint);
+        paint.setColor(tint(0xE9EDF1, 0.96f * alpha));
+        canvas.drawCircle(x, y, radius, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, dp(1.2f)));
+        paint.setColor(tint(0x000000, 0.28f * alpha));
+        canvas.drawCircle(x, y, radius, paint);
+    }
+
+    private void drawArBrush(Canvas canvas, float x, float y, float radius, float alpha) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(2.2f));
+        paint.setColor(tint(0xFFFFFF, 0.92f * alpha));
+        canvas.drawCircle(x, y, radius + dp(2.4f), paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(tint(NativeTheme.TAB_PINK, alpha));
+        canvas.drawCircle(x, y, radius, paint);
+    }
+
+    private void drawArHintPill(Canvas canvas, String text, float left, float centerY, float alpha) {
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setTypeface(NativeTheme.titleTypeface());
+        textPaint.setTextSize(sp(11f));
+        Paint.FontMetrics fm = textPaint.getFontMetrics();
+        float padH = dp(9f);
+        float h = dp(25f);
+        float w = textPaint.measureText(text) + padH * 2f;
+        float top = centerY - h / 2f;
+        cardRect.set(left, top, left + w, top + h);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(tint(0xFFFFFF, 0.92f * alpha));
+        canvas.drawRoundRect(cardRect, dp(12.5f), dp(12.5f), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, dp(0.8f)));
+        paint.setColor(tint(0x000000, 0.10f * alpha));
+        canvas.drawRoundRect(cardRect, dp(12.5f), dp(12.5f), paint);
+        textPaint.setColor(tint(0x111827, alpha));
+        float baseline = top + h / 2f - (fm.ascent + fm.descent) / 2f;
+        canvas.drawText(text, left + padH, baseline, textPaint);
+    }
+
+    private void drawArResultChip(Canvas canvas, float centerX, float top, float alpha) {
+        String text = "自动生成带笔画的截图，发给 AI";
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setTypeface(NativeTheme.titleTypeface());
+        textPaint.setTextSize(sp(11.5f));
+        Paint.FontMetrics fm = textPaint.getFontMetrics();
+        float padH = dp(12f);
+        float iconW = dp(20f);
+        float iconH = dp(15f);
+        float iconGap = dp(7f);
+        float h = dp(34f);
+        float w = padH + iconW + iconGap + textPaint.measureText(text) + padH;
+        float left = centerX - w / 2f;
+        cardRect.set(left, top, left + w, top + h);
+        float radius = dp(17f);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(tint(0xFFFFFF, 0.94f * alpha));
+        canvas.drawRoundRect(cardRect, radius, radius, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, dp(0.8f)));
+        paint.setColor(tint(0x000000, 0.10f * alpha));
+        canvas.drawRoundRect(cardRect, radius, radius, paint);
+        // Mini screenshot icon with the captured loop stroke.
+        float ix = left + padH;
+        float iy = top + (h - iconH) / 2f;
+        rect.set(ix, iy, ix + iconW, iy + iconH);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(tint(0xFCE7F0, 0.95f * alpha));
+        canvas.drawRoundRect(rect, dp(4f), dp(4f), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(1.1f));
+        paint.setColor(tint(NativeTheme.TAB_PINK, 0.85f * alpha));
+        canvas.drawRoundRect(rect, dp(4f), dp(4f), paint);
+        rect.set(ix + iconW * 0.25f, iy + iconH * 0.20f, ix + iconW * 0.75f, iy + iconH * 0.80f);
+        paint.setStrokeWidth(dp(1.5f));
+        paint.setColor(tint(NativeTheme.TAB_PINK, alpha));
+        canvas.drawOval(rect, paint);
+        textPaint.setColor(tint(0x111827, alpha));
+        float baseline = top + h / 2f - (fm.ascent + fm.descent) / 2f;
+        canvas.drawText(text, ix + iconW + iconGap, baseline, textPaint);
+    }
+
+    private static float clamp01(float value) {
+        return Math.max(0f, Math.min(1f, value));
+    }
+
+    private static float smooth01(float t) {
+        float v = clamp01(t);
+        return v * v * (3f - 2f * v);
+    }
+
+    private static int tint(int color, float alpha) {
+        int a = Math.round(255f * clamp01(alpha));
+        return (color & 0x00FFFFFF) | (a << 24);
     }
 
     private void drawDemoFinger(Canvas canvas, float x, float y, float alpha, int accent) {
