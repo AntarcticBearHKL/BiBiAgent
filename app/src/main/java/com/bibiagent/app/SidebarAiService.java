@@ -63,6 +63,7 @@ final class SidebarAiService {
         + "- 分段：clips_set 提交覆盖整期的粗略分段（0 秒到片尾连续覆盖、首尾相接，3–6 段；很短的视频 1–3 段），每段 title 简短点题、reason 一句话总结。\n"
         + "- 时间用视频总秒数（纯数字，end_s > start_s，例如 6:32 写 392）。\n"
         + "- 把 overview_add 和 clips_set 放在同一轮调用，并把该轮 assistant 的 content 写成“完成”；回复正文只写“完成”，不输出摘要或解释。\n"
+        + "- 官方字幕可能是 B 站 AI 自动识别的人声或背景音乐歌词（如带 ♪、歌词式重复句、与标题/分区明显无关）。若字幕明显是歌词而非视频讲解，不要把歌词当成视频主题；速览只按标题/简介/分区写保守内容，留待定稿用画面补全。\n"
         + "- 只写材料能直接确认的内容，不确定的细节省略或写得保守，不编造、不写占位句。\n"
         + "- " + SIDEBAR_JSON_RULE;
 
@@ -71,7 +72,8 @@ final class SidebarAiService {
         + "- 当前 JSON 可能是空的（初稿在后台并行生成）：先看 state 的 overview / clips / insights。已有内容正确时保留原 id 和内容并在此基础上补充。overview 为空先用 overview_add；clips 为空或没有完整覆盖整期时，必须先调用 clips_set 提交覆盖 0 秒到视频结尾的完整 clips 数组，不能用 clip_add / clip_update 在空分段上细化。\n"
         + "- 读完一块材料或想到一条内容，就立刻用 overview_*、insight_add、clip_add / clip_update 写入，再继续读下一块或思考；修改工具请随想随写、分多轮逐步调用，不要攒到最后一次性批量写入，也不要连续只读不写。已经写入的内容不要重复写。只有确实还需要下一轮查看或修改时 content 留空；全部写完且不再调用工具的最后一轮 content 写成“完成”，系统会直接收尾。\n"
         + "- 相互独立的读取可同轮并行发出（同一轮把需要的字幕窗口、评论、弹幕一次发完）；每个字幕窗口和每段画面只读一次，不重复已经覆盖的时间段。材料已足够覆盖整期时不要为了读取而读取。\n"
-        + "- 官方字幕只是节选时，分段调用 subtitles 读完整期。没有官方字幕时不要调用全片 video_keywords（很慢），用 comments / danmaku 和最多 4 段不同起点的 watch_clip 画面即可。\n\n"
+        + "- 官方字幕只是节选时，分段调用 subtitles 读完整期。没有官方字幕时不要调用全片 video_keywords（很慢），用 comments / danmaku 和最多 4 段不同起点的 watch_clip 画面即可。\n"
+        + "- 官方字幕可能是 B 站 AI 自动识别的人声或背景音乐歌词（如带 ♪、歌词式重复句、与标题/分区明显无关）。字幕与标题、简介或画面文字矛盾时，不要围绕字幕写分析：必须用 watch_clip 看画面，以画面上的文字和实际内容为准，并改写初稿里把歌词当正文的 overview / clips / insights。最近几轮的画面拼图会保留在上下文里，直接基于已看过的画面写入即可，不要重复请求同一段。\n\n"
         + "内容要求：\n"
         + "- overview：最终 2–3 段连贯自然段，合计约 220–380 字（每段≤140 字），写清主题、展开思路、关键内容、亮点和结尾；禁止分点、编号或一行一条要点。用 overview_add / overview_update / overview_remove 写入或调整。\n"
         + "- insights：用 insight_add 逐条写入（section 同名追加、不存在则自动新建；每条含短标题 title 和具体说明 text：是什么、怎么做、为什么、条件、例子或边界）。label、分组和要点都由你根据内容自拟，按内容逻辑组织，不套模板、不按时间流水账、不为了凑格式硬分组；每条要具体自足，写出这期独有的干货、因果、关键细节、反直觉之处和容易被忽略的点，覆盖整期、不重复、不凑数。单条修改用 insight_update（按 state 中的条目 id；也可传 key/value），只有确实需要整体重组或替换全部分组时才用 insight_set（内容多时优先拆条写 insight_add，避免输出过长被截断）。只写材料支持的内容，不编造，不确定的细节直接省略或注明未展开，不写空泛占位句或免责声明（不要提“字幕信息有限”之类的话）；用户之后会基于这些信息点做衍生 AI 对话，要准确、可直接引用。\n"
@@ -103,6 +105,10 @@ final class SidebarAiService {
     private static final int SIDEBAR_CLIP_REASON_MAX = 160;
     private static final double SIDEBAR_CLIP_BOUNDARY_TOLERANCE_S = 2.0;
     private static final int SIDEBAR_WATCH_CLIP_MAX_SEGMENTS = 4;
+    // Keep the most recent contact-sheet messages in the model context so the
+    // model can actually read frames across several tool rounds instead of
+    // losing them the moment it asks for the next clip.
+    private static final int SIDEBAR_KEEP_RECENT_IMAGES = 3;
     private static final int SIDEBAR_FRAME_CACHE_MAX = 400;
 
     private static final String[] DISCLAIMER_PHRASES = {
@@ -1183,7 +1189,7 @@ final class SidebarAiService {
             user.append("简介：").append(clip(opened.desc, 700)).append("\n");
         }
         if (!opened.cues.isEmpty()) {
-            user.append("\n## 官方字幕节选（按时间顺序，只取少量样本）\n");
+            user.append("\n## 官方字幕节选（按时间顺序，只取少量样本；可能是 AI 识别的人声讲解或背景音乐歌词，歌词不等于视频主题）\n");
             user.append(sampleCueLines(opened.cues, 40, 3000));
         } else {
             user.append("\n## 官方字幕\n（当前没有字幕节选，只能根据标题、简介、分区、播放数据和弹幕高能片段写简短初稿。）\n");
@@ -1232,7 +1238,7 @@ final class SidebarAiService {
             user.append("简介：").append(clip(opened.desc, 900)).append("\n");
         }
         if (!opened.cues.isEmpty()) {
-            user.append("\n## 官方字幕节选（整期均匀抽样，按时间顺序）\n");
+            user.append("\n## 官方字幕节选（整期均匀抽样，按时间顺序；可能是 AI 识别的人声讲解或背景音乐歌词，歌词不等于视频主题）\n");
             user.append(sampleCueLines(opened.cues, 90, 6000));
         } else {
             user.append("\n## 官方字幕节选\n（当前没有字幕；结合简介、标题、数据和弹幕高能段整理，不要提及字幕缺失或信息有限。）\n");
@@ -1267,7 +1273,7 @@ final class SidebarAiService {
             user.append("简介：").append(clip(opened.desc, 700)).append("\n");
         }
         if (!opened.cues.isEmpty()) {
-            user.append("\n## 官方字幕节选（按时间顺序，只取少量样本）\n");
+            user.append("\n## 官方字幕节选（按时间顺序，只取少量样本；可能是 AI 识别的人声讲解或背景音乐歌词，歌词不等于视频主题）\n");
             user.append(sampleCueLines(opened.cues, 40, 2600));
         } else {
             user.append("\n## 官方字幕\n无官方字幕；如问题涉及口播内容，可结合简介/速览或调用工具查看。\n");
@@ -4204,19 +4210,23 @@ final class SidebarAiService {
 
     private void compactImageMessages(JSONArray messages) {
         if (messages == null) return;
-        for (int i = 0; i < messages.length(); i += 1) {
+        int kept = 0;
+        for (int i = messages.length() - 1; i >= 0; i -= 1) {
             JSONObject message = messages.optJSONObject(i);
             if (message == null) continue;
             if (!"user".equals(message.optString("role", ""))) continue;
-            // Keep the user's original attached circled frame (index 0) across tool
-            // rounds; only older watch_clip contact sheets are compacted away.
-            if (i == 0) continue;
             Object content = message.opt("content");
-            if (content instanceof JSONArray) {
-                try {
-                    message.put("content", "[之前看过的画面拼图已从上下文移除；需要时重新请求分段画面。]");
-                } catch (Throwable ignored) {
-                }
+            if (!(content instanceof JSONArray)) continue;
+            // Keep the user's original attached circled frame (index 0) across tool
+            // rounds, and keep the latest few watch_clip contact sheets so the model
+            // can look at frames over several rounds while it reads and writes.
+            if (i == 0 || kept < SIDEBAR_KEEP_RECENT_IMAGES) {
+                kept += 1;
+                continue;
+            }
+            try {
+                message.put("content", "[较早看过的画面拼图已从上下文移除；最近看过的画面仍保留，请直接基于已看过的画面写入结果。]");
+            } catch (Throwable ignored) {
             }
         }
     }

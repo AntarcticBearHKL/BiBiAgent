@@ -771,18 +771,26 @@ final class AgentEngine {
         }
     }
 
+    private static final int KEEP_RECENT_IMAGE_MESSAGES = 3;
+
     private static void compactImageMessages(JSONArray messages) {
         if (messages == null) return;
-        for (int i = 0; i < messages.length(); i += 1) {
+        int kept = 0;
+        for (int i = messages.length() - 1; i >= 0; i -= 1) {
             JSONObject message = messages.optJSONObject(i);
             if (message == null) continue;
             if (!"user".equals(message.optString("role", ""))) continue;
             Object content = message.opt("content");
-            if (content instanceof JSONArray) {
-                try {
-                    message.put("content", "[之前看过的画面拼图已从上下文移除；需要时重新请求分段画面。]");
-                } catch (Throwable ignored) {
-                }
+            if (!(content instanceof JSONArray)) continue;
+            // Keep the latest few contact-sheet messages so images survive a
+            // couple of tool rounds while the agent reads more material and writes.
+            if (kept < KEEP_RECENT_IMAGE_MESSAGES) {
+                kept += 1;
+                continue;
+            }
+            try {
+                message.put("content", "[较早看过的画面拼图已从上下文移除；最近看过的画面仍保留，请直接基于已看过的画面写入结果。]");
+            } catch (Throwable ignored) {
             }
         }
     }
