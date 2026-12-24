@@ -3,8 +3,10 @@ package com.bibiagent.app;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.text.Layout;
+import android.text.Spanned;
 import android.text.StaticLayout;
 import android.text.TextPaint;
+import android.text.style.ReplacementSpan;
 import android.util.AttributeSet;
 import android.widget.TextView;
 
@@ -40,6 +42,12 @@ final class JustifiedTextView extends TextView {
         this.cachedLineLayouts = null;
         this.cachedLayoutWidth = -1;
         this.cachedLineCount = -1;
+    }
+
+    /** Rebuild justified lines after an inline image/emote finishes loading. */
+    void invalidateLineCache() {
+        clearLineCache();
+        invalidate();
     }
 
     @Override // android.widget.TextView
@@ -102,6 +110,12 @@ final class JustifiedTextView extends TextView {
             return null;
         }
         if (layout.getParagraphDirection(line) != Layout.DIR_LEFT_TO_RIGHT) {
+            return null;
+        }
+        // Keep lines with emoji or inline emote images on the original TextView
+        // layout so color-emoji / ReplacementSpan drawing is never disturbed by
+        // re-shaping a justified copy of the line.
+        if (hasEmojiOrReplacement(text, start, end)) {
             return null;
         }
         float lineLeft = layout.getLineLeft(line);
@@ -170,6 +184,31 @@ final class JustifiedTextView extends TextView {
         } catch (Throwable th) {
             return null;
         }
+    }
+
+    private static boolean hasEmojiOrReplacement(CharSequence text, int start, int end) {
+        if (text instanceof Spanned) {
+            ReplacementSpan[] spans = ((Spanned) text).getSpans(start, end, ReplacementSpan.class);
+            if (spans != null && spans.length > 0) return true;
+        }
+        for (int i = start; i < end; ) {
+            int cp = Character.codePointAt(text, i);
+            if (isEmojiCodePoint(cp)) return true;
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
+    private static boolean isEmojiCodePoint(int cp) {
+        if (cp == 0x00A9 || cp == 0x00AE || cp == 0x203C || cp == 0x2049
+            || cp == 0x2122 || cp == 0x2139) return true;
+        if (cp >= 0x2194 && cp <= 0x21AA) return true;
+        if (cp >= 0x231A && cp <= 0x23FF) return true;
+        if (cp >= 0x2600 && cp <= 0x27BF) return true;
+        if (cp >= 0x2B00 && cp <= 0x2BFF) return true;
+        if (cp == 0x3030 || cp == 0x303D || cp == 0x3297 || cp == 0x3299) return true;
+        if (cp >= 0x1F000 && cp <= 0x1FAFF) return true;
+        return cp == 0xFE0F || cp == 0xFE0E || cp == 0x20E3 || cp == 0x200D;
     }
 
     private static int trimLineEndSpaces(CharSequence text, int start, int end) {

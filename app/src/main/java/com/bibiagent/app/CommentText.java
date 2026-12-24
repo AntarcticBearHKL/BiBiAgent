@@ -25,10 +25,10 @@ import java.util.Map;
 
 /* JADX INFO: loaded from: classes3.dex */
 final class CommentText {
-    private static final LruCache<String, Drawable> CACHE = new LruCache<String, Drawable>(64) {
+    private static final LruCache<String, Drawable.ConstantState> CACHE = new LruCache<String, Drawable.ConstantState>(64) {
         /* JADX INFO: Access modifiers changed from: protected */
         @Override // android.util.LruCache
-        public int sizeOf(String key, Drawable value) {
+        public int sizeOf(String key, Drawable.ConstantState value) {
             return 1;
         }
     };
@@ -56,10 +56,11 @@ final class CommentText {
             }
             text = cached;
         }
-        if (emotes == null || emotes.isEmpty() || text.isEmpty()) {
+        if (text.isEmpty()) {
             return text;
         }
-        List<String> keys = new ArrayList<>(emotes.keySet());
+        Map<String, String> emoteMap = emotes == null ? Collections.<String, String>emptyMap() : emotes;
+        List<String> keys = new ArrayList<>(emoteMap.keySet());
         Collections.sort(keys, new Comparator() {
             @Override // java.util.Comparator
             public final int compare(Object obj, Object obj2) {
@@ -78,16 +79,22 @@ final class CommentText {
                 }
             }
             if (matched == null) {
-                int cp = text.codePointAt(index);
-                int count = Character.charCount(cp);
-                int start = out.length();
-                out.append((CharSequence) text, index, index + count);
-                if (isEmoji(cp)) {
+                int emojiEnd = emojiClusterEnd(text, index);
+                if (emojiEnd > index) {
+                    int start = out.length();
+                    out.append(text, index, emojiEnd);
+                    // Force the system sans-serif (with color-emoji fallback) so
+                    // emoji never inherit the custom rounded CJK typeface.
                     out.setSpan(new TypefaceSpan(C.SANS_SERIF_NAME), start, out.length(), 33);
+                    index = emojiEnd;
+                } else {
+                    int cp = text.codePointAt(index);
+                    int count = Character.charCount(cp);
+                    out.append(text, index, index + count);
+                    index += count;
                 }
-                index += count;
             } else {
-                String url = emotes.get(matched);
+                String url = emoteMap.get(matched);
                 if (url != null && !url.isEmpty()) {
                     EmoteDrawable drawable = new EmoteDrawable(host, size);
                     drawable.setBounds(0, 0, size, size);
@@ -97,7 +104,7 @@ final class CommentText {
                     load(context, url, drawable, size);
                     index += matched.length();
                 } else {
-                    out.append((CharSequence) matched);
+                    out.append(matched);
                     index += matched.length();
                 }
             }
@@ -109,38 +116,90 @@ final class CommentText {
         return b.length() - a.length();
     }
 
+    /** End of a full emoji cluster (ZWJ sequences, skin tones, keycaps, variation selectors). */
+    private static int emojiClusterEnd(String text, int start) {
+        int first = text.codePointAt(start);
+        if (!isEmoji(first)) return start;
+        int index = start + Character.charCount(first);
+        if (isRegionalIndicator(first) && index < text.length()) {
+            int second = text.codePointAt(index);
+            if (isRegionalIndicator(second)) return index + Character.charCount(second);
+        }
+        while (index < text.length()) {
+            int cp = text.codePointAt(index);
+            if (cp == 0xFE0F || cp == 0xFE0E || cp == 0x20E3
+                || (cp >= 0x1F3FB && cp <= 0x1F3FF)) {
+                index += Character.charCount(cp);
+                continue;
+            }
+            if (cp == 0x200D) {
+                index += Character.charCount(cp);
+                if (index < text.length()) {
+                    index += Character.charCount(text.codePointAt(index));
+                }
+                continue;
+            }
+            break;
+        }
+        return index;
+    }
+
+    private static boolean isRegionalIndicator(int cp) {
+        return cp >= 0x1F1E6 && cp <= 0x1F1FF;
+    }
+
     private static boolean isEmoji(int cp) {
-        return (cp >= 126976 && cp <= 129791) || (cp >= 9728 && cp <= 10175) || ((cp >= 11008 && cp <= 11263) || cp == 65039 || cp == 8205);
+        if (cp == 0x00A9 || cp == 0x00AE || cp == 0x203C || cp == 0x2049
+            || cp == 0x2122 || cp == 0x2139) return true;
+        if (cp >= 0x2194 && cp <= 0x21AA) return true;
+        if (cp >= 0x231A && cp <= 0x23FF) return true;
+        if (cp >= 0x2600 && cp <= 0x27BF) return true;
+        if (cp >= 0x2B00 && cp <= 0x2BFF) return true;
+        if (cp == 0x3030 || cp == 0x303D || cp == 0x3297 || cp == 0x3299) return true;
+        if (cp >= 0x1F000 && cp <= 0x1FAFF) return true;
+        return cp == 0xFE0F || cp == 0xFE0E || cp == 0x20E3 || cp == 0x200D;
     }
 
     private static void load(Context context, final String url, final EmoteDrawable drawable, int size) {
-        Drawable cached = CACHE.get(url);
+        Drawable.ConstantState cached = CACHE.get(url);
         if (cached != null) {
-            drawable.setImage(cached);
-        } else {
-            CustomTarget<Drawable> target = new CustomTarget<Drawable>(size, size) {
-                @Override // com.bumptech.glide.request.target.Target
-                public void onResourceReady(Drawable resource, Transition<? super Drawable> transition) {
-                    CommentText.CACHE.put(url, resource);
-                    drawable.loadTarget = null;
-                    drawable.setImage(resource);
-                }
-
-                @Override // com.bumptech.glide.request.target.Target
-                public void onLoadCleared(Drawable placeholder) {
-                    if (drawable.loadTarget == this) drawable.loadTarget = null;
-                }
-
-                @Override // com.bumptech.glide.request.target.Target
-                public void onLoadFailed(Drawable errorDrawable) {
-                    if (drawable.loadTarget == this) drawable.loadTarget = null;
-                }
-            };
-            // Glide only keeps a weak reference to CustomTarget; hold it on the
-            // drawable until the request finishes so the image actually arrives.
-            drawable.loadTarget = target;
-            Glide.with(context).load(ImageGlideModule.imageHost(url)).override(size, size).into(target);
+            Drawable copy = null;
+            try {
+                copy = cached.newDrawable(context.getResources());
+                if (copy == null) copy = cached.newDrawable();
+            } catch (Throwable ignored) {
+                copy = null;
+            }
+            if (copy != null) {
+                drawable.setImage(copy.mutate());
+                return;
+            }
         }
+        CustomTarget<Drawable> target = new CustomTarget<Drawable>(size, size) {
+            @Override // com.bumptech.glide.request.target.Target
+            public void onResourceReady(Drawable resource, Transition<? super Drawable> transition) {
+                if (resource != null) {
+                    Drawable.ConstantState state = resource.getConstantState();
+                    if (state != null) CommentText.CACHE.put(url, state);
+                }
+                drawable.loadTarget = null;
+                drawable.setImage(resource);
+            }
+
+            @Override // com.bumptech.glide.request.target.Target
+            public void onLoadCleared(Drawable placeholder) {
+                if (drawable.loadTarget == this) drawable.loadTarget = null;
+            }
+
+            @Override // com.bumptech.glide.request.target.Target
+            public void onLoadFailed(Drawable errorDrawable) {
+                if (drawable.loadTarget == this) drawable.loadTarget = null;
+            }
+        };
+        // Glide only keeps a weak reference to CustomTarget; hold it on the
+        // drawable until the request finishes so the image actually arrives.
+        drawable.loadTarget = target;
+        Glide.with(context).load(ImageGlideModule.imageHost(url)).override(size, size).into(target);
     }
 
     /**
@@ -213,6 +272,9 @@ final class CommentText {
         }
 
         void setImage(Drawable value) {
+            if (this.image != null && this.image != value) {
+                this.image.setCallback(null);
+            }
             this.image = value;
             if (this.image != null) {
                 this.image.setCallback(this.host);
@@ -222,6 +284,12 @@ final class CommentText {
                     } catch (Throwable th) {
                     }
                 }
+            }
+            try {
+                if (this.host instanceof JustifiedTextView) {
+                    ((JustifiedTextView) this.host).invalidateLineCache();
+                }
+            } catch (Throwable ignored) {
             }
             invalidateSelf();
             if (this.host != null) {
