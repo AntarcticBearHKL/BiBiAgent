@@ -1389,6 +1389,13 @@ final class PlayerOverlay extends FrameLayout {
 
     private void updateDrawerStage() {
         if (this.chatDrawer == null) return;
+        if (this.pipMode) {
+            // Picture-in-picture must show only the video; never re-enable the
+            // drawer (or let a late layout pass report the pinned window as a
+            // half-screen stage) while the activity is pinned.
+            this.chatDrawer.setPeekAllowed(false, false);
+            return;
+        }
         boolean full = isFullscreenArStage();
         if (full) {
             // Landscape/fullscreen video must show only the video: drop the shared
@@ -5265,6 +5272,10 @@ final class PlayerOverlay extends FrameLayout {
             cancelBackdropResume();
             layoutVideoPlayerFillStage();
             discardActiveGuide(false);
+            if (this.chatDrawer != null) {
+                this.chatDrawer.setPeekAllowed(false, false);
+                this.chatDrawer.setPipHidden(true);
+            }
             FrameLayout.LayoutParams stageParams = (FrameLayout.LayoutParams) this.videoStage.getLayoutParams();
             stageParams.topMargin = 0;
             stageParams.height = -1;
@@ -5298,6 +5309,9 @@ final class PlayerOverlay extends FrameLayout {
         updateCoverBackdrop(this.landscapeStage);
         this.danmaku.setVisibility(this.danmakuOn ? 0 : 8);
         updateFullscreenButton();
+        if (this.chatDrawer != null) {
+            this.chatDrawer.setPipHidden(false);
+        }
         setBackgroundColor(ViewCompat.MEASURED_STATE_MASK);
     }
 

@@ -531,7 +531,7 @@ final class GlassTabBarView extends ChatDrawerOverlay {
             boolean wasHidden = this.hidden;
             if (this.hidden) {
                 this.hidden = false;
-                setVisibility(VISIBLE);
+                if (!isPipHidden()) setVisibility(VISIBLE);
                 animate().cancel();
                 setAlpha(animate ? 0f : 1f);
                 if (animate) animate().alpha(1f).setDuration(160L).start();
@@ -540,13 +540,18 @@ final class GlassTabBarView extends ChatDrawerOverlay {
         }
     }
 
+    @Override
+    boolean pipCanRestoreVisibility() {
+        return !this.hidden;
+    }
+
     /** Cross-fade the persistent drawer peek from the home tabs to the player dock. */
     void attachPlayerPeek(View playerPeek) {
         this.playerPeekActive = true;
         if (this.hidden) {
             this.hidden = false;
             animate().cancel();
-            setVisibility(VISIBLE);
+            if (!isPipHidden()) setVisibility(VISIBLE);
             setAlpha(1f);
         }
         prepareHomePeekRestore();

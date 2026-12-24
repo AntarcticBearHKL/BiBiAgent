@@ -376,6 +376,7 @@ class ChatDrawerOverlay extends FrameLayout {
     private View drawerBackdropSource;
     private boolean peekHidden = false;
     private boolean peekAllowedByHost = true;
+    private boolean pipHidden = false;
     private boolean peekDragPreview = false;
     private int peekDragMode = MODE_COLLAPSED;
     private int peekDragBaseHeight = 0;
@@ -950,7 +951,42 @@ class ChatDrawerOverlay extends FrameLayout {
         updatePeekVisibility(true);
     }
 
+    /**
+     * PiP playback must show only the video. While pinned the shared drawer is
+     * hidden and must not re-show itself from delayed peek/animation callbacks.
+     */
+    void setPipHidden(boolean hidden) {
+        if (this.pipHidden == hidden) return;
+        this.pipHidden = hidden;
+        if (hidden) {
+            if (sheetAnimator != null) {
+                ValueAnimator animator = sheetAnimator;
+                sheetAnimator = null;
+                animator.cancel();
+                sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+                setBlurPausedForDrawer(false);
+            }
+            setVisibility(GONE);
+            return;
+        }
+        boolean allowed = peekAllowedByHost && !peekHidden && pipCanRestoreVisibility();
+        if (allowed) {
+            if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
+            updatePeekVisibility(false);
+        }
+    }
+
+    boolean isPipHidden() {
+        return this.pipHidden;
+    }
+
+    /** GlassTabBarView overrides this so a home-hidden drawer stays hidden after PiP. */
+    boolean pipCanRestoreVisibility() {
+        return true;
+    }
+
     private void updatePeekVisibility(boolean animate) {
+        if (this.pipHidden) return;
         boolean visible = peekAllowedByHost && !peekHidden;
         if (!visible && (isExpandedMode(mode) || peekDragPreview)) {
             // Entering fullscreen/landscape hides the expanded drawer immediately so it

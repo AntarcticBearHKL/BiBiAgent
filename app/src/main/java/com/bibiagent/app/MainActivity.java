@@ -3357,7 +3357,9 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             this.overlay.setPipMode(inPip);
         }
         this.content.setVisibility(inPip ? 8 : 0);
-        this.tabBar.setVisibility(inPip ? 8 : 0);
+        if (this.tabBar != null) {
+            this.tabBar.setPipHidden(inPip);
+        }
         this.root.setBackgroundColor(inPip ? ViewCompat.MEASURED_STATE_MASK : NativeTheme.background(this));
         if (inPip || !isFinishing() || this.overlay == null) {
             return;
