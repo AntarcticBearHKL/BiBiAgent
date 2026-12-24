@@ -2392,14 +2392,15 @@ final class CommentsPanelView extends FrameLayout {
             int x = 0;
             int y = 0;
             for (int i = 0; i < count; i++) {
-                if (x > 0 && this.gap + x + size > width) {
+                int w = tileWidth(i, Math.max(1, width));
+                if (x > 0 && this.gap + x + w > width) {
                     x = 0;
                     y += size + this.gap;
                 }
                 this.childX[i] = x;
                 this.childY[i] = y;
-                this.childW[i] = size;
-                x += this.gap + size;
+                this.childW[i] = w;
+                x += this.gap + w;
             }
             this.plannedHeight = count == 0 ? 0 : y + size;
         }
