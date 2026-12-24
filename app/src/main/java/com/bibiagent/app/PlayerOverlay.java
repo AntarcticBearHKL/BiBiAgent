@@ -76,6 +76,7 @@ final class PlayerOverlay extends FrameLayout {
     static final String PREF_GUIDE_FULLSCREEN = "player_guide_full_v1";
     static final String PREF_GUIDE_AR = "player_guide_ar_v1";
     static final String PREF_GUIDE_LANDSCAPE = "player_guide_landscape_v1";
+    static final String PREF_AR_HINT_SHOWN = "player_ar_hint_shown_v1";
     private static final int TUTORIAL_MODE_HALF = 0;
     private static final int TUTORIAL_MODE_FULL = 1;
     private static final int TUTORIAL_MODE_LANDSCAPE = 2;
@@ -1381,7 +1382,8 @@ final class PlayerOverlay extends FrameLayout {
         syncCommentsBottomOverlay();
         if (full) {
             if (!this.arHintShown && !this.arGestureActive && !this.askDrawerActive
-                && !this.chatDrawer.isExpanded()) {
+                && !this.chatDrawer.isExpanded()
+                && !NativeTheme.prefs(getContext()).getBoolean(PREF_AR_HINT_SHOWN, false)) {
                 showArHint();
             }
         } else {
@@ -1512,7 +1514,9 @@ final class PlayerOverlay extends FrameLayout {
             || this.activeCoach != null || this.activeGuide != null) {
             return;
         }
+        if (NativeTheme.prefs(getContext()).getBoolean(PREF_AR_HINT_SHOWN, false)) return;
         this.arHintShown = true;
+        NativeTheme.prefs(getContext()).edit().putBoolean(PREF_AR_HINT_SHOWN, true).apply();
         this.arHint.setVisibility(0);
         this.arHint.bringToFront();
         if (this.chatDrawer != null) this.chatDrawer.bringToFront();

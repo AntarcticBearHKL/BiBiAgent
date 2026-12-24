@@ -3047,6 +3047,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
             .remove(PlayerOverlay.PREF_GUIDE_FULLSCREEN)
             .remove(PlayerOverlay.PREF_GUIDE_AR)
             .remove(PlayerOverlay.PREF_GUIDE_LANDSCAPE)
+            .remove(PlayerOverlay.PREF_AR_HINT_SHOWN)
             .apply();
         Toast.makeText(this, "已重置所有教程：进入各页面和播放器时会重新显示引导", Toast.LENGTH_LONG).show();
     }
