@@ -303,22 +303,22 @@ final class NativeTheme {
 
     /** Tint layered over the live blurred content sampled behind frosted drawers. */
     static int drawerTint(Context context, boolean dark) {
-        return dark ? 0x9E141416 : 0x99F7F7FA;
+        return dark ? 0x9E141416 : 0xA8FCFCFD;
     }
 
     /** Light frosted tint for the player's bottom tab dock so blurred content stays visible. */
     static int dockGlassTint(Context context) {
-        return isDark(context) ? 0x30000000 : 0x30F7F7FA;
+        return isDark(context) ? 0x30000000 : 0x42FFFFFF;
     }
 
     /** Frosted-backdrop tint for chat/video Q&amp;A input shells. */
     static int inputGlassTint(Context context, boolean dark) {
-        return dark ? 0x99141416 : 0x99F7F7FA;
+        return dark ? 0x99141416 : 0xA8FCFCFD;
     }
 
     /** Shared live-glass tint for the video drawer and all player page headers. */
     static int videoGlassTint(Context context, boolean dark) {
-        return dark ? 0x30000000 : 0x30F7F7FA;
+        return dark ? 0x30000000 : 0x42FFFFFF;
     }
 
     /** Maximum software blur radius used by player page headers and glass chrome. */
