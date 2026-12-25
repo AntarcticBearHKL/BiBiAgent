@@ -4421,7 +4421,19 @@ class ChatDrawerOverlay extends FrameLayout {
 
         String up = bundle == null ? "" : bundle.optString("up_name", "").trim();
         String phase = bundle == null ? "" : bundle.optString("phase", "").trim();
-        boolean analyzing = "draft".equals(phase) || "enriching".equals(phase);
+        boolean running = false;
+        boolean canCheckRunning = false;
+        try {
+            if (engine != null && engine.sidebar() != null && bvid != null && !bvid.isEmpty()) {
+                canCheckRunning = true;
+                running = engine.sidebar().isLoopActive(bvid) || engine.sidebar().isInitialLoopActive(bvid);
+            }
+        } catch (Throwable ignored) {
+        }
+        boolean unfinishedPhase = "draft".equals(phase) || "enriching".equals(phase) || "paused".equals(phase);
+        boolean analyzing = running
+            || (!canCheckRunning && ("draft".equals(phase) || "enriching".equals(phase)));
+        boolean paused = unfinishedPhase && !analyzing;
         boolean hasOverview = (bundle != null && bundle.optJSONArray("overview") != null && bundle.optJSONArray("overview").length() > 0)
             || hasStepText(chat, "side-overview") || hasStepText(chat, "side-draft");
         boolean hasClips = (bundle != null && ((bundle.optJSONArray("clips") != null && bundle.optJSONArray("clips").length() > 0)
@@ -4441,9 +4453,12 @@ class ChatDrawerOverlay extends FrameLayout {
         if (analyzing) {
             if (sub.length() > 0) sub.append(" · ");
             sub.append("AI 分析中…");
+        } else if (paused) {
+            if (sub.length() > 0) sub.append(" · ");
+            sub.append("已暂停");
         }
         h.subtitle.setText(sub.toString());
-        h.subtitle.setTextColor(analyzing ? accent() : drawerMuted());
+        h.subtitle.setTextColor(analyzing ? accent() : (paused ? NativeTheme.secondary(context, darkNow) : drawerMuted()));
 
         boolean advancedOn = hasAdvanced || analyzing;
         if (!h.overviewInit || h.overviewOn != hasOverview) {
