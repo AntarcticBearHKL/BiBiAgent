@@ -5598,6 +5598,19 @@ final class PlayerOverlay extends FrameLayout {
         return this.item.bvid;
     }
 
+    /** Let a running AI analysis finish its current round and pause until this video is opened again. */
+    void notifyAnalysisVideoClosed() {
+        AgentEngine eng = this.agentEngine;
+        if (eng == null || this.item == null) return;
+        String bvid = this.item.bvid == null ? "" : this.item.bvid.trim();
+        if (bvid.isEmpty()) return;
+        try {
+            SidebarAiService side = eng.sidebar();
+            if (side != null) side.onVideoHidden(bvid);
+        } catch (Throwable ignored) {
+        }
+    }
+
     ImmersiveFeedView.Handoff takeImmersiveHandback() {
         if (!this.handedOff || !this.returningToFeed) {
             return null;
@@ -5744,6 +5757,7 @@ final class PlayerOverlay extends FrameLayout {
         if (this.destroyed) {
             return;
         }
+        notifyAnalysisVideoClosed();
         releaseSharedDrawer(false);
         Log.i("BiBiAgentBack", "destroy start");
         this.main.removeCallbacks(this.guideCheckRunnable);

@@ -1343,6 +1343,7 @@ public final class MainActivity extends Activity implements FeedView.Host, MyVie
         }
         Log.i("BiBiAgentBack", "closeOverlay start");
         final PlayerOverlay view = this.overlay;
+        view.notifyAnalysisVideoClosed();
         boolean restoringProfile = allowHandback && this.profileHiddenForPlayer != null
             && this.profileHiddenForPlayer == this.profileDialog;
         if (restoringProfile) {

@@ -10,6 +10,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.util.Base64;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -50,6 +51,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * updates and preview frame extraction.
  */
 final class SidebarAiService {
+    private static final String PAUSE_TAG = "BiBiAgentPause";
     interface Listener {
         void onSidebarChanged(String bvid);
     }
@@ -149,8 +151,91 @@ final class SidebarAiService {
         int turns;
         boolean mutated;
         boolean stopped;
+        boolean paused;
         String lastContent = "";
         final List<String> turnLog = new ArrayList<>();
+    }
+
+    /**
+     * Checkpoint of a paused analysis loop taken at a clean round boundary
+     * (after the current round's thinking + tool calls have finished). It keeps
+     * the model conversation, round counters and tool workspace so reopening the
+     * video continues from the next round instead of restarting the analysis.
+     */
+    private static final class PausedRun {
+        String genKey = "";
+        String bvid = "";
+        boolean initial;
+        String stage = "final";
+        String stepPrefix = "";
+        String runTag = "";
+        int turnOffset;
+        int maxTurns;
+        int turns;
+        boolean mutated;
+        boolean stopped;
+        String lastContent = "";
+        List<String> turnLog = new ArrayList<>();
+        JSONArray messages = new JSONArray();
+        JSONArray watchSeen = new JSONArray();
+        JSONObject toolState = new JSONObject();
+        long savedAtMs;
+
+        JSONObject toJson() {
+            JSONObject out = new JSONObject();
+            try {
+                out.put("gen_key", genKey == null ? "" : genKey);
+                out.put("bvid", bvid == null ? "" : bvid);
+                out.put("initial", initial);
+                out.put("stage", stage == null ? "final" : stage);
+                out.put("step_prefix", stepPrefix == null ? "" : stepPrefix);
+                out.put("run_tag", runTag == null ? "" : runTag);
+                out.put("turn_offset", turnOffset);
+                out.put("max_turns", maxTurns);
+                out.put("turns", turns);
+                out.put("mutated", mutated);
+                out.put("stopped", stopped);
+                out.put("last_content", lastContent == null ? "" : lastContent);
+                JSONArray log = new JSONArray();
+                for (String item : turnLog) log.put(item == null ? "" : item);
+                out.put("turn_log", log);
+                out.put("messages", messages == null ? new JSONArray() : messages);
+                out.put("watch_seen", watchSeen == null ? new JSONArray() : watchSeen);
+                out.put("tool_state", toolState == null ? new JSONObject() : toolState);
+                out.put("saved_at_ms", savedAtMs);
+            } catch (Throwable ignored) {
+            }
+            return out;
+        }
+
+        static PausedRun fromJson(JSONObject in) {
+            if (in == null) return null;
+            PausedRun run = new PausedRun();
+            run.genKey = in.optString("gen_key", "");
+            run.bvid = in.optString("bvid", "");
+            run.initial = in.optBoolean("initial", false);
+            run.stage = in.optString("stage", "final");
+            run.stepPrefix = in.optString("step_prefix", "");
+            run.runTag = in.optString("run_tag", "");
+            run.turnOffset = in.optInt("turn_offset", 0);
+            run.maxTurns = in.optInt("max_turns", 0);
+            run.turns = in.optInt("turns", 0);
+            run.mutated = in.optBoolean("mutated", false);
+            run.stopped = in.optBoolean("stopped", false);
+            run.lastContent = in.optString("last_content", "");
+            JSONArray log = in.optJSONArray("turn_log");
+            if (log != null) {
+                for (int i = 0; i < log.length(); i += 1) run.turnLog.add(log.optString(i, ""));
+            }
+            run.messages = in.optJSONArray("messages");
+            if (run.messages == null) run.messages = new JSONArray();
+            run.watchSeen = in.optJSONArray("watch_seen");
+            if (run.watchSeen == null) run.watchSeen = new JSONArray();
+            run.toolState = in.optJSONObject("tool_state");
+            if (run.toolState == null) run.toolState = new JSONObject();
+            run.savedAtMs = in.optLong("saved_at_ms", 0L);
+            return run;
+        }
     }
 
     /**
@@ -189,6 +274,10 @@ final class SidebarAiService {
     private final Map<String, Integer> activeAsks = new HashMap<>();
     private final AtomicLong askSeq = new AtomicLong(1);
     private final ThreadLocal<TaskCtx> taskCtx = new ThreadLocal<>();
+    /** Videos whose player page is currently closed; running analyses pause at the next round boundary. */
+    private final Set<String> hiddenVideos = new HashSet<>();
+    /** Paused analysis checkpoints keyed by generation key (bvid for final, bvid#initial for draft). */
+    private final Map<String, PausedRun> pausedRuns = new HashMap<>();
 
     private static final class TaskCtx {
         final String bvid;
@@ -1549,11 +1638,17 @@ final class SidebarAiService {
         String draftPhase = draftWork == null ? "" : stringValue(draftWork, "phase").trim();
         boolean mainActive = enriching.containsKey(key);
         boolean mainReady = "ready".equals(mainPhase);
+        boolean draftActive = "draft".equals(draftPhase) || "enriching".equals(draftPhase)
+            || generations.containsKey(initialKey(key));
         String phase;
         if (mainReady) {
             phase = "ready";
+        } else if ("enriching".equals(mainPhase) || mainActive) {
+            phase = "enriching";
+        } else if ("paused".equals(mainPhase)) {
+            phase = draftActive ? "enriching" : "paused";
         } else if (hasAnyBundleContent(mainWork) || hasAnyBundleContent(draftWork)
-            || "ready".equals(draftPhase) || "enriching".equals(mainPhase)) {
+            || "ready".equals(draftPhase)) {
             phase = "enriching";
         } else {
             phase = mainPhase.isEmpty() ? "draft" : mainPhase;
@@ -1683,7 +1778,15 @@ final class SidebarAiService {
             JSONObject bundle = new JSONObject(text);
             ensureStructured(bundle);
             JSONArray overview = bundle.optJSONArray("overview");
-            if (overview == null || overview.length() == 0) return null;
+            if (overview == null || overview.length() == 0) {
+                String ph = stringValue(bundle, "phase").trim();
+                JSONObject fin = bundle.optJSONObject("final");
+                JSONObject dr = bundle.optJSONObject("draft");
+                boolean pausedState = "paused".equals(ph)
+                    || (fin != null && "paused".equals(stringValue(fin, "phase").trim()))
+                    || (dr != null && "paused".equals(stringValue(dr, "phase").trim()));
+                if (!pausedState) return null;
+            }
             bundle.put("bvid", bvid.trim());
             if (!bundle.has("revision") || bundle.isNull("revision")) bundle.put("revision", 1);
             if (stringValue(bundle, "phase").trim().isEmpty()) bundle.put("phase", "ready");
@@ -1739,6 +1842,8 @@ final class SidebarAiService {
             initialBundles.remove(key);
             mergedSnapshots.remove(key);
             publishedRevisions.remove(key);
+            pausedRuns.remove(key);
+            pausedRuns.remove(initialKey(key));
             // Any running loop for the old generation will notice the change and stop.
             if (enriching.containsKey(key)) {
                 enriching.remove(key);
@@ -1747,6 +1852,8 @@ final class SidebarAiService {
         File file = cacheFile(key);
         if (file.exists()) //noinspection ResultOfMethodCallIgnored
             file.delete();
+        deletePausedRunFile(key);
+        deletePausedRunFile(initialKey(key));
     }
 
     boolean isLoopActive(String bvid) {
@@ -1798,11 +1905,22 @@ final class SidebarAiService {
         if (id.isEmpty()) return false;
         boolean any = false;
         boolean hadMain = false;
+        boolean pausedMain = hasPausedRun(id);
+        boolean pausedDraft = hasPausedRun(initialKey(id));
         String warning = "已停止生成；可以点「重新分析」重试。";
         synchronized (lock) {
             if (enriching.containsKey(id)) {
                 hadMain = true;
                 any = true;
+            }
+            if (pausedMain) {
+                hadMain = true;
+                any = true;
+                pausedRuns.remove(id);
+            }
+            if (pausedDraft) {
+                any = true;
+                pausedRuns.remove(initialKey(id));
             }
             List<String> keys = new ArrayList<>();
             for (String candidate : generations.keySet()) {
@@ -1819,7 +1937,7 @@ final class SidebarAiService {
             JSONObject bundle = bundles.get(id);
             if (bundle != null && hadMain) {
                 String phase = stringValue(bundle, "phase").trim();
-                if ("draft".equals(phase) || "enriching".equals(phase)) {
+                if ("draft".equals(phase) || "enriching".equals(phase) || "paused".equals(phase)) {
                     try {
                         bundle.put("phase", "ready");
                         bundle.put("agent_warning", warning);
@@ -1830,6 +1948,8 @@ final class SidebarAiService {
             }
             if (hadMain) enriching.remove(id);
         }
+        if (pausedMain) deletePausedRunFile(id);
+        if (pausedDraft) deletePausedRunFile(initialKey(id));
         publishMergedAndPersist(id);
         String entryId = chatIdFor(id);
         synchronized (store) {
@@ -2115,12 +2235,303 @@ final class SidebarAiService {
             Long current = enriching.get(key);
             if (current != null && current == generation) {
                 enriching.remove(key);
+                Long gen = generations.get(key);
+                if (gen != null && gen == generation) generations.remove(key);
                 removed = true;
             }
         }
         // Push one settle event so the Agent page flips its Stop control / waiting
         // footer back once the loop worker has actually exited.
-        if (removed && engine != null) engine.notifySidebarHistoryChanged(chatIdFor(key));
+        if (removed) {
+            refreshPausedPhaseIfNeeded(key);
+            if (engine != null) engine.notifySidebarHistoryChanged(chatIdFor(key));
+            resumePausedIfVisible(key);
+        }
+    }
+
+    // ------------------------------------------------------------ pause / resume analysis
+
+    /**
+     * Called when the player page closes. A running analysis lets the current
+     * round (thinking + its tool calls) finish, then pauses at the next round
+     * boundary. Nothing resumes until the same video is opened again.
+     */
+    void onVideoHidden(String bvid) {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty()) return;
+        synchronized (lock) {
+            hiddenVideos.add(id);
+        }
+    }
+
+    private boolean isVideoHidden(String bvid) {
+        String key = bvid == null ? "" : bvid.trim();
+        if (key.isEmpty()) return false;
+        synchronized (lock) {
+            return hiddenVideos.contains(key);
+        }
+    }
+
+    private File pauseFile(String genKey) {
+        String key = genKey == null ? "" : genKey.trim();
+        boolean initial = key.endsWith("#initial");
+        String base = initial ? key.substring(0, key.length() - "#initial".length()) : key;
+        return new File(cacheDir(), "pause-" + safeId(base) + (initial ? "-draft" : "") + ".json");
+    }
+
+    private void persistPausedRun(PausedRun run) {
+        if (run == null) return;
+        try {
+            AgentStore.writeText(pauseFile(run.genKey), run.toJson().toString());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void deletePausedRunFile(String genKey) {
+        try {
+            File file = pauseFile(genKey);
+            if (file.exists()) //noinspection ResultOfMethodCallIgnored
+                file.delete();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private PausedRun peekPausedRun(String genKey) {
+        String key = genKey == null ? "" : genKey.trim();
+        if (key.isEmpty()) return null;
+        synchronized (lock) {
+            PausedRun mem = pausedRuns.get(key);
+            if (mem != null) return mem;
+        }
+        try {
+            File file = pauseFile(key);
+            if (!file.exists()) return null;
+            JSONObject json = new JSONObject(AgentStore.readText(file));
+            PausedRun run = PausedRun.fromJson(json);
+            if (run == null) return null;
+            if (run.genKey == null || run.genKey.isEmpty()) run.genKey = key;
+            synchronized (lock) {
+                if (!pausedRuns.containsKey(key)) pausedRuns.put(key, run);
+            }
+            return run;
+        } catch (Throwable ignored) {
+            deletePausedRunFile(key);
+            return null;
+        }
+    }
+
+    private boolean hasPausedRun(String genKey) {
+        String key = genKey == null ? "" : genKey.trim();
+        if (key.isEmpty()) return false;
+        synchronized (lock) {
+            if (pausedRuns.containsKey(key)) return true;
+        }
+        try {
+            return pauseFile(key).exists();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private PausedRun takePausedRun(String genKey) {
+        String key = genKey == null ? "" : genKey.trim();
+        if (key.isEmpty()) return null;
+        PausedRun run = peekPausedRun(key);
+        synchronized (lock) {
+            pausedRuns.remove(key);
+        }
+        deletePausedRunFile(key);
+        return run;
+    }
+
+    private static JSONArray encodeWatchSeen(List<String[]> watchSeen) {
+        JSONArray arr = new JSONArray();
+        if (watchSeen == null) return arr;
+        for (String[] seen : watchSeen) {
+            if (seen == null || seen.length < 2) continue;
+            try {
+                arr.put(new JSONArray().put(seen[0] == null ? "" : seen[0])
+                    .put(seen[1] == null ? "0" : seen[1]));
+            } catch (Throwable ignored) {
+            }
+        }
+        return arr;
+    }
+
+    private static List<String[]> decodeWatchSeen(JSONArray arr) {
+        List<String[]> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i += 1) {
+            JSONArray pair = arr.optJSONArray(i);
+            if (pair == null || pair.length() < 2) continue;
+            out.add(new String[]{pair.optString(0, ""), pair.optString(1, "0")});
+        }
+        return out;
+    }
+
+    private static JSONObject encodeToolState(AgentModels.ToolState state) {
+        JSONObject out = new JSONObject();
+        if (state == null) return out;
+        try {
+            out.put("opened_bvid", state.openedBvid == null ? "" : state.openedBvid);
+            out.put("opened_title", state.openedTitle == null ? "" : state.openedTitle);
+            out.put("opened_aid", state.openedAid);
+            out.put("opened_cid", state.openedCid);
+            out.put("opened_duration_s", state.openedDurationS);
+            out.put("opened_up_name", state.openedUpName == null ? "" : state.openedUpName);
+            out.put("opened_up_mid", state.openedUpMid);
+            out.put("work_dir", state.workDir == null ? "" : state.workDir);
+            out.put("clip_count", state.clipCount);
+            out.put("chat", state.chat);
+            JSONArray cues = new JSONArray();
+            if (state.openedCues != null) {
+                for (AgentModels.VideoCue cue : state.openedCues) {
+                    if (cue == null) continue;
+                    cues.put(new JSONObject().put("start_s", cue.startS).put("end_s", cue.endS)
+                        .put("text", cue.text == null ? "" : cue.text));
+                }
+            }
+            out.put("opened_cues", cues);
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static AgentModels.ToolState decodeToolState(JSONObject in, OpenedVideo opened) {
+        AgentModels.ToolState state = new AgentModels.ToolState();
+        if (in != null && in.length() > 0) {
+            state.openedBvid = in.optString("opened_bvid", "");
+            state.openedTitle = in.optString("opened_title", "");
+            state.openedAid = in.optLong("opened_aid", 0L);
+            state.openedCid = in.optLong("opened_cid", 0L);
+            state.openedDurationS = in.optLong("opened_duration_s", 0L);
+            state.openedUpName = in.optString("opened_up_name", "");
+            state.openedUpMid = in.optLong("opened_up_mid", 0L);
+            state.workDir = in.optString("work_dir", "");
+            state.clipCount = in.optInt("clip_count", 0);
+            state.chat = in.optBoolean("chat", true);
+            JSONArray cues = in.optJSONArray("opened_cues");
+            if (cues != null) {
+                for (int i = 0; i < cues.length(); i += 1) {
+                    JSONObject c = cues.optJSONObject(i);
+                    if (c == null) continue;
+                    state.openedCues.add(new AgentModels.VideoCue(c.optDouble("start_s", 0.0),
+                        c.optDouble("end_s", 0.0), c.optString("text", "")));
+                }
+            }
+            if (!state.openedBvid.isEmpty() || !state.workDir.isEmpty()) return state;
+        }
+        if (opened != null) {
+            state.openedBvid = opened.bvid;
+            state.openedTitle = opened.title;
+            state.openedAid = opened.aid;
+            state.openedCid = opened.cid;
+            state.openedDurationS = opened.durationS;
+            state.openedUpName = opened.upName;
+            state.openedUpMid = opened.upMid;
+            if (opened.cues != null) state.openedCues.addAll(opened.cues);
+            state.chat = true;
+        }
+        return state;
+    }
+
+    private void savePausedRun(String bvid, JSONArray messages, TurnResult result, List<String[]> watchSeen,
+                               AgentModels.ToolState toolState, String stepPrefix, String runTag,
+                               int turnOffset, int maxTurns, SidebarStage stage) {
+        String key = taskKeyFor(bvid);
+        PausedRun run = new PausedRun();
+        run.genKey = key;
+        run.bvid = bvid == null ? "" : bvid.trim();
+        run.initial = inInitialTask();
+        run.stage = stage == SidebarStage.Draft ? "draft" : "final";
+        run.stepPrefix = stepPrefix == null ? "" : stepPrefix;
+        run.runTag = runTag == null ? "" : runTag;
+        run.turnOffset = turnOffset;
+        run.maxTurns = maxTurns;
+        run.turns = result.turns;
+        run.mutated = result.mutated;
+        run.stopped = result.stopped;
+        run.lastContent = result.lastContent == null ? "" : result.lastContent;
+        run.turnLog = new ArrayList<>(result.turnLog);
+        run.messages = cloneArray(messages);
+        run.watchSeen = encodeWatchSeen(watchSeen);
+        run.toolState = encodeToolState(toolState);
+        run.savedAtMs = System.currentTimeMillis();
+        synchronized (lock) {
+            if (pausedRuns.size() >= 64) pausedRuns.clear();
+            pausedRuns.put(key, run);
+        }
+        persistPausedRun(run);
+        Log.i(PAUSE_TAG, "paused key=" + key + " stage=" + run.stage + " turns=" + run.turns
+            + " mutated=" + run.mutated + " messages=" + run.messages.length());
+    }
+
+    /** Resume any paused final/draft task for the video (only while the player is visible). */
+    private boolean resumePausedTasks(String bvid, ProviderStore.Config config) {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty() || config == null || !config.usable() || isVideoHidden(id)) return false;
+        boolean started = false;
+        PausedRun mainRun = peekPausedRun(id);
+        if (mainRun != null && "final".equals(mainRun.stage)) {
+            Long generation = claimResumedEnrichment(id);
+            if (generation != null) {
+                PausedRun run = takePausedRun(id);
+                if (run != null) {
+                    Log.i(PAUSE_TAG, "resume key=" + id + " stage=final fromTurn=" + run.turns + " gen=" + generation);
+                    startPausedFinalTask(id, generation, config, run);
+                    started = true;
+                } else {
+                    cancelGenerationById(generation);
+                    synchronized (lock) {
+                        Long cur = enriching.get(id);
+                        if (cur != null && cur == generation) enriching.remove(id);
+                    }
+                }
+            }
+        }
+        String draftKey = initialKey(id);
+        PausedRun draftRun = peekPausedRun(draftKey);
+        if (draftRun != null && "draft".equals(draftRun.stage)) {
+            Long generation = null;
+            synchronized (lock) {
+                if (!generations.containsKey(draftKey)) generation = nextGenerationKey(draftKey);
+            }
+            if (generation != null) {
+                PausedRun run = takePausedRun(draftKey);
+                if (run != null) {
+                    Log.i(PAUSE_TAG, "resume key=" + draftKey + " stage=draft fromTurn=" + run.turns + " gen=" + generation);
+                    startPausedInitialTask(id, generation, config, run);
+                    started = true;
+                } else {
+                    finishInitialGeneration(id, generation);
+                }
+            }
+        }
+        return started;
+    }
+
+    private void resumePausedIfVisible(String bvid) {
+        String id = bvid == null ? "" : bvid.trim();
+        if (id.isEmpty() || isVideoHidden(id)) return;
+        if (!hasPausedRun(id) && !hasPausedRun(initialKey(id))) return;
+        ProviderStore.Config config = ProviderStore.active(context);
+        if (config == null || !config.usable()) return;
+        resumePausedTasks(id, config);
+    }
+
+    /** Recompute the merged phase after a worker exits so a paused analysis never reads as active. */
+    private void refreshPausedPhaseIfNeeded(String bvid) {
+        String key = bvid == null ? "" : bvid.trim();
+        if (key.isEmpty()) return;
+        boolean paused;
+        synchronized (lock) {
+            JSONObject main = bundles.get(key);
+            JSONObject draft = initialBundles.get(key);
+            paused = pausedRuns.containsKey(key) || pausedRuns.containsKey(initialKey(key))
+                || (main != null && "paused".equals(stringValue(main, "phase").trim()))
+                || (draft != null && "paused".equals(stringValue(draft, "phase").trim()));
+        }
+        if (paused) publishMergedAndPersist(key);
     }
 
     private void queuePendingSay(String bvid, String text) {
@@ -2173,6 +2584,9 @@ final class SidebarAiService {
     void focusVideoConversation(String bvid, String title) {
         String id = bvid == null ? "" : bvid.trim();
         if (id.isEmpty()) return;
+        synchronized (lock) {
+            hiddenVideos.remove(id);
+        }
         if (ProviderStore.hasUsableConfig(context)) prewarm(id);
         String entryId = chatIdFor(id);
         String draftId = initialChatIdFor(id);
@@ -2210,6 +2624,7 @@ final class SidebarAiService {
     /** Drop in-memory bundle caches for conversations removed by retention cleanup. */
     void dropCachedVideos(Set<String> bvids) {
         if (bvids == null || bvids.isEmpty()) return;
+        List<String> dropped = new ArrayList<>();
         synchronized (lock) {
             for (String raw : bvids) {
                 String key = raw == null ? "" : raw.trim();
@@ -2219,7 +2634,15 @@ final class SidebarAiService {
                 mergedSnapshots.remove(key);
                 publishedRevisions.remove(key);
                 pendingSays.remove(key);
+                hiddenVideos.remove(key);
+                pausedRuns.remove(key);
+                pausedRuns.remove(initialKey(key));
+                dropped.add(key);
             }
+        }
+        for (String key : dropped) {
+            deletePausedRunFile(key);
+            deletePausedRunFile(initialKey(key));
         }
     }
 
@@ -4336,13 +4759,45 @@ final class SidebarAiService {
                                      JSONArray messages, JSONArray tools, String stepPrefix, String runTag,
                                      int turnOffset, int maxTurns, SidebarStage stage,
                                      AgentModels.ToolState[] stateHolder) {
+        return runAgentTurns(config, opened, bvid, generation, messages, tools, stepPrefix, runTag,
+            turnOffset, maxTurns, stage, stateHolder, null);
+    }
+
+    private TurnResult runAgentTurns(ProviderStore.Config config, OpenedVideo opened, String bvid, long generation,
+                                     JSONArray messages, JSONArray tools, String stepPrefix, String runTag,
+                                     int turnOffset, int maxTurns, SidebarStage stage,
+                                     AgentModels.ToolState[] stateHolder, PausedRun resume) {
         TurnResult result = new TurnResult();
         List<String[]> watchSeen = new ArrayList<>();
         String model = modelLabel(config);
         boolean initialStage = stage != SidebarStage.Followup;
         boolean beforeOverview = initialStage;
+        if (resume != null) {
+            if (resume.messages != null) messages = resume.messages;
+            if (resume.stepPrefix != null && !resume.stepPrefix.isEmpty()) stepPrefix = resume.stepPrefix;
+            if (resume.runTag != null && !resume.runTag.isEmpty()) runTag = resume.runTag;
+            turnOffset = resume.turnOffset;
+            if (resume.maxTurns > 0) maxTurns = resume.maxTurns;
+            if ("draft".equals(resume.stage)) stage = SidebarStage.Draft;
+            else if ("final".equals(resume.stage)) stage = SidebarStage.Final;
+            initialStage = stage != SidebarStage.Followup;
+            beforeOverview = initialStage;
+            result.turns = Math.max(0, resume.turns);
+            result.mutated = resume.mutated;
+            result.stopped = resume.stopped;
+            result.lastContent = resume.lastContent == null ? "" : resume.lastContent;
+            result.turnLog.addAll(resume.turnLog);
+            watchSeen.addAll(decodeWatchSeen(resume.watchSeen));
+            stateHolder[0] = decodeToolState(resume.toolState, opened);
+        }
         while (result.turns < maxTurns) {
             if (!generationCurrent(bvid, generation)) return result;
+            if (stage != SidebarStage.Followup && isVideoHidden(bvid)) {
+                result.paused = true;
+                savePausedRun(bvid, messages, result, watchSeen, stateHolder[0], stepPrefix, runTag,
+                    turnOffset, maxTurns, stage);
+                return result;
+            }
             int round = turnOffset + result.turns + 1;
             String thinkId = stepPrefix + "-" + runTag + "-t" + round + "-think";
             AgentModels.Step runningThink = new AgentModels.Step();
@@ -4862,6 +5317,92 @@ final class SidebarAiService {
         }
     }
 
+    /** Continue a paused finalize loop from its round-boundary checkpoint. */
+    private void startPausedFinalTask(final String bvid, final long generation,
+                                      final ProviderStore.Config config, final PausedRun run) {
+        try {
+            analysisWorkers.execute(new Runnable() {
+                @Override
+                public void run() {
+                    TaskCtx ctx = new TaskCtx(bvid, chatIdFor(bvid), bvid, false);
+                    try {
+                        runAsTask(ctx, new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    if (!generationCurrent(bvid, generation)) return;
+                                    ensureMainWorkingBundle(bvid, config);
+                                    OpenedVideo opened;
+                                    try {
+                                        opened = openedOrOpen(bvid);
+                                    } catch (Throwable error) {
+                                        failGeneration(bvid, generation,
+                                            "读取视频信息失败：" + AgentEngine.messageOf(error) + "；请点「重新分析」重试。", "enrich");
+                                        return;
+                                    }
+                                    if (!generationCurrent(bvid, generation)) return;
+                                    setPhase(bvid, generation, "enriching");
+                                    markLiveState(bvid, "running", "AI 陪看 · 正在定稿…");
+                                    JSONObject working = taskBundle(bvid);
+                                    if (working == null) working = placeholderBundle(bvid, modelLabel(config), 1L);
+                                    boolean completed = runFinalStage(opened, bvid, generation, config, working, null, run);
+                                    if (!completed || !generationCurrent(bvid, generation)) return;
+                                    dispatchPendingFollowupsConcurrent(opened, bvid, config);
+                                } catch (Throwable error) {
+                                    if (generationCurrent(bvid, generation)) {
+                                        failGeneration(bvid, generation,
+                                            "AI 陪看生成失败：" + AgentEngine.messageOf(error) + "；请点「重新分析」重试。", "enrich");
+                                    }
+                                }
+                            }
+                        });
+                    } finally {
+                        releaseEnrichment(bvid, generation);
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            failGeneration(bvid, generation,
+                "AI 陪看生成失败：" + AgentEngine.messageOf(error) + "；请点「重新分析」重试。", "enrich");
+            releaseEnrichment(bvid, generation);
+        }
+    }
+
+    /** Continue a paused initial draft loop from its round-boundary checkpoint. */
+    private void startPausedInitialTask(final String bvid, final long generation,
+                                        final ProviderStore.Config config, final PausedRun run) {
+        try {
+            analysisWorkers.execute(new Runnable() {
+                @Override
+                public void run() {
+                    TaskCtx ctx = new TaskCtx(bvid, initialChatIdFor(bvid), initialKey(bvid), true);
+                    try {
+                        runAsTask(ctx, new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    ensureMainWorkingBundle(bvid, config);
+                                    runInitialGeneration(bvid, generation, config, run);
+                                } catch (Throwable error) {
+                                    if (generationCurrent(bvid, generation)) {
+                                        failGeneration(bvid, generation,
+                                            "初稿生成失败：" + AgentEngine.messageOf(error) + "；进阶主线不受影响。", "draft-error");
+                                    }
+                                }
+                            }
+                        });
+                    } finally {
+                        finishInitialGeneration(bvid, generation);
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            failGeneration(bvid, generation,
+                "初稿生成失败：" + AgentEngine.messageOf(error) + "；进阶主线不受影响。", "draft-start");
+            finishInitialGeneration(bvid, generation);
+        }
+    }
+
     private void ensureMainWorkingBundle(String bvid, ProviderStore.Config config) {
         String key = bvid == null ? "" : bvid.trim();
         synchronized (lock) {
@@ -4894,8 +5435,8 @@ final class SidebarAiService {
         markLiveState(bvid, "running", "AI 陪看 · 正在定稿…");
         if (peaksText == null) peaksText = peaksFor(opened).text;
         if (!generationCurrent(bvid, generation)) return;
-        runFinalStage(opened, bvid, generation, config, bundle, peaksText);
-        if (!generationCurrent(bvid, generation)) return;
+        boolean completed = runFinalStage(opened, bvid, generation, config, bundle, peaksText, null);
+        if (!completed || !generationCurrent(bvid, generation)) return;
         drainPendingFollowups(opened, bvid, generation, config);
     }
 
@@ -4904,26 +5445,39 @@ final class SidebarAiService {
      * bundle to ready with warning/assistant row/note and token accounting. Used
      * both right after the draft stage and when resuming an unfinished enriching.
      */
-    private void runFinalStage(OpenedVideo opened, String bvid, long generation, ProviderStore.Config config,
-                               JSONObject bundle, String peaksText) {
-        if (bundle == null || !generationCurrent(bvid, generation)) return;
+    private boolean runFinalStage(OpenedVideo opened, String bvid, long generation, ProviderStore.Config config,
+                                  JSONObject bundle, String peaksText, PausedRun resume) {
+        if (bundle == null || !generationCurrent(bvid, generation)) return false;
         String entryId = chatIdFor(bvid);
         String draftText = clip(overviewText(bundle), 12000);
         JSONArray tools = agentToolDefinitions();
-        String enrichInput = enrichInput(opened, bundle, peaksText == null ? "" : peaksText);
-        long now = System.currentTimeMillis();
-        AgentModels.Step prompt = promptStepEnrich(enrichInput, now);
-        upsertProcessSteps(bvid, Collections.singletonList(prompt), null, true);
         JSONArray messages = new JSONArray();
-        try {
-            messages.put(new JSONObject().put("role", "user").put("content", enrichInput));
-        } catch (Throwable ignored) {
+        String runTag;
+        AgentModels.ToolState[] stateHolder;
+        if (resume == null) {
+            String enrichInput = enrichInput(opened, bundle, peaksText == null ? "" : peaksText);
+            long now = System.currentTimeMillis();
+            AgentModels.Step prompt = promptStepEnrich(enrichInput, now);
+            upsertProcessSteps(bvid, Collections.singletonList(prompt), null, true);
+            try {
+                messages.put(new JSONObject().put("role", "user").put("content", enrichInput));
+            } catch (Throwable ignored) {
+            }
+            runTag = generation + "-" + now;
+            stateHolder = new AgentModels.ToolState[]{sidebarAgentState(opened, "final-" + runTag)};
+        } else {
+            runTag = resume.runTag == null || resume.runTag.isEmpty()
+                ? (generation + "-" + System.currentTimeMillis()) : resume.runTag;
+            stateHolder = new AgentModels.ToolState[]{null};
         }
-        String runTag = generation + "-" + now;
-        AgentModels.ToolState[] stateHolder = new AgentModels.ToolState[]{sidebarAgentState(opened, "final-" + runTag)};
         TurnResult result = runAgentTurns(config, opened, bvid, generation, messages, tools,
-            "side-enrich", runTag, 0, SIDEBAR_FINAL_MAX_TURNS, SidebarStage.Final, stateHolder);
-        if (!generationCurrent(bvid, generation)) return;
+            "side-enrich", runTag, 0, SIDEBAR_FINAL_MAX_TURNS, SidebarStage.Final, stateHolder, resume);
+        if (!generationCurrent(bvid, generation)) return false;
+        if (result.paused) {
+            setPhase(bvid, generation, "paused");
+            markLiveState(bvid, "idle", "AI 陪看 · 已暂停，回到视频后继续");
+            return false;
+        }
         String warning = null;
         if (!result.mutated) {
             warning = "Agent Loop 没有完成任何修改，当前仍为快速初稿，结果不完整；请点「重新分析」重试。";
@@ -4945,7 +5499,7 @@ final class SidebarAiService {
         }
         setAgentWarning(bvid, generation, warning);
         JSONObject updated = setPhase(bvid, generation, "ready");
-        if (updated == null) return;
+        if (updated == null) return false;
         injectFinishedContext(bvid, "overview", overviewText(updated));
         injectFinishedContext(bvid, "analysis", analysisContextText(updated));
         JSONObject mergedSnapshot = publishMergedAndPersist(bvid);
@@ -4991,6 +5545,7 @@ final class SidebarAiService {
         }
         engine.notifySidebarHistoryChanged(entryId);
         notifyProcessChanged(bvid);
+        return true;
     }
 
     // ------------------------------------------------------------ generation conversation
@@ -5468,8 +6023,8 @@ final class SidebarAiService {
         if (enriching == null || !generationCurrent(bvid, generation)) return;
         markLiveState(bvid, "running", "AI 陪看 · 正在定稿…");
         if (peaks.text == null) peaks = peaksFor(opened);
-        runFinalStage(opened, bvid, generation, config, enriching, peaks.text);
-        if (!generationCurrent(bvid, generation)) return;
+        boolean completed = runFinalStage(opened, bvid, generation, config, enriching, peaks.text, null);
+        if (!completed || !generationCurrent(bvid, generation)) return;
         drainPendingFollowups(opened, bvid, generation, config);
     }
 
@@ -5546,6 +6101,8 @@ final class SidebarAiService {
             runCancelFlags.remove(generation);
             activeAskHandles.remove(generation);
         }
+        refreshPausedPhaseIfNeeded(bvid);
+        resumePausedIfVisible(bvid);
     }
 
 
@@ -5569,13 +6126,17 @@ final class SidebarAiService {
         markLiveState(bvid, "running", "AI 陪看 · 正在定稿…");
         JSONObject working = taskBundle(bvid);
         if (working == null) working = placeholderBundle(bvid, modelLabel(config), 1L);
-        runFinalStage(opened, bvid, generation, config, working, peaks.text);
-        if (!generationCurrent(bvid, generation)) return;
+        boolean completed = runFinalStage(opened, bvid, generation, config, working, peaks.text, null);
+        if (!completed || !generationCurrent(bvid, generation)) return;
         dispatchPendingFollowupsConcurrent(opened, bvid, config);
     }
 
     /** Separate initial conversation: quick draft in its own chat and workspace. */
     private void runInitialGeneration(String bvid, long generation, ProviderStore.Config config) {
+        runInitialGeneration(bvid, generation, config, null);
+    }
+
+    private void runInitialGeneration(String bvid, long generation, ProviderStore.Config config, PausedRun resume) {
         if (!generationCurrent(bvid, generation)) return;
         OpenedVideo opened;
         try {
@@ -5586,25 +6147,40 @@ final class SidebarAiService {
             return;
         }
         if (!generationCurrent(bvid, generation)) return;
-        PeaksResult peaks = peaksFor(opened);
-        if (!generationCurrent(bvid, generation)) return;
-        updateGenerationMeta(bvid, generation, opened, peaks.items);
-        if (!generationCurrent(bvid, generation)) return;
-        String draftPrompt = quickPrompt(opened, peaks.text);
-        long now = System.currentTimeMillis();
-        AgentModels.Step quickPromptStep = promptStepQuick(draftPrompt, now);
-        upsertProcessSteps(bvid, Collections.singletonList(quickPromptStep), null, true);
         JSONArray tools = agentToolDefinitions();
         JSONArray messages = new JSONArray();
-        try {
-            messages.put(new JSONObject().put("role", "user").put("content", draftPrompt));
-        } catch (Throwable ignored) {
+        String draftTag;
+        AgentModels.ToolState[] draftState;
+        if (resume == null) {
+            PeaksResult peaks = peaksFor(opened);
+            if (!generationCurrent(bvid, generation)) return;
+            updateGenerationMeta(bvid, generation, opened, peaks.items);
+            if (!generationCurrent(bvid, generation)) return;
+            String draftPrompt = quickPrompt(opened, peaks.text);
+            long now = System.currentTimeMillis();
+            AgentModels.Step quickPromptStep = promptStepQuick(draftPrompt, now);
+            upsertProcessSteps(bvid, Collections.singletonList(quickPromptStep), null, true);
+            try {
+                messages.put(new JSONObject().put("role", "user").put("content", draftPrompt));
+            } catch (Throwable ignored) {
+            }
+            draftTag = generation + "-" + now;
+            draftState = new AgentModels.ToolState[]{sidebarAgentState(opened, "draft-" + draftTag)};
+        } else {
+            draftTag = resume.runTag == null || resume.runTag.isEmpty()
+                ? (generation + "-" + System.currentTimeMillis()) : resume.runTag;
+            draftState = new AgentModels.ToolState[]{null};
+            setPhase(bvid, generation, "draft");
+            markLiveState(bvid, "running", "AI 陪看 · 正在生成初稿…");
         }
-        String draftTag = generation + "-" + now;
-        AgentModels.ToolState[] draftState = new AgentModels.ToolState[]{sidebarAgentState(opened, "draft-" + draftTag)};
         TurnResult draftResult = runAgentTurns(config, opened, bvid, generation, messages, tools,
-            "side-draft", draftTag, 0, SIDEBAR_AGENT_MAX_TURNS, SidebarStage.Draft, draftState);
+            "side-draft", draftTag, 0, SIDEBAR_AGENT_MAX_TURNS, SidebarStage.Draft, draftState, resume);
         if (!generationCurrent(bvid, generation)) return;
+        if (draftResult.paused) {
+            setPhase(bvid, generation, "paused");
+            markLiveState(bvid, "idle", "AI 陪看 · 初稿已暂停，回到视频后继续");
+            return;
+        }
         JSONObject bundle = taskBundle(bvid);
         if (bundle == null) bundle = placeholderBundle(bvid, modelLabel(config), 1L);
         boolean hasOverview = hasOverviewContent(bundle);
@@ -6151,8 +6727,22 @@ final class SidebarAiService {
      * a stale draft returns null so the caller restarts it as a fresh generation.
      */
     private JSONObject tryResumeOrFocusCached(String id, ProviderStore.Config config) {
+        boolean resumedPaused = resumePausedTasks(id, config);
         JSONObject cached = cachedBundle(id);
-        if (cached == null) return null;
+        if (cached == null) {
+            if (resumedPaused) {
+                focusSidebarConversation(id);
+                JSONObject minimal = new JSONObject();
+                try {
+                    minimal.put("bvid", id);
+                    minimal.put("phase", "enriching");
+                    minimal.put("revision", 1L);
+                } catch (Throwable ignored) {
+                }
+                return minimal;
+            }
+            return null;
+        }
         String phase = stringValue(cached, "phase").trim();
         if (phase.isEmpty()) phase = "ready";
         if ("ready".equals(phase)) {
@@ -6165,6 +6755,15 @@ final class SidebarAiService {
         if (isLoopActive(id)) {
             focusSidebarConversation(id);
             return cached;
+        }
+        if ("paused".equals(phase)) {
+            // Resume checkpoints were already attempted above. If the video is
+            // closed, or a checkpoint is still waiting for the previous worker to
+            // exit, keep the paused bundle instead of restarting a fresh analysis.
+            if (resumedPaused || isVideoHidden(id) || hasPausedRun(id) || hasPausedRun(initialKey(id))) {
+                focusSidebarConversation(id);
+                return cached;
+            }
         }
         if ("enriching".equals(phase) && !overviewText(cached).trim().isEmpty()) {
             Long generation = claimResumedEnrichment(id);
