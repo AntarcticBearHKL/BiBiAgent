@@ -2341,7 +2341,7 @@ final class CommentsPanelView extends FrameLayout {
                     image = this.tiles.get(i2);
                 } else {
                     image = new ImageView(getContext());
-                    image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                     image.setBackground(NativeTheme.rounded(NativeTheme.mediaPlaceholder(getContext()), NativeTheme.dp(getContext(), 9.0f)));
                     image.setClipToOutline(true);
                     final int index = i2;
@@ -2434,12 +2434,6 @@ final class CommentsPanelView extends FrameLayout {
             }
         }
 
-        private int tileWidth(int index, int available) {
-            float ratio = index < this.ratios.size() ? this.ratios.get(index).floatValue() : 1.3333334f;
-            float width = Math.max(1.0f, this.tileHeight * ratio);
-            return Math.max(1, Math.min(available, Math.round(width)));
-        }
-
         private void plan(int width) {
             int count = this.tiles.size();
             this.childX = new int[count];
@@ -2449,15 +2443,14 @@ final class CommentsPanelView extends FrameLayout {
             int x = 0;
             int y = 0;
             for (int i = 0; i < count; i++) {
-                int w = tileWidth(i, Math.max(1, width));
-                if (x > 0 && this.gap + x + w > width) {
+                if (x > 0 && this.gap + x + size > width) {
                     x = 0;
                     y += size + this.gap;
                 }
                 this.childX[i] = x;
                 this.childY[i] = y;
-                this.childW[i] = w;
-                x += this.gap + w;
+                this.childW[i] = size;
+                x += this.gap + size;
             }
             this.plannedHeight = count == 0 ? 0 : y + size;
         }
