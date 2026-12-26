@@ -100,10 +100,10 @@ final class HomeGridCardView extends LinearLayout {
         more.setTextColor(-1);
         more.setTextSize(2, 19.0f);
         more.setTypeface(NativeTheme.titleTypeface());
+        more.setShadowLayer(3.0f, 1.0f, 1.0f, -872415232);
         more.setGravity(17);
         more.setIncludeFontPadding(false);
         more.setContentDescription("更多操作");
-        more.setBackground(NativeTheme.rounded(0x66000000, NativeTheme.dp(context, 15.0f)));
         FrameLayout.LayoutParams moreParams = new FrameLayout.LayoutParams(
             NativeTheme.dp(context, 30.0f), NativeTheme.dp(context, 30.0f));
         moreParams.gravity = 8388661;
