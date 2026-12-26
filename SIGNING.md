@@ -19,6 +19,34 @@ installed over an existing debug install:
 # app\build\outputs\apk\release\app-release.apk
 ```
 
+### Android update channels (stable / beta)
+
+The app's `设置 → 更新 → 下载测试版` switch controls which GitHub Releases are
+eligible:
+
+- **Off (stable)**: only normal releases are considered; prereleases and tags
+  with a beta/rc/test suffix are ignored.
+- **On (beta)**: both stable and beta releases are considered, picking the
+  highest SemVer version. A final release outranks a beta/rc of the same base
+  version.
+
+Publish convention (always upload the signed `app-release.apk`):
+
+```powershell
+# Stable: normal release, vX.Y.Z, versionCode must increase.
+gh release create v1.0.2 app\build\outputs\apk\release\app-release.apk `
+  --title "BiBiAgent Mobile 1.0.2" --notes "正式版更新说明"
+
+# Beta: prerelease, vX.Y.Z-beta.N, versionName "X.Y.Z-beta.N", versionCode higher than the last beta/stable.
+gh release create v1.0.3-beta.1 app\build\outputs\apk\release\app-release.apk `
+  --title "BiBiAgent Mobile 1.0.3 Beta 1" --prerelease --notes "测试版更新说明"
+```
+
+In the GitHub web UI, mark beta releases with **Set as a pre-release** (or
+`--prerelease` in `gh`). Keep the numeric `versionCode` strictly increasing for
+every published APK so Android can install it over the previous build and the
+in-app updater can accept it.
+
 ## iOS
 
 The `ios-native` GitHub Actions workflow builds an unsigned device IPA. The IPA

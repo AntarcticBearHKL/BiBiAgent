@@ -445,10 +445,16 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         addLogout();
         addSection("更新");
         addInfo("当前版本", UpdateManager.currentVersion(this.context));
-        addNavigation("检查更新", "GitHub", new Runnable() {
+        addNavigation("检查更新", "", new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
                 UpdateManager.manualCheck(SettingsHomeView.this.context);
+            }
+        });
+        addToggle("下载测试版", UpdateManager.betaUpdate(this.context), new SettingsToggle.OnCheckedChangeListener() {
+            @Override // com.bibiagent.app.SettingsToggle.OnCheckedChangeListener
+            public void onCheckedChanged(SettingsToggle button, boolean checked) {
+                UpdateManager.setBetaUpdate(SettingsHomeView.this.context, checked);
             }
         });
         addToggle("自动更新", UpdateManager.autoUpdate(this.context), new SettingsToggle.OnCheckedChangeListener() {
@@ -457,7 +463,6 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
                 UpdateManager.setAutoUpdate(SettingsHomeView.this.context, checked);
             }
         });
-        addNote("自动更新会从 GitHub Releases 下载新版本并打开系统安装器覆盖安装；首次使用需允许安装未知应用。");
         closeSection();
         for (int i = rootStart; i < rootEnd; i++) {
             this.list.getChildAt(i).setVisibility(this.section < 0 ? 0 : 8);
@@ -864,9 +869,12 @@ final class SettingsHomeView extends FrameLayout implements SideLyingMode.Listen
         FrameLayout trailing = new FrameLayout(this.context);
         LinearLayout.LayoutParams trailingParams = new LinearLayout.LayoutParams(dp(72.0f), -1);
         linearLayoutRow.addView(trailing, trailingParams);
-        TextView valueView = valueView(value);
-        FrameLayout.LayoutParams valueParams = new FrameLayout.LayoutParams(dp(56.0f), -2, 8388627);
-        trailing.addView(valueView, valueParams);
+        TextView valueView = null;
+        if (value != null && !value.isEmpty()) {
+            valueView = valueView(value);
+            FrameLayout.LayoutParams valueParams = new FrameLayout.LayoutParams(dp(56.0f), -2, 8388627);
+            trailing.addView(valueView, valueParams);
+        }
         TextView chevron = new TextView(this.context);
         chevron.setText("›");
         chevron.setTextSize(2, 15.0f);

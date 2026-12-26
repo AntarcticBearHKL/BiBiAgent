@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -34,27 +36,51 @@ final class UpdateManager {
     private static final String REPO = "AntarcticBearHKL/BiBiAgent-Mobile";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases?per_page=30";
     private static final String KEY_AUTO = "github_auto_update";
+    private static final String KEY_BETA = "github_beta_update";
     private static final String KEY_LAST_CHECK = "github_last_check";
     private static final long CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L;
+    private static final Pattern VERSION_PATTERN = Pattern.compile(
+        "^\\s*[vV]?(\\d+(?:\\.\\d+)*)(?:[-._]?([0-9A-Za-z][0-9A-Za-z._-]*))?\\s*$");
+    private static final Pattern PRERELEASE_HINT = Pattern.compile(
+        "(?i)(alpha|beta|rc|pre|preview|test|dev|nightly)");
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static volatile boolean checking;
+
+    static final class VersionInfo {
+        final int[] core;
+        final String[] pre;
+        final boolean valid;
+
+        VersionInfo(int[] core, String[] pre, boolean valid) {
+            this.core = core;
+            this.pre = pre;
+            this.valid = valid;
+        }
+
+        boolean isPrerelease() {
+            return this.pre.length > 0;
+        }
+    }
 
     static final class ReleaseInfo {
         final String apkUrl;
         final String body;
         final String name;
+        final boolean prerelease;
         final long size;
         final String tag;
-        final int[] version;
+        final VersionInfo version;
 
-        ReleaseInfo(String tag, String name, String body, String apkUrl, long size, int[] version) {
+        ReleaseInfo(String tag, String name, String body, String apkUrl, long size,
+                    VersionInfo version, boolean prerelease) {
             this.tag = tag;
             this.name = name;
             this.body = body;
             this.apkUrl = apkUrl;
             this.size = size;
             this.version = version;
+            this.prerelease = prerelease;
         }
     }
 
@@ -68,6 +94,17 @@ final class UpdateManager {
     static void setAutoUpdate(Context context, boolean value) {
         NativeTheme.prefs(context).edit().putBoolean(KEY_AUTO, value).apply();
         if (value) {
+            check(context, false);
+        }
+    }
+
+    static boolean betaUpdate(Context context) {
+        return NativeTheme.prefs(context).getBoolean(KEY_BETA, false);
+    }
+
+    static void setBetaUpdate(Context context, boolean value) {
+        NativeTheme.prefs(context).edit().putBoolean(KEY_BETA, value).apply();
+        if (value && autoUpdate(context)) {
             check(context, false);
         }
     }
@@ -122,7 +159,7 @@ final class UpdateManager {
             public void run() {
                 final ReleaseInfo latest;
                 try {
-                    latest = fetchLatest();
+                    latest = fetchLatest(betaUpdate(app));
                 } catch (Throwable error) {
                     Log.w(TAG, "check failed", error);
                     MAIN.post(new Runnable() {
@@ -156,7 +193,8 @@ final class UpdateManager {
                         if (!manual && !autoUpdate(app)) {
                             return;
                         }
-                        toast(app, "发现新版本 " + displayVersion(latest) + "，正在下载…");
+                        toast(app, (latest.prerelease ? "发现测试版 " : "发现新版本 ")
+                            + displayVersion(latest) + "，正在下载…");
                         downloadAndInstall(app, latest);
                     }
                 });
@@ -164,7 +202,7 @@ final class UpdateManager {
         });
     }
 
-    private static ReleaseInfo fetchLatest() throws Exception {
+    private static ReleaseInfo fetchLatest(boolean includeBeta) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(API).openConnection();
         connection.setRequestProperty("Accept", "application/vnd.github+json");
         connection.setRequestProperty("User-Agent", "BiBiAgent-Android");
@@ -183,7 +221,16 @@ final class UpdateManager {
                     continue;
                 }
                 String tag = release.optString("tag_name", "");
-                int[] version = parseVersion(tag);
+                VersionInfo version = parseVersion(tag);
+                if (!version.valid) {
+                    continue;
+                }
+                boolean prerelease = release.optBoolean("prerelease", false)
+                    || version.isPrerelease()
+                    || PRERELEASE_HINT.matcher(tag).find();
+                if (prerelease && !includeBeta) {
+                    continue;
+                }
                 JSONArray assets = release.optJSONArray("assets");
                 if (assets == null) {
                     continue;
@@ -205,12 +252,14 @@ final class UpdateManager {
                 if (apkUrl.isEmpty()) {
                     continue;
                 }
-                if (best == null || compareVersions(version, best.version) > 0) {
+                int comparison = best == null ? 1 : compareVersions(version, best.version);
+                if (comparison > 0 || (comparison == 0 && best.prerelease && !prerelease)) {
                     String name = release.optString("name", "");
                     if (name.isEmpty()) {
                         name = tag;
                     }
-                    best = new ReleaseInfo(tag, name, release.optString("body", ""), apkUrl, size, version);
+                    best = new ReleaseInfo(tag, name, release.optString("body", ""), apkUrl,
+                        size, version, prerelease);
                 }
             }
             return best;
@@ -329,36 +378,104 @@ final class UpdateManager {
         return value.isEmpty() ? release.tag : value;
     }
 
-    private static int[] parseVersion(String value) {
+    private static VersionInfo parseVersion(String value) {
         if (value == null) {
-            return new int[]{0};
+            return new VersionInfo(new int[]{0}, new String[0], false);
         }
-        Matcher matcher = Pattern.compile("(\\d+(?:\\.\\d+)*)").matcher(value);
-        if (!matcher.find()) {
-            return new int[]{0};
+        Matcher matcher = VERSION_PATTERN.matcher(value);
+        if (!matcher.matches()) {
+            return new VersionInfo(new int[]{0}, new String[0], false);
         }
         String[] parts = matcher.group(1).split("\\.");
-        int[] numbers = new int[Math.max(3, parts.length)];
+        int[] core = new int[Math.max(3, parts.length)];
         for (int i = 0; i < parts.length; i++) {
             try {
-                numbers[i] = Integer.parseInt(parts[i]);
+                core[i] = Integer.parseInt(parts[i]);
             } catch (Throwable ignored) {
-                numbers[i] = 0;
+                core[i] = 0;
             }
         }
-        return numbers;
+        List<String> identifiers = new ArrayList<String>();
+        String suffix = matcher.group(2);
+        if (suffix != null && !suffix.trim().isEmpty()) {
+            for (String piece : suffix.split("[.\\-_]+")) {
+                if (!piece.isEmpty()) {
+                    identifiers.add(piece);
+                }
+            }
+        }
+        return new VersionInfo(core, identifiers.toArray(new String[0]), true);
     }
 
-    private static int compareVersions(int[] left, int[] right) {
-        int length = Math.max(left.length, right.length);
+    private static int compareVersions(VersionInfo left, VersionInfo right) {
+        int length = Math.max(left.core.length, right.core.length);
         for (int i = 0; i < length; i++) {
-            int a = i < left.length ? left[i] : 0;
-            int b = i < right.length ? right[i] : 0;
+            int a = i < left.core.length ? left.core[i] : 0;
+            int b = i < right.core.length ? right.core[i] : 0;
             if (a != b) {
                 return a < b ? -1 : 1;
             }
         }
+        boolean leftPre = left.pre.length > 0;
+        boolean rightPre = right.pre.length > 0;
+        if (!leftPre && !rightPre) {
+            return 0;
+        }
+        // A release without a prerelease suffix outranks a beta of the same base.
+        if (!leftPre) {
+            return 1;
+        }
+        if (!rightPre) {
+            return -1;
+        }
+        int preLength = Math.max(left.pre.length, right.pre.length);
+        for (int i = 0; i < preLength; i++) {
+            if (i >= left.pre.length) {
+                return -1;
+            }
+            if (i >= right.pre.length) {
+                return 1;
+            }
+            String a = left.pre[i];
+            String b = right.pre[i];
+            boolean aNumeric = isNumeric(a);
+            boolean bNumeric = isNumeric(b);
+            if (aNumeric && bNumeric) {
+                long aValue = numericValue(a);
+                long bValue = numericValue(b);
+                if (aValue != bValue) {
+                    return aValue < bValue ? -1 : 1;
+                }
+            } else if (aNumeric != bNumeric) {
+                return aNumeric ? -1 : 1;
+            } else {
+                int comparison = a.compareToIgnoreCase(b);
+                if (comparison != 0) {
+                    return comparison < 0 ? -1 : 1;
+                }
+            }
+        }
         return 0;
+    }
+
+    private static boolean isNumeric(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            if (!Character.isDigit(value.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static long numericValue(String value) {
+        try {
+            return Long.parseLong(value);
+        } catch (Throwable ignored) {
+            return Long.MAX_VALUE;
+        }
     }
 
     private static String readAll(InputStream input) throws IOException {
