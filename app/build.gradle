@@ -10,14 +10,17 @@ android {
         applicationId 'com.bibiagent.app'
         minSdk 26
         targetSdk 35
-        versionCode 629
-        versionName '0.14.2'
+        versionCode 1000
+        versionName '1.0'
     }
 
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Signed with the local debug keystore so release APKs install over
+            // debug builds without uninstalling (no release secrets in the repo).
+            signingConfig signingConfigs.debug
         }
     }
 

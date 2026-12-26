@@ -11,6 +11,14 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 
 CI publishes `bibiagent-debug` / `android-debug` APK artifacts.
 
+Release builds use the same local debug keystore so the release APK can be
+installed over an existing debug install:
+
+```powershell
+.\gradlew.bat :app:assembleRelease
+# app\build\outputs\apk\release\app-release.apk
+```
+
 ## iOS
 
 The `ios-native` GitHub Actions workflow builds an unsigned device IPA. The IPA
