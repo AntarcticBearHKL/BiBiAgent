@@ -46,7 +46,7 @@ final class PlaybackSettings {
     }
 
     static boolean skipAd(Context context) {
-        return NativeTheme.prefs(context).getBoolean(KEY_SKIP_AD, false);
+        return NativeTheme.prefs(context).getBoolean(KEY_SKIP_AD, true);
     }
 
     static void setSkipAd(Context context, boolean value) {

@@ -1166,7 +1166,7 @@ final class PlayerOverlay extends FrameLayout {
         arHintParams.topMargin = this.statusInset + NativeTheme.dp(context, 16.0f);
         addView(this.arHint, arHintParams);
         this.adSkipNotice = new TextView(context);
-        this.adSkipNotice.setText("已跳过广告片段");
+        this.adSkipNotice.setText("已自动跳过广告片段");
         this.adSkipNotice.setTextColor(0xFFFFFFFF);
         this.adSkipNotice.setTextSize(2, 12.5f);
         this.adSkipNotice.setTypeface(NativeTheme.titleTypeface());
@@ -1478,7 +1478,7 @@ final class PlayerOverlay extends FrameLayout {
             if (key.equals(this.lastAdSkipKey) && now - this.lastAdSkipAtMs < 1500L) return;
             this.lastAdSkipKey = key;
             this.lastAdSkipAtMs = now;
-            showAdSkipNotice();
+            showAdSkipNotice(startMs, endMs);
             long target = this.durationMs > 0 ? Math.min(endMs, this.durationMs) : endMs;
             this.engine.seekTo(target);
             this.danmaku.seekTo(target);
@@ -1491,14 +1491,23 @@ final class PlayerOverlay extends FrameLayout {
         }
     }
 
-    private void showAdSkipNotice() {
+    private static String adClock(long ms) {
+        long total = Math.max(0L, ms / 1000L);
+        return (total / 60L) + ":" + String.format(Locale.US, "%02d", total % 60L);
+    }
+
+    private void showAdSkipNotice(long startMs, long endMs) {
         if (this.adSkipNotice == null) return;
+        String text = "已自动跳过广告片段";
+        if (endMs > startMs) text += " " + adClock(startMs) + "–" + adClock(endMs);
+        this.adSkipNotice.setText(text);
         this.adSkipNotice.setVisibility(0);
-        this.adSkipNotice.bringToFront();
         if (this.chatDrawer != null) this.chatDrawer.bringToFront();
         bringActiveTutorialToFront();
+        // Keep the skip toast above the video and drawer so it is always visible.
+        this.adSkipNotice.bringToFront();
         this.main.removeCallbacks(this.adSkipNoticeHideRunnable);
-        this.main.postDelayed(this.adSkipNoticeHideRunnable, 2400L);
+        this.main.postDelayed(this.adSkipNoticeHideRunnable, 2600L);
     }
 
     /** Jump to a timeline chapter start and make sure playback is running. */
