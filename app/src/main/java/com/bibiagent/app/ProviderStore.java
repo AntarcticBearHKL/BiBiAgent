@@ -13,10 +13,10 @@ import org.json.JSONObject;
 final class ProviderStore {
     private static final String PREFS = "bibiagent_provider_v1";
     private static final String KEY_STATE = "state_json";
-    // Trial HKL provider bound to the published app. Used whenever no usable
+    // Trial ANTARCTICBEAR provider bound to the published app. Used whenever no usable
     // provider has been saved yet so model access works out of the box.
     private static final String TRIAL_PROVIDER_ID = "hkl";
-    private static final String TRIAL_PROVIDER_NAME = "HKL";
+    private static final String TRIAL_PROVIDER_NAME = "ANTARCTICBEAR";
     private static final String TRIAL_MODEL_ID = "DefaultModel";
     private static final String TRIAL_BASE_URL = "http://47.84.187.29:9473/v1";
     private static final String TRIAL_API_KEY = "dstran-d3e7343084c5e4779d1af6d7043f9b6d";
@@ -81,10 +81,35 @@ final class ProviderStore {
         String raw = prefs.getString(KEY_STATE, "");
         if (raw == null || raw.trim().isEmpty()) return null;
         try {
-            return new JSONObject(raw);
+            return migrateProviderNames(new JSONObject(raw));
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    /** Renames the legacy HKL display name without touching the provider id or env. */
+    private static JSONObject migrateProviderNames(JSONObject state) {
+        if (state == null) return null;
+        try {
+            JSONArray providers = state.optJSONArray("providers");
+            if (providers == null) return state;
+            for (int i = 0; i < providers.length(); i += 1) {
+                JSONObject p = providers.optJSONObject(i);
+                if (p == null || p.optBoolean("custom", false)) continue;
+                String id = p.optString("id", "");
+                String catalogId = p.optString("catalogId", "");
+                String presetId = p.optString("presetId", "");
+                if (!TRIAL_PROVIDER_ID.equals(id) && !TRIAL_PROVIDER_ID.equals(catalogId) && !TRIAL_PROVIDER_ID.equals(presetId)) continue;
+                String name = p.optString("name", "");
+                if (name.isEmpty() || "HKL".equals(name)) p.put("name", TRIAL_PROVIDER_NAME);
+                String initials = p.optString("initials", "");
+                if (initials.isEmpty() || "HKL".equalsIgnoreCase(initials)) p.put("initials", "AN");
+                String desc = p.optString("desc", "");
+                if (desc.startsWith("HKL ")) p.put("desc", TRIAL_PROVIDER_NAME + desc.substring(3));
+            }
+        } catch (Throwable ignored) {
+        }
+        return state;
     }
 
     static void saveState(Context context, String json) {
@@ -167,7 +192,7 @@ final class ProviderStore {
         return config;
     }
 
-    /** Full provider-page state matching the built-in HKL trial configuration. */
+    /** Full provider-page state matching the built-in ANTARCTICBEAR trial configuration. */
     static JSONObject trialState() {
         try {
             JSONObject model = new JSONObject();
@@ -195,7 +220,7 @@ final class ProviderStore {
             provider.put("catalogId", TRIAL_PROVIDER_ID);
             provider.put("custom", false);
             provider.put("name", TRIAL_PROVIDER_NAME);
-            provider.put("initials", "HKL");
+            provider.put("initials", "AN");
             provider.put("desc", "1 个模型 · openai-chat");
             provider.put("protocol", "openai-chat");
             provider.put("protocols", new JSONArray().put("openai-chat"));
